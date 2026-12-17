@@ -1,0 +1,65 @@
+{
+  "_class": "hudson.model.Queue$LeftItem",
+  "actions": [
+    {
+      "_class": "hudson.model.ParametersAction",
+      "parameters": [
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "TEST_FILTER",
+          "value": "SMOKE"
+        },
+        {
+          "_class": "hudson.model.BooleanParameterValue",
+          "name": "RUN_E2E",
+          "value": true
+        },
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "TARGET_ENV",
+          "value": "NONE"
+        },
+        {
+          "_class": "hudson.model.TextParameterValue",
+          "name": "NOTES",
+          "value": "hello\nworld"
+        },
+        {
+          "_class": "hudson.model.PasswordParameterValue",
+          "name": "DEPLOY_SECRET"
+        }
+      ]
+    },
+    {
+      "_class": "hudson.model.CauseAction",
+      "causes": [
+        {
+          "_class": "hudson.model.Cause$UserIdCause",
+          "shortDescription": "Started by user jdoe",
+          "userId": "jdoe",
+          "userName": "jdoe"
+        }
+      ]
+    }
+  ],
+  "blocked": false,
+  "buildable": false,
+  "id": 7,
+  "inQueueSince": 1797516143588,
+  "params": "\nTEST_FILTER=SMOKE\nRUN_E2E=true\nTARGET_ENV=NONE\nNOTES=hello\nworld\nDEPLOY_SECRET=****",
+  "stuck": false,
+  "task": {
+    "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+    "name": "CI-Service-A",
+    "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/CI-Service-A/",
+    "color": "blue_anime"
+  },
+  "url": "queue/item/7/",
+  "why": null,
+  "cancelled": false,
+  "executable": {
+    "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+    "number": 2,
+    "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/CI-Service-A/2/"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "_class": "hudson.security.WhoAmI",
+  "anonymous": false,
+  "authenticated": true,
+  "authorities": [
+    "authenticated"
+  ],
+  "name": "jdoe"
+}

@@ -1,0 +1,258 @@
+{
+  "_class": "com.cloudbees.hudson.plugins.folder.Folder",
+  "jobs": [
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "fullName": "Platform/CI-Service-A",
+      "name": "CI-Service-A",
+      "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/CI-Service-A/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.ParametersAction"
+            },
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "hudson.model.Cause$UserIdCause",
+                  "userId": "jdoe"
+                }
+              ]
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 10450,
+          "number": 2,
+          "result": "SUCCESS",
+          "timestamp": 1797516147105
+        },
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "hudson.model.Cause$UserIdCause",
+                  "userId": "jdoe"
+                }
+              ]
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 10541,
+          "number": 1,
+          "result": "SUCCESS",
+          "timestamp": 1797516132112
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "fullName": "Platform/Remote-Trigger-Test",
+      "name": "Remote-Trigger-Test",
+      "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/Remote-Trigger-Test/",
+      "builds": []
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "fullName": "Platform/Service-A-E2E",
+      "name": "Service-A-E2E",
+      "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/Service-A-E2E/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "org.jenkinsci.plugins.workflow.support.steps.build.BuildUpstreamCause",
+                  "upstreamBuild": 2,
+                  "upstreamProject": "Platform/CI-Service-A"
+                }
+              ]
+            },
+            {},
+            {
+              "_class": "hudson.model.ParametersAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 366,
+          "number": 2,
+          "result": "SUCCESS",
+          "timestamp": 1797516157115
+        },
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "org.jenkinsci.plugins.workflow.support.steps.build.BuildUpstreamCause",
+                  "upstreamBuild": 1,
+                  "upstreamProject": "Platform/CI-Service-A"
+                }
+              ]
+            },
+            {},
+            {
+              "_class": "hudson.model.ParametersAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 479,
+          "number": 1,
+          "result": "SUCCESS",
+          "timestamp": 1797516142104
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "fullName": "Platform/Unbuilt-Branch",
+      "name": "Unbuilt-Branch",
+      "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/Unbuilt-Branch/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "hudson.model.Cause$UserIdCause",
+                  "userId": "jdoe"
+                }
+              ]
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 1762,
+          "number": 1,
+          "result": "SUCCESS",
+          "timestamp": 1797516132104
+        }
+      ]
+    }
+  ]
+}

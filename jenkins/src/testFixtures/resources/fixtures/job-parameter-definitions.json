@@ -1,0 +1,66 @@
+{
+  "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+  "fullName": "Platform/CI-Service-A",
+  "name": "CI-Service-A",
+  "property": [
+    {
+      "_class": "hudson.model.ParametersDefinitionProperty",
+      "parameterDefinitions": [
+        {
+          "_class": "hudson.model.StringParameterDefinition",
+          "defaultParameterValue": {
+            "_class": "hudson.model.StringParameterValue",
+            "value": "ALL"
+          },
+          "description": "Filter tests",
+          "name": "TEST_FILTER",
+          "type": "StringParameterDefinition"
+        },
+        {
+          "_class": "hudson.model.BooleanParameterDefinition",
+          "defaultParameterValue": {
+            "_class": "hudson.model.BooleanParameterValue",
+            "value": true
+          },
+          "description": "Run downstream E2E",
+          "name": "RUN_E2E",
+          "type": "BooleanParameterDefinition"
+        },
+        {
+          "_class": "hudson.model.ChoiceParameterDefinition",
+          "defaultParameterValue": {
+            "_class": "hudson.model.StringParameterValue",
+            "value": "NONE"
+          },
+          "description": "Deploy target",
+          "name": "TARGET_ENV",
+          "type": "ChoiceParameterDefinition",
+          "choices": [
+            "NONE",
+            "STAGING",
+            "PROD"
+          ]
+        },
+        {
+          "_class": "hudson.model.TextParameterDefinition",
+          "defaultParameterValue": {
+            "_class": "hudson.model.TextParameterValue",
+            "value": "line1\nline2"
+          },
+          "description": "Multiline notes",
+          "name": "NOTES",
+          "type": "TextParameterDefinition"
+        },
+        {
+          "_class": "hudson.model.PasswordParameterDefinition",
+          "defaultParameterValue": {
+            "_class": "hudson.model.PasswordParameterValue"
+          },
+          "description": "Secret param",
+          "name": "DEPLOY_SECRET",
+          "type": "PasswordParameterDefinition"
+        }
+      ]
+    }
+  ]
+}

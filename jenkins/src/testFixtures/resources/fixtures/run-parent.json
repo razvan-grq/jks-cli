@@ -1,0 +1,102 @@
+{
+  "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+  "actions": [
+    {
+      "_class": "hudson.model.ParametersAction",
+      "parameters": [
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "TEST_FILTER",
+          "value": "SMOKE"
+        },
+        {
+          "_class": "hudson.model.BooleanParameterValue",
+          "name": "RUN_E2E",
+          "value": true
+        },
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "TARGET_ENV",
+          "value": "NONE"
+        },
+        {
+          "_class": "hudson.model.TextParameterValue",
+          "name": "NOTES",
+          "value": "hello\nworld"
+        },
+        {
+          "_class": "hudson.model.PasswordParameterValue",
+          "name": "DEPLOY_SECRET"
+        }
+      ]
+    },
+    {
+      "_class": "hudson.model.CauseAction",
+      "causes": [
+        {
+          "_class": "hudson.model.Cause$UserIdCause",
+          "shortDescription": "Started by user jdoe",
+          "userId": "jdoe",
+          "userName": "jdoe"
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+    },
+    {},
+    {
+      "_class": "hudson.tasks.junit.TestResultAction",
+      "failCount": 0,
+      "skipCount": 0,
+      "totalCount": 2,
+      "urlName": "testReport"
+    },
+    {},
+    {},
+    {},
+    {},
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+    },
+    {
+      "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+    },
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+    },
+    {},
+    {}
+  ],
+  "artifacts": [
+    {
+      "displayPath": "build-report.txt",
+      "fileName": "build-report.txt",
+      "relativePath": "build-report.txt"
+    }
+  ],
+  "building": false,
+  "description": null,
+  "displayName": "#2",
+  "duration": 10450,
+  "estimatedDuration": 10496,
+  "executor": null,
+  "fullDisplayName": "Platform \u00bb CI-Service-A #2",
+  "id": "2",
+  "keepLog": false,
+  "number": 2,
+  "queueId": 7,
+  "result": "SUCCESS",
+  "timestamp": 1797516147105,
+  "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/CI-Service-A/2/",
+  "changeSets": [],
+  "culprits": [],
+  "inProgress": false,
+  "nextBuild": null,
+  "previousBuild": {
+    "number": 1,
+    "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/CI-Service-A/1/"
+  }
+}

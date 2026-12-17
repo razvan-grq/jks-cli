@@ -1,0 +1,84 @@
+{
+  "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+  "actions": [
+    {
+      "_class": "hudson.model.CauseAction",
+      "causes": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.support.steps.build.BuildUpstreamCause",
+          "shortDescription": "Started by upstream project \"Platform/CI-Service-A\" build number 2",
+          "upstreamBuild": 2,
+          "upstreamProject": "Platform/CI-Service-A",
+          "upstreamUrl": "job/Platform/job/CI-Service-A/"
+        }
+      ]
+    },
+    {},
+    {
+      "_class": "hudson.model.ParametersAction",
+      "parameters": [
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "SUITE",
+          "value": "SMOKE"
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+    },
+    {},
+    {
+      "_class": "hudson.tasks.junit.TestResultAction",
+      "failCount": 0,
+      "skipCount": 1,
+      "totalCount": 2,
+      "urlName": "testReport"
+    },
+    {},
+    {},
+    {},
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+    },
+    {
+      "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+    },
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+    },
+    {},
+    {}
+  ],
+  "artifacts": [
+    {
+      "displayPath": "result.txt",
+      "fileName": "result.txt",
+      "relativePath": "result.txt"
+    }
+  ],
+  "building": false,
+  "description": null,
+  "displayName": "#2",
+  "duration": 366,
+  "estimatedDuration": 423,
+  "executor": null,
+  "fullDisplayName": "Platform \u00bb Service-A-E2E #2",
+  "id": "2",
+  "keepLog": false,
+  "number": 2,
+  "queueId": 9,
+  "result": "SUCCESS",
+  "timestamp": 1797516157115,
+  "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/Service-A-E2E/2/",
+  "changeSets": [],
+  "culprits": [],
+  "inProgress": false,
+  "nextBuild": null,
+  "previousBuild": {
+    "number": 1,
+    "url": "http://127.0.0.1:18080/jenkins/job/Platform/job/Service-A-E2E/1/"
+  }
+}

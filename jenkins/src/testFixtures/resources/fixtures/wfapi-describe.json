@@ -1,0 +1,48 @@
+{
+  "_links": {
+    "self": {
+      "href": "/jenkins/job/Platform/job/CI-Service-A/2/wfapi/describe"
+    },
+    "artifacts": {
+      "href": "/jenkins/job/Platform/job/CI-Service-A/2/wfapi/artifacts"
+    }
+  },
+  "id": "2",
+  "name": "#2",
+  "status": "SUCCESS",
+  "startTimeMillis": 1797516147110,
+  "endTimeMillis": 1797516157560,
+  "durationMillis": 10450,
+  "queueDurationMillis": 5,
+  "pauseDurationMillis": 0,
+  "stages": [
+    {
+      "_links": {
+        "self": {
+          "href": "/jenkins/job/Platform/job/CI-Service-A/2/execution/node/8/wfapi/describe"
+        }
+      },
+      "id": "8",
+      "name": "Build",
+      "execNode": "",
+      "status": "SUCCESS",
+      "startTimeMillis": 1797516147448,
+      "durationMillis": 1108,
+      "pauseDurationMillis": 0
+    },
+    {
+      "_links": {
+        "self": {
+          "href": "/jenkins/job/Platform/job/CI-Service-A/2/execution/node/18/wfapi/describe"
+        }
+      },
+      "id": "18",
+      "name": "Trigger E2E",
+      "execNode": "",
+      "status": "SUCCESS",
+      "startTimeMillis": 1797516148568,
+      "durationMillis": 8943,
+      "pauseDurationMillis": 0
+    }
+  ]
+}
