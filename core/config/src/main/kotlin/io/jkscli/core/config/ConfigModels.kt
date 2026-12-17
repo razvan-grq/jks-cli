@@ -1,0 +1,116 @@
+package io.jkscli.core.config
+
+import io.jkscli.core.model.Origin
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.nio.file.Path
+
+@Serializable
+data class ProtectedParamRuleYaml(
+    @SerialName("safe_values")
+    val safeValues: List<String> = emptyList(),
+)
+
+@Serializable
+data class GlobalConfigYaml(
+    @SerialName("default_profile")
+    val defaultProfile: String? = null,
+    @SerialName("protected_branches")
+    val protectedBranches: List<String> = emptyList(),
+    @SerialName("protected_params")
+    val protectedParams: Map<String, ProtectedParamRuleYaml> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+)
+
+@Serializable
+data class JobConfigYaml(
+    val path: String,
+    @SerialName("repo_match")
+    val repoMatch: String? = null,
+    val triggerable: Boolean = true,
+    @SerialName("protected_branches")
+    val protectedBranches: List<String> = emptyList(),
+    @SerialName("protected_params")
+    val protectedParams: Map<String, ProtectedParamRuleYaml> = emptyMap(),
+    @SerialName("param_aliases")
+    val paramAliases: Map<String, String> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+)
+
+@Serializable
+data class ProfileConfigYaml(
+    val url: String,
+    val user: String,
+    @SerialName("tls_trust")
+    val tlsTrust: String? = null,
+    @SerialName("allow_unlisted_jobs")
+    val allowUnlistedJobs: Boolean = false,
+    @SerialName("allow_unrestricted_api")
+    val allowUnrestrictedApi: Boolean = false,
+    @SerialName("allow_insecure_localhost")
+    val allowInsecureLocalhost: Boolean = false,
+    @SerialName("require_tty_for_protected")
+    val requireTtyForProtected: Boolean = true,
+    @SerialName("protected_branches")
+    val protectedBranches: List<String> = emptyList(),
+    @SerialName("protected_params")
+    val protectedParams: Map<String, ProtectedParamRuleYaml> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+    val jobs: Map<String, JobConfigYaml> = emptyMap(),
+)
+
+/**
+ * Strict closed-schema DTO for `profiles/<name>.aliases.yaml` (SPEC Section 5).
+ * Only `aliases` and `jobs:<existing-job-alias>:{ param_aliases, aliases }` are allowed.
+ */
+@Serializable
+data class AliasesOverlayYaml(
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+    val jobs: Map<String, JobAliasesOverlayYaml> = emptyMap(),
+)
+
+@Serializable
+data class JobAliasesOverlayYaml(
+    @SerialName("param_aliases")
+    val paramAliases: Map<String, String> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+)
+
+data class ResolvedJobConfig(
+    val alias: String,
+    val path: String,
+    val repoMatch: String? = null,
+    val triggerable: Boolean = true,
+    val protectedBranches: Set<String> = emptySet(),
+    val protectedParams: Map<String, Set<String>> = emptyMap(),
+    val paramAliases: Map<String, String> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+)
+
+data class ResolvedProfileConfig(
+    val name: String,
+    val url: String,
+    val origin: Origin,
+    val user: String,
+    val tlsTrust: String? = null,
+    val allowUnlistedJobs: Boolean = false,
+    val allowUnrestrictedApi: Boolean = false,
+    val allowInsecureLocalhost: Boolean = false,
+    val requireTtyForProtected: Boolean = true,
+    val protectedBranches: Set<String> = emptySet(),
+    val protectedParams: Map<String, Set<String>> = emptyMap(),
+    val aliases: Map<String, Map<String, String>> = emptyMap(),
+    val jobs: Map<String, ResolvedJobConfig> = emptyMap(),
+) {
+    fun findJobByAliasOrPath(jobRef: String): ResolvedJobConfig? =
+        jobs[jobRef] ?: jobs.values.firstOrNull { it.path == jobRef }
+
+    fun aliasForJobPath(jobPath: String): String =
+        jobs.values.firstOrNull { it.path == jobPath }?.alias ?: jobPath
+}
+
+data class ResolvedConfig(
+    val configDir: Path,
+    val defaultProfile: String? = null,
+    val profiles: Map<String, ResolvedProfileConfig> = emptyMap(),
+)

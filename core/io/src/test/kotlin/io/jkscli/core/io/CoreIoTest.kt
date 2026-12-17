@@ -1,0 +1,120 @@
+package io.jkscli.core.io
+
+import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.UsageException
+import kotlinx.serialization.Serializable
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class CoreIoTest {
+    @Serializable
+    private data class SampleRecord(
+        val name: String,
+        val count: Int = 1,
+    )
+
+    @Test
+    fun `json codec encodes schema_version envelope and round-trips`() {
+        val envelope = VersionedJsonEnvelope(data = SampleRecord("build", 42))
+        val encoded = JsonCodec.encode(VersionedJsonEnvelope.serializer(SampleRecord.serializer()), envelope, pretty = true)
+        assertTrue(encoded.contains("\"schema_version\": 1"))
+
+        val decoded = JsonCodec.decode(VersionedJsonEnvelope.serializer(SampleRecord.serializer()), encoded)
+        assertEquals(1, decoded.schemaVersion)
+        assertEquals(SampleRecord("build", 42), decoded.data)
+    }
+
+    @Test
+    fun `yaml codec strict mode rejects unknown keys with UsageException`() {
+        val valid = "name: work\ncount: 3\n"
+        assertEquals(SampleRecord("work", 3), YamlCodec.decode(SampleRecord.serializer(), valid, strict = true))
+
+        val invalid = "name: work\nunknown_field: oops\n"
+        assertFailsWith<UsageException> {
+            YamlCodec.decode(SampleRecord.serializer(), invalid, sourceName = "test.yaml", strict = true)
+        }
+        assertEquals(SampleRecord("work", 1), YamlCodec.decode(SampleRecord.serializer(), invalid, strict = false))
+    }
+
+    @Test
+    fun `atomic file writer and posix security enforce 0600 and reject symlinks`(
+        @TempDir tempDir: Path,
+    ) {
+        val secretFile = tempDir.resolve("nested/credentials.yaml")
+        AtomicFileWriter.writeUtf8(secretFile, "profiles: {}\n", ownerOnly = true)
+        assertEquals("profiles: {}\n", FileIo.readUtf8(secretFile))
+
+        // Should pass 0600 check
+        PosixFileSecurity.requireOwnerOnlyPermissions(secretFile)
+
+        // Overwrite via stream
+        val written = AtomicFileWriter.writeStream(secretFile, ByteArrayInputStream("updated".toByteArray()), ownerOnly = true)
+        assertEquals(7L, written)
+        assertEquals("updated", FileIo.readUtf8(secretFile))
+
+        // Symlinked credentials file must be refused explicitly
+        val symlink = tempDir.resolve("nested/credentials-link.yaml")
+        Files.createSymbolicLink(symlink, secretFile)
+        val symlinkEx =
+            assertFailsWith<AuthException> {
+                PosixFileSecurity.requireOwnerOnlyPermissions(symlink)
+            }
+        assertTrue(symlinkEx.message.contains("symbolic links"))
+
+        // Loosening permissions triggers AuthException (exit 11)
+        if (secretFile.fileSystem.supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(
+                secretFile,
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.GROUP_READ,
+                ),
+            )
+            assertFailsWith<AuthException> {
+                PosixFileSecurity.requireOwnerOnlyPermissions(secretFile)
+            }
+        }
+    }
+
+    @Test
+    fun `safe path resolver accepts nested and dot-prefixed relative paths and blocks traversal and symlinks`(
+        @TempDir tempDir: Path,
+    ) {
+        val ok = SafePathResolver.resolveWithin(tempDir, "reports/unit/output.xml")
+        assertEquals(tempDir.toAbsolutePath().normalize().resolve("reports/unit/output.xml"), ok)
+
+        // Benign leading "./" segment from Jenkins plugins is normalized cleanly
+        val dotPrefixed = SafePathResolver.resolveWithin(tempDir, "./build-report.txt")
+        assertEquals(tempDir.toAbsolutePath().normalize().resolve("build-report.txt"), dotPrefixed)
+
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, ".") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "./.") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "../escape.txt") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "a/../../escape.txt") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "..\\escape.txt") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "/etc/passwd") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "C:\\Windows\\win.ini") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "foo\u0000bar") }
+        assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "") }
+
+        // Symlink escape test
+        val outside = Files.createTempDirectory("jks-outside")
+        try {
+            val link = tempDir.resolve("evil-link")
+            Files.createSymbolicLink(link, outside)
+            assertFailsWith<UsageException> {
+                SafePathResolver.resolveWithin(tempDir, "evil-link/secret.txt")
+            }
+        } finally {
+            outside.toFile().deleteRecursively()
+        }
+    }
+}

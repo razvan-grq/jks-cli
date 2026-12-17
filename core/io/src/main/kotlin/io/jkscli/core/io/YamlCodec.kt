@@ -1,0 +1,60 @@
+package io.jkscli.core.io
+
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlConfiguration
+import com.charleskorn.kaml.YamlException
+import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.UsageException
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.SerializationStrategy
+
+object YamlCodec {
+    private val strictYaml =
+        Yaml(
+            configuration =
+                YamlConfiguration(
+                    strictMode = true,
+                    encodeDefaults = false,
+                ),
+        )
+
+    private val lenientYaml =
+        Yaml(
+            configuration =
+                YamlConfiguration(
+                    strictMode = false,
+                    encodeDefaults = false,
+                ),
+        )
+
+    /**
+     * Decodes YAML text using [deserializer].
+     * When [strict] is true (default), unknown keys fail immediately with [UsageException] (exit 10).
+     */
+    fun <T> decode(
+        deserializer: DeserializationStrategy<T>,
+        content: String,
+        sourceName: String = "<yaml>",
+        strict: Boolean = true,
+    ): T {
+        val engine = if (strict) strictYaml else lenientYaml
+        return try {
+            engine.decodeFromString(deserializer, content)
+        } catch (e: YamlException) {
+            throw UsageException("Invalid YAML in $sourceName: ${e.message}", e)
+        } catch (e: SerializationException) {
+            throw UsageException("Invalid YAML in $sourceName: ${e.message}", e)
+        }
+    }
+
+    fun <T> encode(
+        serializer: SerializationStrategy<T>,
+        value: T,
+    ): String =
+        try {
+            strictYaml.encodeToString(serializer, value) + "\n"
+        } catch (e: SerializationException) {
+            throw RuntimeJksException("Failed to encode YAML: ${e.message}", e)
+        }
+}

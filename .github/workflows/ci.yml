@@ -36,7 +36,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run check, test report & coverage
-        run: ./gradlew check testAggregateTestReport testCodeCoverageReport
+        run: ./gradlew check testAggregateTestReport testCodeCoverageReport -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
       - name: Upload test & coverage reports
         if: always()

@@ -1,0 +1,178 @@
+package io.jkscli.core.config
+
+import io.jkscli.core.model.GitContext
+import io.jkscli.core.model.Target
+import io.jkscli.core.model.UsageException
+
+data class ResolvedJobTarget(
+    val jenkinsPath: String,
+    val configuredJob: ResolvedJobConfig?,
+) {
+    val displayName: String
+        get() = configuredJob?.alias ?: jenkinsPath
+}
+
+/**
+ * Context inference engine (SPEC Section 3 & R24):
+ * - Profile: `-P/--profile` (or `<profile>@`) -> `JKS_PROFILE` -> `repo_match` glob -> `default_profile`.
+ * - Job: explicit job alias or Jenkins path -> `repo_match` glob in active profile.
+ * - Branch: explicit branch -> local git branch (or `@{u}` when `--upstream` is set).
+ */
+object ContextResolver {
+    const val PROFILE_ENV: String = "JKS_PROFILE"
+
+    fun rejectConflictingTargetAndFlags(
+        positionalTarget: String?,
+        jobFlag: String?,
+        branchFlag: String?,
+    ) {
+        if (positionalTarget != null && (jobFlag != null || branchFlag != null)) {
+            throw UsageException(
+                "Cannot combine positional target '$positionalTarget' with -j/--job or -b/--branch",
+            )
+        }
+    }
+
+    fun resolveProfile(
+        config: ResolvedConfig,
+        explicitProfile: String? = null,
+        envProfile: String? = System.getenv(PROFILE_ENV),
+        gitContext: GitContext? = null,
+    ): ResolvedProfileConfig {
+        if (explicitProfile != null) {
+            return requireProfile(config, explicitProfile, source = "flag/prefix")
+        }
+
+        val fromEnv = envProfile?.takeIf { it.isNotBlank() }
+        if (fromEnv != null) {
+            return requireProfile(config, fromEnv, source = PROFILE_ENV)
+        }
+
+        val remoteUrl = gitContext?.normalizedRemoteUrl
+        if (remoteUrl != null) {
+            val matchingProfiles =
+                config.profiles.values.filter { profile ->
+                    profile.jobs.values.any { job ->
+                        job.repoMatch != null && SafetyMerger.matchesGlob(job.repoMatch, remoteUrl)
+                    }
+                }
+            if (matchingProfiles.size == 1) {
+                return matchingProfiles.single()
+            }
+            if (matchingProfiles.size > 1) {
+                val names = matchingProfiles.joinToString(", ") { it.name }
+                throw UsageException(
+                    "Ambiguous git repo_match for '$remoteUrl': matched multiple profiles ($names). " +
+                        "Select one explicitly with -P/--profile.",
+                )
+            }
+        }
+
+        val defaultName = config.defaultProfile
+        if (defaultName != null) {
+            return requireProfile(config, defaultName, source = "default_profile in config.yaml")
+        }
+
+        if (config.profiles.isEmpty()) {
+            throw UsageException(
+                "No profiles configured in '${config.configDir}'. Run 'jks auth login' to set up a profile.",
+            )
+        }
+
+        val available = config.profiles.keys.sorted().joinToString(", ")
+        throw UsageException(
+            "Could not infer profile (no -P/--profile, $PROFILE_ENV, matching repo_match, or default_profile). " +
+                "Available profiles: $available",
+        )
+    }
+
+    fun resolveJob(
+        profile: ResolvedProfileConfig,
+        explicitJob: String? = null,
+        gitContext: GitContext? = null,
+    ): ResolvedJobTarget? {
+        if (explicitJob != null) {
+            val configured = profile.findJobByAliasOrPath(explicitJob)
+            return if (configured != null) {
+                ResolvedJobTarget(jenkinsPath = configured.path, configuredJob = configured)
+            } else {
+                ResolvedJobTarget(jenkinsPath = explicitJob.trim('/'), configuredJob = null)
+            }
+        }
+
+        val remoteUrl = gitContext?.normalizedRemoteUrl ?: return null
+        val matchingJobs =
+            profile.jobs.values.filter { job ->
+                job.repoMatch != null && SafetyMerger.matchesGlob(job.repoMatch, remoteUrl)
+            }
+
+        return when (matchingJobs.size) {
+            0 -> null
+            1 -> {
+                val job = matchingJobs.single()
+                ResolvedJobTarget(jenkinsPath = job.path, configuredJob = job)
+            }
+
+            else -> {
+                val names = matchingJobs.joinToString(", ") { it.alias }
+                throw UsageException(
+                    "Ambiguous git repo_match for '$remoteUrl' in profile '${profile.name}': " +
+                        "matched multiple jobs ($names). Select one explicitly with -j/--job.",
+                )
+            }
+        }
+    }
+
+    fun resolveBranch(
+        explicitBranch: String? = null,
+        useUpstream: Boolean = false,
+        gitContext: GitContext? = null,
+    ): String {
+        if (explicitBranch != null) {
+            if (explicitBranch.isBlank()) {
+                throw UsageException("Branch name cannot be blank")
+            }
+            return explicitBranch
+        }
+
+        if (gitContext == null) {
+            throw UsageException("Could not infer git branch (not inside a git repository). Pass -b/--branch explicitly.")
+        }
+
+        if (useUpstream) {
+            return gitContext.upstreamBranch
+                ?: throw UsageException("Current git branch has no upstream (@{u}). Pass -b/--branch explicitly.")
+        }
+
+        if (gitContext.detachedHead) {
+            throw UsageException("Git HEAD is detached; cannot infer branch. Pass -b/--branch explicitly.")
+        }
+
+        return gitContext.localBranch
+            ?: throw UsageException("Could not determine local git branch. Pass -b/--branch explicitly.")
+    }
+
+    fun parseTargetOrFlags(
+        positionalTarget: String?,
+        jobFlag: String?,
+        branchFlag: String?,
+    ): Target? {
+        rejectConflictingTargetAndFlags(positionalTarget, jobFlag, branchFlag)
+        return when {
+            positionalTarget != null -> Target.parse(positionalTarget)
+            jobFlag != null || branchFlag != null -> Target(job = jobFlag, child = branchFlag)
+            else -> null
+        }
+    }
+
+    private fun requireProfile(
+        config: ResolvedConfig,
+        name: String,
+        source: String,
+    ): ResolvedProfileConfig =
+        config.profiles[name]
+            ?: throw UsageException(
+                "Profile '$name' (from $source) not found in '${config.configDir.resolve("profiles")}'. " +
+                    "Available: ${config.profiles.keys.sorted().joinToString(", ").ifEmpty { "(none)" }}",
+            )
+}
