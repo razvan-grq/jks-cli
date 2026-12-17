@@ -1,5 +1,6 @@
 plugins {
     id("jks.native")
+    id("jks.serialization")
 }
 
 application {
@@ -13,6 +14,7 @@ dependencies {
     implementation(projects.jenkins)
     implementation(projects.os)
     implementation(libs.clikt)
+    implementation(libs.kotlinx.coroutines.core)
     runtimeOnly(libs.slf4j.nop)
 
     testImplementation(testFixtures(projects.jenkins))
@@ -24,7 +26,18 @@ testing {
         register<JvmTestSuite>("integrationTest") {
             dependencies {
                 implementation(project())
+                implementation(projects.core.model)
+                implementation(projects.core.io)
+                implementation(projects.core.config)
+                implementation(projects.jenkins)
+                implementation(projects.os)
+                implementation(libs.clikt)
+                implementation(testFixtures(projects.jenkins))
             }
         }
     }
+}
+
+tasks.named("check") {
+    dependsOn(testing.suites.named("integrationTest"))
 }

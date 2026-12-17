@@ -5,19 +5,52 @@ import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.findOrSetObject
 import com.github.ajalt.clikt.core.parse
+import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.versionOption
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.JksException
 import kotlin.system.exitProcess
 
-class JksCommand : CliktCommand(name = "jks") {
+class JksCommand(
+    private val deps: CliDependencies = CliDependencies(),
+) : CliktCommand(name = "jks") {
+    private val profile by option("-P", "--profile", help = "Select Jenkins profile")
+    private val json by option("--json", help = "Machine-readable JSON output (schema_version: 1)").flag()
+    private val quiet by option("-q", "--quiet", help = "Minimal output").flag()
+    private val noColor by option("--no-color", help = "Disable ANSI styling").flag()
+
+    override val invokeWithoutSubcommand: Boolean = true
+
     init {
         versionOption("0.1.0-SNAPSHOT")
+        subcommands(
+            AuthCommand(),
+            ProfileCommand(),
+            CompletionCommand(),
+            ApiCommand(),
+            RunCommand(),
+        )
     }
 
     override fun run() {
-        echo("jks skeleton ready")
+        val env = deps.envProvider()
+        val effectiveNoColor = noColor || env.containsKey("NO_COLOR")
+        val global =
+            GlobalOptions(
+                profile = profile,
+                json = json,
+                quiet = quiet,
+                noColor = effectiveNoColor,
+            )
+        currentContext.findOrSetObject { CliContext(deps = deps, global = global) }
+
+        if (currentContext.invokedSubcommand == null) {
+            throw PrintHelpMessage(currentContext, error = false)
+        }
     }
 }
 
@@ -27,7 +60,7 @@ class JksCommand : CliktCommand(name = "jks") {
  * - Clikt usage/parse errors always map to [ExitCode.USAGE_OR_VALIDATION] (`10`).
  * - Unexpected [Throwable] crashes always map to [ExitCode.RUNTIME_ERROR] (`15`), never `0`–`5`.
  */
-internal fun executeWithExitTrap(
+fun executeWithExitTrap(
     command: CliktCommand,
     args: Array<String>,
 ): Int =

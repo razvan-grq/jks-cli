@@ -1,0 +1,178 @@
+package io.jkscli.cli
+
+import io.jkscli.core.model.ArtifactInfo
+import io.jkscli.core.model.BuildCause
+import io.jkscli.core.model.DownstreamRunRef
+import io.jkscli.core.model.JSON_SCHEMA_VERSION
+import io.jkscli.core.model.QueueItem
+import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.StageSummary
+import io.jkscli.core.model.TestReportSummary
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class AuthStatusJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    val url: String,
+    val user: String,
+    @SerialName("resolved_user")
+    val resolvedUser: String,
+    val authenticated: Boolean,
+)
+
+@Serializable
+data class AuthLogoutJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    val removed: Boolean,
+)
+
+@Serializable
+data class ProfileEntryJson(
+    val name: String,
+    val url: String,
+    val user: String,
+    @SerialName("job_count")
+    val jobCount: Int,
+    @SerialName("is_default")
+    val isDefault: Boolean,
+)
+
+@Serializable
+data class ProfileListJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    @SerialName("default_profile")
+    val defaultProfile: String? = null,
+    val profiles: List<ProfileEntryJson>,
+)
+
+@Serializable
+data class ProfileUseJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    @SerialName("default_profile")
+    val defaultProfile: String,
+)
+
+@Serializable
+data class RunListJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    val runs: List<RunSummary>,
+)
+
+@Serializable
+data class RunViewJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val status: RunStatus,
+    val url: String? = null,
+    @SerialName("timestamp_millis")
+    val timestampMillis: Long? = null,
+    @SerialName("duration_millis")
+    val durationMillis: Long? = null,
+    @SerialName("total_node_wait_millis")
+    val totalNodeWaitMillis: Long? = null,
+    @SerialName("unscoped_node_wait_millis")
+    val unscopedNodeWaitMillis: Long? = null,
+    val causes: List<BuildCause> = emptyList(),
+    val stages: List<StageSummary> = emptyList(),
+    @SerialName("test_report")
+    val testReport: TestReportSummary? = null,
+    val downstream: List<DownstreamRunRef> = emptyList(),
+    @SerialName("queue_item")
+    val queueItem: QueueItem? = null,
+)
+
+@Serializable
+data class WatchResultEntryJson(
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val status: RunStatus,
+    @SerialName("exit_code")
+    val exitCode: Int,
+    @SerialName("duration_millis")
+    val durationMillis: Long? = null,
+    val downstream: List<DownstreamRunRef> = emptyList(),
+    @SerialName("saved_to")
+    val savedTo: String? = null,
+)
+
+@Serializable
+data class RunWatchJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("exit_code")
+    val exitCode: Int,
+    val results: List<WatchResultEntryJson>,
+)
+
+@Serializable
+data class RunParamsJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val diff: Boolean,
+    val parameters: Map<String, String?>,
+    @SerialName("omitted_passwords")
+    val omittedPasswords: List<String> = emptyList(),
+)
+
+@Serializable
+data class RunArtifactsJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val artifacts: List<ArtifactInfo>,
+)
+
+@Serializable
+data class DownloadedArtifactJson(
+    @SerialName("relative_path")
+    val relativePath: String,
+    @SerialName("saved_to")
+    val savedTo: String,
+    val bytes: Long,
+)
+
+@Serializable
+data class RunDownloadJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val files: List<DownloadedArtifactJson>,
+)
+
+@Serializable
+data class RunSaveJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val directory: String,
+    val status: RunStatus,
+    val partial: Boolean,
+    @SerialName("artifact_count")
+    val artifactCount: Int,
+    @SerialName("downstream_directories")
+    val downstreamDirectories: List<String>,
+)

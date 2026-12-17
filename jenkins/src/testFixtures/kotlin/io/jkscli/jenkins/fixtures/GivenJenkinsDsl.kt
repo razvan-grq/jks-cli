@@ -313,7 +313,7 @@ class JenkinsServerBuilder internal constructor(
 
         if (!run.wfApiDisabled) {
             routes["$buildBase/wfapi/describe"] =
-                MockRoute(200, renderWfApiJson(buildBase, run).toString(), ContentType.Application.Json.toString())
+                MockRoute(200, renderWfApiJson(run).toString(), ContentType.Application.Json.toString())
         }
 
         if (run.testReport != null) {
@@ -600,10 +600,7 @@ class JenkinsServerBuilder internal constructor(
             }
         }
 
-    private fun renderWfApiJson(
-        buildBase: String,
-        run: RunSpec,
-    ): JsonObject =
+    private fun renderWfApiJson(run: RunSpec): JsonObject =
         buildJsonObject {
             put("id", run.number.toString())
             put("name", "#${run.number}")

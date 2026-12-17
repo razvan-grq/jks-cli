@@ -1,20 +1,10 @@
 package io.jkscli.core.io
 
-import io.jkscli.core.model.JSON_SCHEMA_VERSION
 import io.jkscli.core.model.RuntimeJksException
 import kotlinx.serialization.DeserializationStrategy
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.json.Json
-
-@Serializable
-data class VersionedJsonEnvelope<T>(
-    @SerialName("schema_version")
-    val schemaVersion: Int = JSON_SCHEMA_VERSION,
-    val data: T,
-)
 
 object JsonCodec {
     private val prettyJson =

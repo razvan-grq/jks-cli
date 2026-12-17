@@ -1,0 +1,163 @@
+package io.jkscli.cli
+
+import com.github.ajalt.clikt.core.CliktCommand
+import io.jkscli.core.config.ConfigLoader
+import io.jkscli.core.config.ContextResolver
+import io.jkscli.core.config.ResolvedConfig
+import io.jkscli.core.config.ResolvedJobConfig
+import io.jkscli.core.config.ResolvedProfileConfig
+import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.GitContext
+import io.jkscli.core.model.ProcessRunner
+import io.jkscli.core.model.RunId
+import io.jkscli.core.model.UsageException
+import io.jkscli.jenkins.JenkinsClient
+import io.jkscli.jenkins.JenkinsConnectionConfig
+import io.jkscli.os.FileCredentialStore
+import io.jkscli.os.GitContextResolver
+import io.jkscli.os.JvmProcessRunner
+import kotlinx.coroutines.delay
+import java.nio.file.Path
+
+data class GlobalOptions(
+    val profile: String? = null,
+    val json: Boolean = false,
+    val quiet: Boolean = false,
+    val noColor: Boolean = false,
+)
+
+/**
+ * Injectable runtime dependencies for the CLI (enables 100% deterministic offline tests).
+ */
+class CliDependencies(
+    val configDirProvider: () -> Path = { ConfigLoader.defaultConfigDir() },
+    val envProvider: () -> Map<String, String> = { System.getenv() },
+    val workingDirProvider: () -> Path = { Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize() },
+    val processRunner: ProcessRunner = JvmProcessRunner(),
+    val credentialStoreFactory: (Path) -> FileCredentialStore = { configDir ->
+        FileCredentialStore(FileCredentialStore.defaultPath(configDir, System.getenv()))
+    },
+    val clientFactory: (JenkinsConnectionConfig) -> JenkinsClient = { cfg -> JenkinsClient(cfg) },
+    /**
+     * Phase 0 Gate 1 finding #2: Mordant's `prompt(hideInput = true)` echoed secrets in a real PTY
+     * under GraalVM native-image. Always use JDK `System.console().readPassword()` for token prompts.
+     */
+    val passwordReader: (String) -> String? = { prompt ->
+        System.console()?.readPassword("%s", prompt)?.concatToString()
+    },
+    val lineReader: (String) -> String? = { prompt ->
+        val console = System.console()
+        if (console != null) {
+            console.readLine("%s", prompt)
+        } else {
+            print(prompt)
+            readlnOrNull()
+        }
+    },
+    val sleepMillis: suspend (Long) -> Unit = { ms -> delay(ms) },
+    val nowMillis: () -> Long = { System.currentTimeMillis() },
+    val minPollIntervalMillis: Long = 5_000L,
+)
+
+data class ResolvedRunInput(
+    val profile: ResolvedProfileConfig,
+    val runId: RunId,
+    val jenkinsJobPath: String,
+    val jobDisplayName: String,
+    val configuredJob: ResolvedJobConfig?,
+)
+
+class CliContext(
+    val deps: CliDependencies,
+    val global: GlobalOptions,
+) {
+    private var cachedGitContext: GitContext? = null
+    private var gitContextLoaded: Boolean = false
+    private var upstreamWarningPrinted: Boolean = false
+
+    fun configDir(): Path = deps.configDirProvider()
+
+    fun env(): Map<String, String> = deps.envProvider()
+
+    fun credentialStore(): FileCredentialStore = deps.credentialStoreFactory(configDir())
+
+    fun gitContext(): GitContext? {
+        if (!gitContextLoaded) {
+            gitContextLoaded = true
+            cachedGitContext = GitContextResolver(deps.processRunner).resolve(deps.workingDirProvider())
+        }
+        return cachedGitContext
+    }
+
+    fun emitUpstreamWarningIfNeeded(command: CliktCommand) {
+        if (upstreamWarningPrinted) return
+        val warning = gitContext()?.upstreamMismatchWarning ?: return
+        upstreamWarningPrinted = true
+        command.echo(warning, err = true)
+    }
+
+    fun loadAllConfig(): ResolvedConfig = ConfigLoader.load(configDir())
+
+    fun resolveProfile(explicitOverride: String? = null): ResolvedProfileConfig {
+        val flagProfile = explicitOverride ?: global.profile
+        val envProfile = env()[ContextResolver.PROFILE_ENV]?.takeIf { it.isNotBlank() }
+
+        // R23 isolation: when profile is explicitly named via flag, `<profile>@`, or env var,
+        // load ONLY that profile so an unrelated malformed profile file never blocks this call.
+        val directName = flagProfile ?: envProfile
+        if (directName != null) {
+            return ConfigLoader.loadProfile(configDir(), directName)
+        }
+
+        val allConfig = loadAllConfig()
+        return ContextResolver.resolveProfile(
+            config = allConfig,
+            explicitProfile = null,
+            envProfile = null,
+            gitContext = gitContext(),
+        )
+    }
+
+    fun openClient(profile: ResolvedProfileConfig): JenkinsClient {
+        val store = credentialStore()
+        val credential =
+            store.load(profile.name, profile.origin)
+                ?: throw AuthException(
+                    "Not authenticated for profile '${profile.name}'. Run: jks auth login -P ${profile.name}",
+                )
+
+        val connectionConfig =
+            JenkinsConnectionConfig(
+                baseUrl = profile.url,
+                user = profile.user,
+                token = credential.token,
+                tlsTrustPemPath = profile.tlsTrust?.let { Path.of(it) },
+                allowInsecureLocalhost = profile.allowInsecureLocalhost,
+            )
+        return deps.clientFactory(connectionConfig)
+    }
+
+    fun resolveRunInput(rawRunId: String): ResolvedRunInput {
+        val parsed = RunId.parse(rawRunId)
+        if (parsed.profile != null && global.profile != null && parsed.profile != global.profile) {
+            throw UsageException(
+                "Conflicting profiles: run ID specifies '${parsed.profile}@' but -P/--profile specifies '${global.profile}'",
+            )
+        }
+        val profile = resolveProfile(explicitOverride = parsed.profile)
+        val configuredJob = profile.findJobByAliasOrPath(parsed.job)
+        val jenkinsJobPath = configuredJob?.path ?: parsed.job.trim('/')
+        val jobDisplayName = configuredJob?.alias ?: jenkinsJobPath
+        return ResolvedRunInput(
+            profile = profile,
+            runId = parsed,
+            jenkinsJobPath = jenkinsJobPath,
+            jobDisplayName = jobDisplayName,
+            configuredJob = configuredJob,
+        )
+    }
+}
+
+internal fun CliktCommand.requireCliContext(): CliContext =
+    currentContext.findObject<CliContext>()
+        ?: error("CliContext not initialized on root command")

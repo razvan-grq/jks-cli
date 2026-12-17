@@ -21,14 +21,17 @@ class CoreIoTest {
     )
 
     @Test
-    fun `json codec encodes schema_version envelope and round-trips`() {
-        val envelope = VersionedJsonEnvelope(data = SampleRecord("build", 42))
-        val encoded = JsonCodec.encode(VersionedJsonEnvelope.serializer(SampleRecord.serializer()), envelope, pretty = true)
-        assertTrue(encoded.contains("\"schema_version\": 1"))
+    fun `json codec encodes defaults and round-trips`() {
+        val sample = SampleRecord("build", 42)
+        val encoded = JsonCodec.encode(SampleRecord.serializer(), sample, pretty = true)
+        assertTrue(encoded.contains("\"name\": \"build\""))
+        assertTrue(encoded.contains("\"count\": 42"))
 
-        val decoded = JsonCodec.decode(VersionedJsonEnvelope.serializer(SampleRecord.serializer()), encoded)
-        assertEquals(1, decoded.schemaVersion)
-        assertEquals(SampleRecord("build", 42), decoded.data)
+        val decoded = JsonCodec.decode(SampleRecord.serializer(), encoded)
+        assertEquals(sample, decoded)
+
+        val compact = JsonCodec.encode(SampleRecord.serializer(), SampleRecord("default"), pretty = false)
+        assertTrue(compact.contains("\"count\":1"))
     }
 
     @Test
