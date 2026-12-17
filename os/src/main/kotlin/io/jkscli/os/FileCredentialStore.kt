@@ -11,10 +11,15 @@ import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import kotlinx.serialization.Serializable
+import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 internal data class CredentialEntryYaml(
@@ -30,12 +35,13 @@ internal data class CredentialsFileYaml(
 /**
  * v1 file-backed [CredentialStore] (`~/.config/jks/credentials.yaml`, overridable via `JKS_CREDENTIALS`).
  *
- * Enforces SPEC Section 6 & S1 invariants:
+ * Enforces `AUTH-01` and `AUTH-07` invariants:
  * - POSIX `0600` permissions & symlink refusal on load/update.
  * - Fast parent-walk `.git` guard below `$HOME` (zero `git` subprocess overhead on normal calls).
  * - Optional `verifySafeForLogin` check for `jks auth login`.
  * - Exact `origin` binding: mismatched origin exits `11` without ever leaking tokens.
  */
+@Spec("AUTH-01", "AUTH-07")
 class FileCredentialStore(
     val credentialsPath: Path,
     private val homeDir: Path = Path.of(System.getProperty("user.home")).toAbsolutePath().normalize(),
@@ -84,48 +90,73 @@ class FileCredentialStore(
         IdentifierRules.validateProfileName(profileName)
         verifyOutsideGitRepo()
 
-        val existing =
-            if (Files.exists(credentialsPath) || Files.isSymbolicLink(credentialsPath)) {
-                PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
-                readCredentialsFile()
-            } else {
-                CredentialsFileYaml()
-            }
+        withWriteLock {
+            val existing =
+                if (Files.exists(credentialsPath) || Files.isSymbolicLink(credentialsPath)) {
+                    PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
+                    readCredentialsFile()
+                } else {
+                    CredentialsFileYaml()
+                }
 
-        val updatedProfiles = LinkedHashMap(existing.profiles)
-        updatedProfiles[profileName] =
-            CredentialEntryYaml(
-                origin = credential.origin.canonical(),
-                token = credential.token,
-            )
+            val updatedProfiles = LinkedHashMap(existing.profiles)
+            updatedProfiles[profileName] =
+                CredentialEntryYaml(
+                    origin = credential.origin.canonical(),
+                    token = credential.token,
+                )
 
-        val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
-        AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
+            val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
+            AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
+        }
     }
 
     override fun delete(profileName: String): Boolean {
         IdentifierRules.validateProfileName(profileName)
         verifyOutsideGitRepo()
 
-        if (!Files.exists(credentialsPath) && !Files.isSymbolicLink(credentialsPath)) {
-            return false
-        }
+        return withWriteLock {
+            if (!Files.exists(credentialsPath) && !Files.isSymbolicLink(credentialsPath)) {
+                return@withWriteLock false
+            }
 
-        PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
-        val existing = readCredentialsFile()
-        if (profileName !in existing.profiles) {
-            return false
-        }
+            PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
+            val existing = readCredentialsFile()
+            if (profileName !in existing.profiles) {
+                return@withWriteLock false
+            }
 
-        val updatedProfiles = LinkedHashMap(existing.profiles)
-        updatedProfiles.remove(profileName)
-        val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
-        AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
-        return true
+            val updatedProfiles = LinkedHashMap(existing.profiles)
+            updatedProfiles.remove(profileName)
+            val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
+            AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
+            true
+        }
+    }
+
+    private fun <T> withWriteLock(block: () -> T): T {
+        val normalized = credentialsPath.toAbsolutePath().normalize()
+        val parent =
+            normalized.parent
+                ?: throw RuntimeJksException("Credentials path '$credentialsPath' has no parent directory")
+        val lockPath = parent.resolve(".${normalized.fileName}.lock")
+        val jvmMutex = IN_PROCESS_LOCKS.computeIfAbsent(lockPath) { Any() }
+        return synchronized(jvmMutex) {
+            try {
+                Files.createDirectories(parent)
+                FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+                    channel.lock().use {
+                        block()
+                    }
+                }
+            } catch (e: IOException) {
+                throw RuntimeJksException("Failed to acquire credentials lock for '$normalized': ${e.message}", e)
+            }
+        }
     }
 
     /**
-     * Extra check invoked by `jks auth login` (SPEC Section 6): verifies that [credentialsPath]
+     * Extra check invoked by `jks auth login` (`AUTH-01`): verifies that [credentialsPath]
      * is neither inside a project `.git` tree nor tracked by git (`git ls-files --error-unmatch`).
      */
     fun verifySafeForLogin(processRunner: ProcessRunner = JvmProcessRunner()) {
@@ -241,6 +272,7 @@ class FileCredentialStore(
 
     companion object {
         const val CREDENTIALS_ENV: String = "JKS_CREDENTIALS"
+        private val IN_PROCESS_LOCKS = ConcurrentHashMap<Path, Any>()
 
         fun defaultPath(
             configDir: Path,

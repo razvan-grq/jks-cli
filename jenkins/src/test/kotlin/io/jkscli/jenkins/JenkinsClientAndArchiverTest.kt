@@ -9,6 +9,7 @@ import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
+import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.fixtures.givenJenkins
 import io.ktor.http.HttpHeaders
@@ -109,8 +110,8 @@ class JenkinsClientAndArchiverTest {
             assertEquals(45_000L, summary.stages.single().nodeWaitMillis)
             assertEquals(12, summary.testReport?.passCount)
 
-            // Downstream directory matches Section 9 layout
-            val downstreamDir = saveDir.resolve("downstream/service-a-e2e-3899")
+            // Downstream directory matches Section 9 layout (collision-free slugger per CR-12)
+            val downstreamDir = saveDir.resolve("downstream/${Slugger.runDirectoryName("service-a-e2e", null, 3899)}")
             assertTrue(Files.isRegularFile(downstreamDir.resolve("metadata.json")))
             assertTrue(Files.isRegularFile(downstreamDir.resolve("summary.json")))
             assertEquals("FAILED: testLogin", FileIo.readUtf8(downstreamDir.resolve("artifacts/e2e/result.txt")))
@@ -190,15 +191,15 @@ class JenkinsClientAndArchiverTest {
                         disableTimestamper()
                     }
                 }
-                redirect("/loop0/api/json", "/loop1/api/json")
-                redirect("/loop1/api/json", "/loop2/api/json")
-                redirect("/loop2/api/json", "/loop3/api/json")
-                redirect("/loop3/api/json", "/loop4/api/json")
-                redirect("/loop4/api/json", "/loop5/api/json")
-                redirect("/loop5/api/json", "/loop6/api/json")
-                rawEndpoint("/forbidden/api/json", "denied", status = 403)
-                rawEndpoint("/unauth/api/json", "unauth", status = 401)
-                rawEndpoint("/boom/api/json", "err", status = 500)
+                redirect("/job/Loop0/api/json", "/job/Loop1/api/json")
+                redirect("/job/Loop1/api/json", "/job/Loop2/api/json")
+                redirect("/job/Loop2/api/json", "/job/Loop3/api/json")
+                redirect("/job/Loop3/api/json", "/job/Loop4/api/json")
+                redirect("/job/Loop4/api/json", "/job/Loop5/api/json")
+                redirect("/job/Loop5/api/json", "/job/Loop6/api/json")
+                rawEndpoint("/job/Forbidden/api/json", "denied", status = 403)
+                rawEndpoint("/job/Unauth/api/json", "unauth", status = 401)
+                rawEndpoint("/job/Boom/api/json", "err", status = 500)
             }
 
         JenkinsClient(
@@ -220,10 +221,10 @@ class JenkinsClientAndArchiverTest {
             assertTrue(q404.message.contains("run list"))
 
             // HTTP status mapping via rawApiGet
-            assertFailsWith<AuthException> { client.rawApiGet("/unauth/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
-            assertFailsWith<ForbiddenException> { client.rawApiGet("/forbidden/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
-            assertFailsWith<RuntimeJksException> { client.rawApiGet("/boom/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
-            assertFailsWith<RuntimeJksException> { client.rawApiGet("/loop0/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
+            assertFailsWith<AuthException> { client.rawApiGet("/job/Unauth/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
+            assertFailsWith<ForbiddenException> { client.rawApiGet("/job/Forbidden/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
+            assertFailsWith<RuntimeJksException> { client.rawApiGet("/job/Boom/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
+            assertFailsWith<RuntimeJksException> { client.rawApiGet("/job/Loop0/api/json", emptyMap(), emptyList(), allowUnrestrictedApi = true) }
 
             // Active run archive refused without --partial (exit 10), allowed with --partial
             val archiver = RunArchiver(client)

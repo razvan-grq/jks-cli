@@ -1,6 +1,7 @@
 package io.jkscli.core.config
 
 import io.jkscli.core.model.GitContext
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.Target
 import io.jkscli.core.model.UsageException
 
@@ -13,11 +14,12 @@ data class ResolvedJobTarget(
 }
 
 /**
- * Context inference engine (SPEC Section 3 & R24):
+ * Context inference engine (`CONFIG-04`):
  * - Profile: `-P/--profile` (or `<profile>@`) -> `JKS_PROFILE` -> `repo_match` glob -> `default_profile`.
  * - Job: explicit job alias or Jenkins path -> `repo_match` glob in active profile.
  * - Branch: explicit branch -> local git branch (or `@{u}` when `--upstream` is set).
  */
+@Spec("CONFIG-04")
 object ContextResolver {
     const val PROFILE_ENV: String = "JKS_PROFILE"
 

@@ -1,0 +1,34 @@
+# Domain: `RELEASE` — Native Binaries, Test DSL, CI & Cross-Platform Support
+
+### Installation & macOS Gatekeeper Note
+Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signing/notarization is configured, macOS users downloading a release tarball may need to clear Gatekeeper quarantine once: `xattr -d com.apple.quarantine ./jks`.
+
+---
+
+### RELEASE-01 — Standalone GraalVM CE 25 native binaries (macOS arm64 + Linux)
+- **Axes:** `ops` | `0.1` | `must` | `verified-live`
+- **Rule:** Releases ship standalone GraalVM CE 25 native binaries with no Java runtime required and zero companion `.so`/`.dylib` shims (`ldd` / `otool -L` verified). Warm startup must stay `< 200ms` (currently `7–10ms`). Every native CI build runs `.github/scripts/verify-native.sh` covering `--version`, warm startup, `--help`, exit-code trap (`10`), private-CA `tls_trust`, and real-PTY hidden token prompt (`secret_echoed=False`).
+- **Done when:** Native macOS arm64 and Linux builds pass `.github/scripts/verify-native.sh` (recorded locally in `spike/stack-gates.md` and enforced in `.github/workflows/ci.yml` + `main.yml`).
+- **Verified by:** `.github/scripts/verify-native.sh`, `.github/workflows/main.yml`, `spike/stack-gates.md`
+
+### RELEASE-02 — Internal fluent Kotlin test DSL backed by real spike fixtures
+- **Axes:** `ops` | `0.1` | `should` | `verified-test`
+- **Rule:** Provide an internal-only fluent Kotlin DSL (`givenJenkins { ... }` in `0.1`, plus internal trigger builders in `0.2`; no public API stability promise) built on `ktor-client-mock` and backed by sanitized golden fixtures captured from real containerized Jenkins LTS (`spike/jenkins/docker-compose.yml`).
+- **Done when:** Offline tests cover standalone and multibranch scenarios using `givenJenkins` + contract tests over all 14 golden fixtures.
+- **Verified by:** `GoldenFixturesContractTest`, `MultibranchGoldenFixtureTest`, `JenkinsClientAndArchiverTest`, `Milestone1CliIntegrationTest`
+
+### RELEASE-03 — Release pipeline hardening (SHA-pinned actions, dynamic `--version`, checksums)
+- **Axes:** `ops` | `0.1` | `must` | `verified-test`
+- **Rule:** Before cutting any `v*` release tag:
+  - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
+  - Inject release version dynamically via `-PjksVersion=...` into generated `jks-version.properties` read by `jks --version` (verified in `release.yml` against the tag).
+  - Publish combined SHA-256 `checksums.txt` alongside release tarballs.
+  - *(Build provenance attestations & expanded multi-arch targets `linux-arm64`/`macos-x86_64`/`windows-x86_64` land with `RELEASE-04` in `0.3`.)*
+- **Done when:** All workflow actions are SHA-pinned, `jks --version` reads `jks-version.properties`, and `release.yml` verifies tag version + publishes `checksums.txt`.
+- **Verified by:** `JksCommandTest`, `.github/workflows/release.yml`
+
+### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix
+- **Axes:** `compat` | `0.3` | `must` | `planned`
+- **Rule:** Ship standalone Windows x64 (`jks.exe`), `linux-arm64`, and `macos-x86_64` native binaries with build provenance attestations, add `jks completion powershell`, and enforce Windows owner-only ACL checks on `credentials.yaml` matching `AUTH-01` POSIX `0600` semantics.
+- **Done when:** Windows CI builds `jks.exe`, passes all JVM/native checks, and refuses overly permissive Windows ACLs on `credentials.yaml`.
+- **Verified by:** *(planned for `0.3`)*

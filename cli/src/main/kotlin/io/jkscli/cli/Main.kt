@@ -13,6 +13,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.versionOption
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.JksException
+import io.jkscli.core.model.Spec
+import java.util.Properties
 import kotlin.system.exitProcess
 
 class JksCommand(
@@ -26,7 +28,7 @@ class JksCommand(
     override val invokeWithoutSubcommand: Boolean = true
 
     init {
-        versionOption("0.1.0-SNAPSHOT")
+        versionOption(readCliVersion())
         subcommands(
             AuthCommand(),
             ProfileCommand(),
@@ -55,11 +57,12 @@ class JksCommand(
 }
 
 /**
- * Executes [command] with the top-level exit-code trap required by SPEC Section 4:
+ * Executes [command] with the top-level exit-code trap required by `CLI-01`:
  * - Jenkins run outcomes (`0`–`5`) and watch states (`6`–`7`) are only returned via explicit [ProgramResult] or clean completion.
  * - Clikt usage/parse errors always map to [ExitCode.USAGE_OR_VALIDATION] (`10`).
  * - Unexpected [Throwable] crashes always map to [ExitCode.RUNTIME_ERROR] (`15`), never `0`–`5`.
  */
+@Spec("CLI-01", "CLI-03")
 fun executeWithExitTrap(
     command: CliktCommand,
     args: Array<String>,
@@ -90,6 +93,16 @@ fun executeWithExitTrap(
         command.echo("Error: $detail", err = true)
         ExitCode.RUNTIME_ERROR.code
     }
+
+@Spec("RELEASE-03")
+internal fun readCliVersion(): String {
+    val stream = JksCommand::class.java.getResourceAsStream("/jks-version.properties") ?: return "0.1.0-SNAPSHOT"
+    return stream.use { input ->
+        val props = Properties()
+        props.load(input)
+        props.getProperty("version")?.takeIf { it.isNotBlank() } ?: "0.1.0-SNAPSHOT"
+    }
+}
 
 fun main(args: Array<String>) {
     val exitCode = executeWithExitTrap(JksCommand(), args)

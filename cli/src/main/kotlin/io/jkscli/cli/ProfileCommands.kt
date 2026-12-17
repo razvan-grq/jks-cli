@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import io.jkscli.core.config.ConfigLoader
 import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.model.Spec
 
 class ProfileCommand : NoOpCliktCommand(name = "profile") {
     init {
@@ -15,10 +16,11 @@ class ProfileCommand : NoOpCliktCommand(name = "profile") {
     }
 }
 
+@Spec("CONFIG-05", "CONFIG-02")
 class ProfileListCommand : JksSubcommand(name = "list") {
     override fun run() {
         val ctx = effectiveContext()
-        val config = ctx.loadAllConfig()
+        val config = ctx.loadAllConfigWithWarnings()
         val entries =
             config.profiles.values
                 .sortedBy { it.name }
@@ -55,6 +57,7 @@ class ProfileListCommand : JksSubcommand(name = "list") {
     }
 }
 
+@Spec("CONFIG-05")
 class ProfileUseCommand : JksSubcommand(name = "use") {
     private val name by argument(name = "name", help = "Profile name to set as default")
 

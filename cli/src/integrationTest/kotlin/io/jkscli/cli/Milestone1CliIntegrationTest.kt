@@ -1,22 +1,28 @@
 package io.jkscli.cli
 
 import com.github.ajalt.clikt.testing.test
+import io.jkscli.core.config.AliasesOverlayYaml
 import io.jkscli.core.config.ConfigLoader
 import io.jkscli.core.config.JobConfigYaml
 import io.jkscli.core.config.ProfileConfigYaml
 import io.jkscli.core.io.FileIo
 import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.io.YamlCodec
 import io.jkscli.core.model.Credential
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.ProcessResult
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.Slugger
+import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.fixtures.MockJenkinsServer
 import io.jkscli.jenkins.fixtures.givenJenkins
 import io.jkscli.os.FileCredentialStore
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
@@ -47,6 +53,7 @@ class Milestone1CliIntegrationTest {
         nowMillis: () -> Long = { System.currentTimeMillis() },
         sleepMillis: suspend (Long) -> Unit = {},
         minPollIntervalMillis: Long = 5_000L,
+        rawOut: ByteArrayOutputStream = ByteArrayOutputStream(),
     ): CliDependencies {
         val configDir = homeDir.resolve(".config/jks")
         val credsPath = configDir.resolve("credentials.yaml")
@@ -62,6 +69,7 @@ class Milestone1CliIntegrationTest {
             sleepMillis = sleepMillis,
             nowMillis = nowMillis,
             minPollIntervalMillis = minPollIntervalMillis,
+            rawOut = rawOut,
         )
     }
 
@@ -90,6 +98,7 @@ class Milestone1CliIntegrationTest {
     }
 
     @Test
+    @Spec("AUTH-05", "AUTH-06", "CONFIG-01", "CONFIG-05", "CLI-02", "CLI-03", "CLI-04")
     fun `auth login status logout, profile list use, and completion work end-to-end`(
         @TempDir homeDir: Path,
     ) {
@@ -158,6 +167,7 @@ class Milestone1CliIntegrationTest {
     }
 
     @Test
+    @Spec("API-01", "API-02", "IO-01")
     fun `api command enforces allowlist and returns raw JSON`(
         @TempDir homeDir: Path,
     ) {
@@ -166,11 +176,12 @@ class Milestone1CliIntegrationTest {
                 whoAmI("jdoe")
             }
         seedWorkProfile(homeDir)
-        val deps = buildDeps(homeDir, mock)
+        val rawOut = ByteArrayOutputStream()
+        val deps = buildDeps(homeDir, mock, rawOut = rawOut)
 
         val okRes = JksCommand(deps).test(listOf("api", "/whoAmI/api/json", "--query", "tree=name"))
         assertEquals(0, okRes.statusCode)
-        assertTrue(okRes.stdout.contains("\"jdoe\""))
+        assertTrue(rawOut.toString(StandardCharsets.UTF_8).contains("\"jdoe\""))
 
         // Disallowed build trigger -> exit 10
         assertEquals(
@@ -185,6 +196,7 @@ class Milestone1CliIntegrationTest {
     }
 
     @Test
+    @Spec("NAMING-01", "COMMANDS-01", "COMMANDS-03", "COMMANDS-04", "COMMANDS-05", "COMMANDS-08", "IO-01", "IO-02", "IO-04", "CLI-02")
     fun `run list, view, log, params, artifacts, download, and save work end-to-end`(
         @TempDir homeDir: Path,
     ) {
@@ -265,7 +277,8 @@ class Milestone1CliIntegrationTest {
 
         val paramsYamlRes = JksCommand(deps).test(listOf("run", "params", "service-a:feature/my-branch#14", "--diff", "--yaml"))
         assertEquals(0, paramsYamlRes.statusCode)
-        assertTrue(paramsYamlRes.stdout.contains("TEST_FILTER: \"SMOKE\""))
+        val parsedOverlay = YamlCodec.decode(AliasesOverlayYaml.serializer(), paramsYamlRes.stdout)
+        assertEquals(mapOf("TEST_FILTER" to "SMOKE"), parsedOverlay.aliases["from-run"])
         assertFalse(paramsYamlRes.stdout.contains("DEPLOY_SECRET"))
 
         // 5. run artifacts & run download --pattern
@@ -300,10 +313,12 @@ class Milestone1CliIntegrationTest {
         assertEquals(2, saveJson.artifactCount)
         assertEquals(1, saveJson.downstreamDirectories.size)
         assertTrue(Files.isRegularFile(saveDir.resolve("metadata.json")))
-        assertTrue(Files.isRegularFile(saveDir.resolve("downstream/service-a-e2e-3899/metadata.json")))
+        val dsDirName = Slugger.runDirectoryName("service-a-e2e", null, 3899)
+        assertTrue(Files.isRegularFile(saveDir.resolve("downstream/$dsDirName/metadata.json")))
     }
 
     @Test
+    @Spec("COMMANDS-06", "CLI-01", "API-03", "IO-04")
     fun `run watch enforces exit codes 0, 1, 2, 5, 6, 7, 10 and saves on completion`(
         @TempDir homeDir: Path,
     ) {
@@ -363,6 +378,7 @@ class Milestone1CliIntegrationTest {
     }
 
     @Test
+    @Spec("COMMANDS-01", "COMMANDS-06", "COMMANDS-08", "AUTH-06")
     fun `multi-run watch polls concurrently, run list deduplicates, orphan logout works, and params rejects json+yaml`(
         @TempDir homeDir: Path,
     ) {

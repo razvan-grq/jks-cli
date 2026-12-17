@@ -1,7 +1,6 @@
 package io.jkscli.cli
 
 import com.github.ajalt.clikt.parameters.arguments.argument
-import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
@@ -9,16 +8,22 @@ import io.jkscli.core.config.SafetyMerger
 import io.jkscli.core.io.AtomicFileWriter
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.io.SafePathResolver
+import io.jkscli.core.io.YamlCodec
 import io.jkscli.core.model.BuildParameter
 import io.jkscli.core.model.RunRef
+import io.jkscli.core.model.Slugger
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.RunArchiver
 import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 
+@Spec("IO-01")
 class RunLogCommand : JksSubcommand(name = "log") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
     private val tail by option("--tail", help = "Print only the last N lines").int()
@@ -33,21 +38,44 @@ class RunLogCommand : JksSubcommand(name = "log") {
         val input = ctx.resolveRunInput(runArg)
         val buildNum = requireBuildNumber(input, "Cannot fetch console log for queued run '${input.runId.canonical()}'")
 
-        val combinedLog =
-            ctx.openClient(input.profile).use { client ->
-                runBlocking { fetchCombinedLog(client, input, buildNum) }
+        ctx.openClient(input.profile).use { client ->
+            runBlocking {
+                if (!includeDownstream && tail == null) {
+                    streamSingleLog(ctx, client, input, buildNum)
+                } else {
+                    val combinedLog = fetchCombinedLog(client, input, buildNum)
+                    writeOutput(ctx, combinedLog)
+                }
             }
+        }
+    }
 
-        writeOutput(ctx, combinedLog)
+    private suspend fun streamSingleLog(
+        ctx: CliContext,
+        client: JenkinsClient,
+        input: ResolvedRunInput,
+        buildNum: Int,
+    ) {
+        val out = outputFile
+        if (out != null) {
+            client.streamConsoleToFile(input.jenkinsJobPath, input.runId.child, buildNum, Path.of(out))
+            if (!ctx.global.quiet) {
+                echo("Saved console log to $out", err = true)
+            }
+        } else {
+            val targetStream =
+                if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else ctx.deps.rawOut
+            client.streamConsoleTo(input.jenkinsJobPath, input.runId.child, buildNum, targetStream)
+        }
     }
 
     private suspend fun fetchCombinedLog(
         client: JenkinsClient,
         input: ResolvedRunInput,
         buildNum: Int,
-    ): String {
-        val parentConsole = client.getConsoleText(input.jenkinsJobPath, input.runId.child, buildNum)
-        val trimmedParent = applyTail(parentConsole, tail)
+    ): ByteArray {
+        val parentConsole = client.getConsoleBytes(input.jenkinsJobPath, input.runId.child, buildNum)
+        val trimmedParent = applyTailBytes(parentConsole, tail)
         if (!includeDownstream) return trimmedParent
 
         val downstream =
@@ -58,49 +86,71 @@ class RunLogCommand : JksSubcommand(name = "log") {
                 parentChild = input.runId.child,
                 parentNumber = buildNum,
             )
-        return buildString {
-            append(trimmedParent)
-            for (ds in downstream) {
-                val dsConsole =
-                    client.getConsoleText(
-                        jenkinsJobPath = ds.archiveTarget.jenkinsJobPath,
-                        child = ds.archiveTarget.child,
-                        buildNumber = ds.archiveTarget.buildNumber,
-                    )
-                if (isNotEmpty() && !endsWith('\n')) append('\n')
-                append("\n=== Downstream: ${ds.ref.runId} ===\n")
-                append(applyTail(dsConsole, tail))
+        val out = ByteArrayOutputStream(trimmedParent.size + 1024)
+        out.write(trimmedParent)
+        for (ds in downstream) {
+            val dsConsole =
+                client.getConsoleBytes(
+                    jenkinsJobPath = ds.archiveTarget.jenkinsJobPath,
+                    child = ds.archiveTarget.child,
+                    buildNumber = ds.archiveTarget.buildNumber,
+                )
+            val currentBytes = out.toByteArray()
+            if (currentBytes.isNotEmpty() && currentBytes.last() != '\n'.code.toByte()) {
+                out.write('\n'.code)
             }
+            out.write("\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8))
+            out.write(applyTailBytes(dsConsole, tail))
         }
+        return out.toByteArray()
     }
 
     private fun writeOutput(
         ctx: CliContext,
-        content: String,
+        content: ByteArray,
     ) {
         val out = outputFile
         if (out != null) {
-            AtomicFileWriter.writeUtf8(Path.of(out), content)
+            AtomicFileWriter.writeBytes(Path.of(out), content)
             if (!ctx.global.quiet) {
                 echo("Saved console log to $out", err = true)
             }
         } else {
-            echo(content, trailingNewline = false)
+            val targetStream =
+                if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else ctx.deps.rawOut
+            targetStream.write(content)
+            targetStream.flush()
         }
     }
 
-    private fun applyTail(
-        text: String,
+    /**
+     * Byte-exact tail preserving ANSI escapes, tabs, and non-UTF-8 bytes verbatim (`IO-01`).
+     */
+    private fun applyTailBytes(
+        bytes: ByteArray,
         lines: Int?,
-    ): String {
-        if (lines == null) return text
-        val allLines = text.lines()
-        val effective = if (allLines.isNotEmpty() && allLines.last().isEmpty()) allLines.dropLast(1) else allLines
-        val kept = effective.takeLast(lines)
-        return if (kept.isEmpty()) "" else kept.joinToString("\n") + "\n"
+    ): ByteArray {
+        if (lines == null || bytes.isEmpty()) return bytes
+        val lf = '\n'.code.toByte()
+        var idx = bytes.size - 1
+        if (bytes[idx] == lf) {
+            idx -= 1
+        }
+        var remaining = lines
+        while (idx >= 0) {
+            if (bytes[idx] == lf) {
+                remaining -= 1
+                if (remaining == 0) {
+                    return bytes.copyOfRange(idx + 1, bytes.size)
+                }
+            }
+            idx -= 1
+        }
+        return bytes
     }
 }
 
+@Spec("COMMANDS-08")
 class RunParamsCommand : JksSubcommand(name = "params") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
     private val diffOnly by option("--diff", help = "Show only parameters differing from job defaults").flag()
@@ -118,7 +168,7 @@ class RunParamsCommand : JksSubcommand(name = "params") {
                 runBlocking { fetchFilteredParams(client, input) }
             }
 
-        // R27: always warn on stderr to review string parameters for accidental secrets before sharing.
+        // COMMANDS-08: always warn on stderr to review string parameters for accidental secrets before sharing.
         echo("Note: PasswordParameterValue entries are omitted; review string parameters for secrets before sharing.", err = true)
         renderParams(ctx, input, params, omittedPasswords)
     }
@@ -204,21 +254,17 @@ class RunParamsCommand : JksSubcommand(name = "params") {
     }
 
     private fun renderYamlAliasBlock(params: Map<String, String?>) {
-        echo("aliases:")
-        echo("  from-run:")
-        for ((k, v) in params) {
-            val escaped =
-                (v ?: "")
-                    .replace("\\", "\\\\")
-                    .replace("\"", "\\\"")
-                    .replace("\r", "\\r")
-                    .replace("\n", "\\n")
-                    .replace("\t", "\\t")
-            echo("    $k: \"$escaped\"")
-        }
+        // COMMANDS-08: serialize via YamlCodec so special keys/values (colons, `#`, control chars) produce valid YAML.
+        val block =
+            ParamsYamlAliasExport(
+                aliases = mapOf("from-run" to params.mapValues { (_, v) -> v ?: "" }),
+            )
+        val encoded = YamlCodec.encode(ParamsYamlAliasExport.serializer(), block)
+        echo(encoded, trailingNewline = false)
     }
 }
 
+@Spec("IO-02")
 class RunArtifactsCommand : JksSubcommand(name = "artifacts") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
 
@@ -258,17 +304,28 @@ class RunArtifactsCommand : JksSubcommand(name = "artifacts") {
     }
 }
 
+@Spec("IO-02", "IO-03")
 class RunDownloadCommand : JksSubcommand(name = "download") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
     private val pattern by option("--pattern", help = "Glob pattern to filter artifact relative paths")
-    private val outputDir by option("-o", "--output", help = "Destination directory").default(".")
+    private val outputDir by option("-o", "--output", help = "Destination directory (default: run-specific subfolder)")
+    private val overwrite by option("--overwrite", help = "Overwrite existing files in destination directory").flag()
+    private val windowsSafe by option("--windows-safe", help = "Enforce Windows-safe artifact path rules on POSIX hosts").flag()
 
     override fun run() {
         val ctx = effectiveContext()
         val input = ctx.resolveRunInput(runArg)
         val buildNum = requireBuildNumber(input, "Queued run '${input.runId.canonical()}' has no archived artifacts")
 
-        val destRoot = Path.of(outputDir).toAbsolutePath().normalize()
+        val destRoot =
+            if (outputDir != null) {
+                Path.of(outputDir!!).toAbsolutePath().normalize()
+            } else {
+                ctx.deps.workingDirProvider()
+                    .resolve(Slugger.runDirectoryName(input.jobDisplayName, input.runId.child, buildNum))
+                    .toAbsolutePath()
+                    .normalize()
+            }
         Files.createDirectories(destRoot)
 
         val (runId, downloaded) =
@@ -301,9 +358,10 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
                 details.artifacts
             }
 
+        val effectiveWindowsSafe = windowsSafe || SafePathResolver.isWindowsHost()
         val results =
             matching.map { artifact ->
-                val destFile = SafePathResolver.resolveWithin(destRoot, artifact.relativePath)
+                val destFile = SafePathResolver.resolveWithin(destRoot, artifact.relativePath, windowsSafe = effectiveWindowsSafe)
                 val bytes =
                     client.downloadArtifact(
                         jenkinsJobPath = input.jenkinsJobPath,
@@ -311,6 +369,7 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
                         buildNumber = buildNum,
                         artifactRelativePath = artifact.relativePath,
                         targetFile = destFile,
+                        replaceExisting = overwrite,
                     )
                 DownloadedArtifactJson(
                     relativePath = artifact.relativePath,
@@ -348,10 +407,12 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
     }
 }
 
+@Spec("IO-04")
 class RunSaveCommand : JksSubcommand(name = "save") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
     private val dirArg by argument(name = "dir", help = "Target archive directory")
     private val partial by option("--partial", help = "Allow archiving an in-progress run").flag()
+    private val windowsSafe by option("--windows-safe", help = "Enforce Windows-safe artifact path rules on POSIX hosts").flag()
 
     override fun run() {
         val ctx = effectiveContext()
@@ -382,9 +443,23 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         targetDir = Path.of(dirArg),
                         partial = partial,
                         downstreamTargets = downstream.map { it.archiveTarget },
+                        windowsSafe = windowsSafe || SafePathResolver.isWindowsHost(),
                     )
                 }
             }
+
+        if (archiveResult.skippedActiveDownstream.isNotEmpty()) {
+            echo(
+                "Note: skipped archiving active downstream run(s): ${archiveResult.skippedActiveDownstream.joinToString(", ")}",
+                err = true,
+            )
+        }
+        if (archiveResult.skippedArtifacts.isNotEmpty()) {
+            echo(
+                "Warning: skipped unsafe artifact(s): ${archiveResult.skippedArtifacts.joinToString("; ")}",
+                err = true,
+            )
+        }
 
         when {
             ctx.global.json -> {
@@ -397,6 +472,8 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         partial = archiveResult.metadata.partial,
                         artifactCount = archiveResult.artifactCount,
                         downstreamDirectories = archiveResult.downstreamDirectories.map { it.toString() },
+                        skippedActiveDownstream = archiveResult.skippedActiveDownstream,
+                        skippedArtifacts = archiveResult.skippedArtifacts,
                     )
                 echo(JsonCodec.encode(RunSaveJson.serializer(), payload))
             }

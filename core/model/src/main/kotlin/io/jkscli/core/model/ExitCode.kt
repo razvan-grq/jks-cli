@@ -1,5 +1,6 @@
 package io.jkscli.core.model
 
+@Spec("CLI-01")
 enum class ExitCode(
     val code: Int,
 ) {
@@ -21,7 +22,7 @@ enum class ExitCode(
 
     companion object {
         /**
-         * Severity rank for multi-run `run watch` exit precedence (SPEC Section 4):
+         * Severity rank for multi-run `run watch` exit precedence (`CLI-01`):
          * `15` / `11` / `12` / `14` / `13` / `10` > `7` > `1` > `2` > `3` > `4` > `5` > `6` > `0`.
          */
         fun severityRank(code: ExitCode): Int =

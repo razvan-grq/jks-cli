@@ -25,7 +25,7 @@ data class NodeWaitAnalysis(
 }
 
 /**
- * Parses Jenkins Pipeline console logs for executor/node wait durations (R9).
+ * Parses Jenkins Pipeline console logs for executor/node wait durations (`COMMANDS-05`).
  *
  * Design verified against real Jenkins Pipeline logs:
  * 1. Measures strictly `[Pipeline] node` -> `Running on <agent> in <workspace>`, NOT
@@ -40,6 +40,7 @@ data class NodeWaitAnalysis(
  *    cleanly to `null` rather than guessing wrong, while sequential stages before and after
  *    the parallel block remain exact.
  */
+@Spec("COMMANDS-05")
 object TimestampWaitParser {
     private val BRACKETED_LINE_REGEX =
         Regex("""^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))]\s?(.*)$""")

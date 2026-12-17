@@ -3,6 +3,7 @@ package io.jkscli.jenkins.fixtures
 import io.jkscli.core.model.JenkinsPathEncoder
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.Spec
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
@@ -29,6 +30,7 @@ data class RecordedRequest(
     val headers: Map<String, String>,
 )
 
+@Spec("RELEASE-02")
 class MockJenkinsServer(
     val baseUrl: String,
     val engine: MockEngine,
@@ -119,6 +121,18 @@ class JenkinsServerBuilder internal constructor(
             MockRoute(status = status, body = body, contentType = contentType, extraHeaders = extraHeaders)
     }
 
+    fun rawBytesEndpoint(
+        relativePath: String,
+        bytes: ByteArray,
+        status: Int = 200,
+        contentType: String = ContentType.Application.OctetStream.toString(),
+        extraHeaders: Map<String, String> = emptyMap(),
+    ) {
+        val normalized = if (relativePath.startsWith("/")) relativePath else "/$relativePath"
+        customRoutes["$baseUrl$normalized"] =
+            MockRoute(status = status, body = "", contentType = contentType, extraHeaders = extraHeaders, rawBytes = bytes)
+    }
+
     fun redirect(
         relativePath: String,
         location: String,
@@ -199,11 +213,21 @@ class JenkinsServerBuilder internal constructor(
                                 put(k, listOf(v))
                             }
                         }
-                    respond(
-                        content = matched.body,
-                        status = HttpStatusCode.fromValue(matched.status),
-                        headers = headersOf(*responseHeaders.entries.map { it.key to it.value }.toTypedArray()),
-                    )
+                    val responseHeadersObj =
+                        headersOf(*responseHeaders.entries.map { it.key to it.value }.toTypedArray())
+                    if (matched.rawBytes != null) {
+                        respond(
+                            content = matched.rawBytes,
+                            status = HttpStatusCode.fromValue(matched.status),
+                            headers = responseHeadersObj,
+                        )
+                    } else {
+                        respond(
+                            content = matched.body,
+                            status = HttpStatusCode.fromValue(matched.status),
+                            headers = responseHeadersObj,
+                        )
+                    }
                 }
             }
 
@@ -379,7 +403,7 @@ class JenkinsServerBuilder internal constructor(
         childSpec: ChildJobSpec,
     ): JsonObject =
         buildJsonObject {
-            val encodedName = JenkinsPathEncoder.encodePathSegment(childSpec.name)
+            val encodedName = JenkinsPathEncoder.encodeBranchJobName(childSpec.name)
             put("_class", "org.jenkinsci.plugins.workflow.job.WorkflowJob")
             put("name", encodedName)
             put("fullName", "${job.path}/$encodedName")
@@ -903,11 +927,12 @@ class RunBuilder internal constructor(
     }
 }
 
-internal data class MockRoute(
+internal class MockRoute(
     val status: Int,
     val body: String,
     val contentType: String,
     val extraHeaders: Map<String, String> = emptyMap(),
+    val rawBytes: ByteArray? = null,
 )
 
 internal data class QueueItemSpec(

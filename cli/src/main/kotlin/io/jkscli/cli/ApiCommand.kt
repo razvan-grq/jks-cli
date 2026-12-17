@@ -3,9 +3,11 @@ package io.jkscli.cli
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import kotlinx.coroutines.runBlocking
 
+@Spec("API-01", "API-02", "IO-01")
 class ApiCommand : JksSubcommand(name = "api") {
     private val path by argument(name = "path", help = "Allowlisted read-only Jenkins API path")
     private val queries by option("--query", help = "Query parameter as k=v (repeatable)").multiple()
@@ -16,19 +18,17 @@ class ApiCommand : JksSubcommand(name = "api") {
         val queryMap = parseQueryParams(queries)
         val configuredJobPaths = profile.jobs.values.map { it.path }
 
-        val response =
-            ctx.openClient(profile).use { client ->
-                runBlocking {
-                    client.rawApiGet(
-                        rawPath = path,
-                        queryParams = queryMap,
-                        configuredJobPaths = configuredJobPaths,
-                        allowUnrestrictedApi = profile.allowUnrestrictedApi,
-                    )
-                }
+        ctx.openClient(profile).use { client ->
+            runBlocking {
+                client.streamRawApiGet(
+                    rawPath = path,
+                    queryParams = queryMap,
+                    configuredJobPaths = configuredJobPaths,
+                    allowUnrestrictedApi = profile.allowUnrestrictedApi,
+                    output = ctx.deps.rawOut,
+                )
             }
-
-        echo(response.body, trailingNewline = !response.body.endsWith('\n'))
+        }
     }
 
     private fun parseQueryParams(rawQueries: List<String>): Map<String, String> {

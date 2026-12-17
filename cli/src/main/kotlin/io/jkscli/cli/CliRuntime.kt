@@ -10,6 +10,7 @@ import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunId
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.JenkinsConnectionConfig
@@ -17,6 +18,7 @@ import io.jkscli.os.FileCredentialStore
 import io.jkscli.os.GitContextResolver
 import io.jkscli.os.JvmProcessRunner
 import kotlinx.coroutines.delay
+import java.io.OutputStream
 import java.nio.file.Path
 
 data class GlobalOptions(
@@ -57,6 +59,8 @@ class CliDependencies(
     val sleepMillis: suspend (Long) -> Unit = { ms -> delay(ms) },
     val nowMillis: () -> Long = { System.currentTimeMillis() },
     val minPollIntervalMillis: Long = 5_000L,
+    val rawOut: OutputStream = System.out,
+    val isStdoutTty: () -> Boolean = { System.console() != null },
 )
 
 data class ResolvedRunInput(
@@ -70,6 +74,7 @@ data class ResolvedRunInput(
 class CliContext(
     val deps: CliDependencies,
     val global: GlobalOptions,
+    private val warningSink: (String) -> Unit = { System.err.println(it) },
 ) {
     private var cachedGitContext: GitContext? = null
     private var gitContextLoaded: Boolean = false
@@ -96,20 +101,30 @@ class CliContext(
         command.echo(warning, err = true)
     }
 
+    fun warn(message: String) {
+        warningSink(message)
+    }
+
     fun loadAllConfig(): ResolvedConfig = ConfigLoader.load(configDir())
+
+    fun loadAllConfigWithWarnings(): ResolvedConfig {
+        val loaded = ConfigLoader.loadWithWarnings(configDir())
+        loaded.warnings.forEach(warningSink)
+        return loaded.config
+    }
 
     fun resolveProfile(explicitOverride: String? = null): ResolvedProfileConfig {
         val flagProfile = explicitOverride ?: global.profile
         val envProfile = env()[ContextResolver.PROFILE_ENV]?.takeIf { it.isNotBlank() }
 
-        // R23 isolation: when profile is explicitly named via flag, `<profile>@`, or env var,
+        // CONFIG-02: when profile is explicitly named via flag, `<profile>@`, or env var,
         // load ONLY that profile so an unrelated malformed profile file never blocks this call.
         val directName = flagProfile ?: envProfile
         if (directName != null) {
             return ConfigLoader.loadProfile(configDir(), directName)
         }
 
-        val allConfig = loadAllConfig()
+        val allConfig = loadAllConfigWithWarnings()
         return ContextResolver.resolveProfile(
             config = allConfig,
             explicitProfile = null,
@@ -133,6 +148,12 @@ class CliContext(
                 token = credential.token,
                 tlsTrustPemPath = profile.tlsTrust?.let { Path.of(it) },
                 allowInsecureLocalhost = profile.allowInsecureLocalhost,
+                requestTimeoutMillis =
+                    profile.requestTimeoutSeconds?.times(1_000L)
+                        ?: JenkinsConnectionConfig.DEFAULT_REQUEST_TIMEOUT_MILLIS,
+                idleTimeoutMillis =
+                    profile.idleTimeoutSeconds?.times(1_000L)
+                        ?: JenkinsConnectionConfig.DEFAULT_IDLE_TIMEOUT_MILLIS,
             )
         return deps.clientFactory(connectionConfig)
     }

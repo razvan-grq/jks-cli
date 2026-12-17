@@ -1,0 +1,75 @@
+{
+  "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+  "actions": [
+    {
+      "_class": "hudson.model.CauseAction",
+      "causes": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.support.steps.build.BuildUpstreamCause",
+          "shortDescription": "Started by upstream project \"Platform/Service-A-MB/feature%2Fx\" build number 2",
+          "upstreamBuild": 2,
+          "upstreamProject": "Platform/Service-A-MB/feature%2Fx",
+          "upstreamUrl": "job/Platform/job/Service-A-MB/job/feature%252Fx/"
+        }
+      ]
+    },
+    {},
+    {
+      "_class": "hudson.model.ParametersAction",
+      "parameters": []
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+    },
+    {},
+    {
+      "_class": "hudson.tasks.junit.TestResultAction",
+      "failCount": 0,
+      "skipCount": 1,
+      "totalCount": 2,
+      "urlName": "testReport"
+    },
+    {},
+    {},
+    {},
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+    },
+    {
+      "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+    },
+    {},
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+    },
+    {},
+    {}
+  ],
+  "artifacts": [
+    {
+      "displayPath": "result.txt",
+      "fileName": "result.txt",
+      "relativePath": "result.txt"
+    }
+  ],
+  "building": false,
+  "description": null,
+  "displayName": "#1",
+  "duration": 368,
+  "estimatedDuration": 368,
+  "executor": null,
+  "fullDisplayName": "Platform \u00bb Service-A-E2E #1",
+  "id": "1",
+  "keepLog": false,
+  "number": 1,
+  "queueId": 12,
+  "result": "SUCCESS",
+  "timestamp": 1797532587764,
+  "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-E2E/1/",
+  "changeSets": [],
+  "culprits": [],
+  "inProgress": false,
+  "nextBuild": null,
+  "previousBuild": null
+}

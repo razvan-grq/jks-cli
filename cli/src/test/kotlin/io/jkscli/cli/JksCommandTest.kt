@@ -5,19 +5,22 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.testing.test
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.ExitCode
+import io.jkscli.core.model.Spec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class JksCommandTest {
     @Test
+    @Spec("RELEASE-03")
     fun `version flag prints version and exits 0`() {
         val result = JksCommand().test("--version")
         assertEquals(0, result.statusCode)
-        assertTrue(result.stdout.contains("0.1.0-SNAPSHOT"))
+        assertTrue(result.stdout.contains(readCliVersion()))
     }
 
     @Test
+    @Spec("CLI-01")
     fun `unknown option maps to exit code 10 instead of Clikt default 1`() {
         val exitCode = executeWithExitTrap(JksCommand(), arrayOf("--does-not-exist"))
         assertEquals(ExitCode.USAGE_OR_VALIDATION.code, exitCode)

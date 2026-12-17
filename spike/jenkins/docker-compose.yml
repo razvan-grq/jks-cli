@@ -1,0 +1,13 @@
+services:
+  jenkins:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jks-dev-jenkins
+    ports:
+      - "127.0.0.1:18080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/jenkins/login >/dev/null && test -f /tmp/jdoe.token"]
+      interval: 3s
+      timeout: 3s
+      retries: 40

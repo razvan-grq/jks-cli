@@ -1,12 +1,16 @@
 package io.jkscli.core.io
 
 import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.Spec
+import io.jkscli.core.model.UsageException
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import okio.buffer
 import okio.source
+import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,10 +20,11 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 /**
- * Concurrency-safe atomic file writer (R20).
+ * Concurrency-safe atomic file writer (`IO-05`).
  * Writes to a sibling temporary file (with POSIX `0600` on creation when [ownerOnly] is true)
  * and atomically renames it over the target.
  */
+@Spec("IO-05")
 object AtomicFileWriter {
     private val OWNER_ONLY_FILE_PERMS: Set<PosixFilePermission> =
         setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
@@ -35,16 +40,23 @@ object AtomicFileWriter {
         target: Path,
         content: String,
         ownerOnly: Boolean = false,
+        replaceExisting: Boolean = true,
     ) {
-        writeBytes(target, content.toByteArray(Charsets.UTF_8), ownerOnly)
+        writeBytes(target, content.toByteArray(Charsets.UTF_8), ownerOnly, replaceExisting)
     }
 
     fun writeBytes(
         target: Path,
         bytes: ByteArray,
         ownerOnly: Boolean = false,
+        replaceExisting: Boolean = true,
     ) {
-        writeAtomic(target, ownerOnly) { tmpPath ->
+        if (!replaceExisting && Files.exists(target)) {
+            throw UsageException(
+                "Refusing to overwrite existing file '$target'. Pass --overwrite to replace existing files.",
+            )
+        }
+        writeAtomic(target, ownerOnly, replaceExisting) { tmpPath ->
             FileSystem.SYSTEM.sink(tmpPath.toOkioPath()).buffer().use { sink ->
                 sink.write(bytes)
                 sink.flush()
@@ -56,9 +68,15 @@ object AtomicFileWriter {
         target: Path,
         input: InputStream,
         ownerOnly: Boolean = false,
+        replaceExisting: Boolean = true,
     ): Long {
+        if (!replaceExisting && Files.exists(target)) {
+            throw UsageException(
+                "Refusing to overwrite existing file '$target'. Pass --overwrite to replace existing files.",
+            )
+        }
         var totalBytes = 0L
-        writeAtomic(target, ownerOnly) { tmpPath ->
+        writeAtomic(target, ownerOnly, replaceExisting) { tmpPath ->
             input.source().use { src ->
                 FileSystem.SYSTEM.sink(tmpPath.toOkioPath()).buffer().use { sink ->
                     totalBytes = sink.writeAll(src)
@@ -69,9 +87,86 @@ object AtomicFileWriter {
         return totalBytes
     }
 
+    /**
+     * Opens a staged atomic file write returning a [StagedAtomicFile] handle so callers (including
+     * coroutine streaming loops) can write chunks directly to disk and call [StagedAtomicFile.commit]
+     * on completion. Uncommitted temp files are deleted automatically on [AutoCloseable.close].
+     */
+    fun beginStagedWrite(
+        target: Path,
+        ownerOnly: Boolean = false,
+        replaceExisting: Boolean = true,
+    ): StagedAtomicFile {
+        val normalized = target.toAbsolutePath().normalize()
+        if (!replaceExisting && Files.exists(normalized)) {
+            throw UsageException(
+                "Refusing to overwrite existing file '$normalized'. Pass --overwrite to replace existing files.",
+            )
+        }
+        val parent =
+            normalized.parent
+                ?: throw RuntimeJksException("Target path '$target' has no parent directory")
+        return try {
+            ensureParentDir(parent, ownerOnly)
+            val tmpFile = parent.resolve(".${normalized.fileName}.${UUID.randomUUID()}.tmp")
+            val createdTemp = createTempFile(tmpFile, ownerOnly)
+            StagedAtomicFile(
+                tempPath = createdTemp,
+                targetPath = normalized,
+                ownerOnly = ownerOnly,
+                replaceExisting = replaceExisting,
+            )
+        } catch (e: IOException) {
+            throw RuntimeJksException("Failed to stage file '$normalized': ${e.message}", e)
+        }
+    }
+
+    class StagedAtomicFile internal constructor(
+        private val tempPath: Path,
+        private val targetPath: Path,
+        private val ownerOnly: Boolean,
+        private val replaceExisting: Boolean,
+    ) : AutoCloseable {
+        val outputStream: OutputStream = BufferedOutputStream(Files.newOutputStream(tempPath))
+        private var committed: Boolean = false
+        private var closed: Boolean = false
+
+        fun commit() {
+            if (committed) return
+            try {
+                outputStream.flush()
+                outputStream.close()
+                closed = true
+                if (ownerOnly) {
+                    applyPosixPermissionsIfSupported(tempPath, OWNER_ONLY_FILE_PERMS)
+                }
+                moveToTarget(tempPath, targetPath, replaceExisting)
+                committed = true
+            } catch (e: java.nio.file.FileAlreadyExistsException) {
+                throw UsageException(
+                    "Refusing to overwrite existing file '$targetPath'. Pass --overwrite to replace existing files.",
+                    e,
+                )
+            } catch (e: IOException) {
+                throw RuntimeJksException("Failed to commit file '$targetPath': ${e.message}", e)
+            }
+        }
+
+        override fun close() {
+            if (!closed) {
+                runCatching { outputStream.close() }
+                closed = true
+            }
+            if (!committed) {
+                runCatching { Files.deleteIfExists(tempPath) }
+            }
+        }
+    }
+
     private fun writeAtomic(
         target: Path,
         ownerOnly: Boolean,
+        replaceExisting: Boolean = true,
         writer: (Path) -> Unit,
     ) {
         val normalized = target.toAbsolutePath().normalize()
@@ -90,11 +185,16 @@ object AtomicFileWriter {
                 if (ownerOnly) {
                     applyPosixPermissionsIfSupported(createdTemp, OWNER_ONLY_FILE_PERMS)
                 }
-                moveReplacing(createdTemp, normalized)
+                moveToTarget(createdTemp, normalized, replaceExisting)
             } catch (t: Throwable) {
                 runCatching { Files.deleteIfExists(createdTemp) }
                 throw t
             }
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            throw UsageException(
+                "Refusing to overwrite existing file '$normalized'. Pass --overwrite to replace existing files.",
+                e,
+            )
         } catch (e: IOException) {
             throw RuntimeJksException("Failed to write file '$normalized': ${e.message}", e)
         }
@@ -134,10 +234,16 @@ object AtomicFileWriter {
         }
     }
 
-    private fun moveReplacing(
+    private fun moveToTarget(
         source: Path,
         target: Path,
+        replaceExisting: Boolean,
     ) {
+        if (!replaceExisting) {
+            // Move without REPLACE_EXISTING so concurrent creation also fails cleanly.
+            Files.move(source, target)
+            return
+        }
         try {
             Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: AtomicMoveNotSupportedException) {

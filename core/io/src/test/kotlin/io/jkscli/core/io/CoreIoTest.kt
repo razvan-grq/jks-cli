@@ -1,6 +1,7 @@
 package io.jkscli.core.io
 
 import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import kotlinx.serialization.Serializable
 import org.junit.jupiter.api.io.TempDir
@@ -121,6 +122,34 @@ class CoreIoTest {
         } finally {
             outside.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    @Spec("IO-05")
+    fun `atomic file writer handles concurrent multi-threaded writers without corruption`(
+        @TempDir tempDir: Path,
+    ) {
+        val target = tempDir.resolve("concurrent.txt")
+        val payloads = (0 until 8).map { id -> "writer-$id:" + "x".repeat(256) + "\n" }
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val threads =
+            payloads.map { payload ->
+                Thread {
+                    try {
+                        repeat(10) {
+                            AtomicFileWriter.writeUtf8(target, payload)
+                        }
+                    } catch (t: Throwable) {
+                        errors.add(t)
+                    }
+                }
+            }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+
+        assertTrue(errors.isEmpty(), "Expected zero concurrent write errors, got: $errors")
+        val finalContent = FileIo.readUtf8(target)
+        assertTrue(finalContent in payloads, "Expected intact payload after concurrent writes, got: '$finalContent'")
     }
 
     private fun tryCreateSymlink(

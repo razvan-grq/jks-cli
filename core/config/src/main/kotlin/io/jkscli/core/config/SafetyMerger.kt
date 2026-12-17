@@ -1,11 +1,14 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.Spec
+
 /**
- * S2 safety merge semantics and glob matching (SPEC Section 5 & Section 8):
+ * Safety merge semantics and glob matching (`CONFIG-06`, `TRIGGER-06`):
  * - `protected_branches` patterns are union-additive (a profile/job can never clear shared rules).
  * - `protected_params` keys are union-additive; for the same parameter defined at multiple levels,
  *   `safe_values` are intersected (a lower level can only tighten, never widen, allowed values).
  */
+@Spec("CONFIG-06", "TRIGGER-06")
 object SafetyMerger {
     fun mergeProtectedBranches(vararg levels: Collection<String>): Set<String> {
         val result = LinkedHashSet<String>()

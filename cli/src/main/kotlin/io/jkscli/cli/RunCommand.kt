@@ -14,15 +14,18 @@ import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.CauseKind
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.NodeWaitAnalysis
+import io.jkscli.core.model.NotFoundException
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.TimestampWaitParser
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.JenkinsClient
 import kotlinx.coroutines.runBlocking
 
 internal const val RUN_ID_ARG_HELP: String = "Run identifier"
+private const val MAX_LIST_LIMIT: Int = 500
 
 internal fun requireBuildNumber(
     input: ResolvedRunInput,
@@ -46,6 +49,7 @@ class RunCommand : NoOpCliktCommand(name = "run") {
     }
 }
 
+@Spec("COMMANDS-01", "COMMANDS-07")
 class RunListCommand : JksSubcommand(name = "list") {
     private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
     private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
@@ -64,17 +68,14 @@ class RunListCommand : JksSubcommand(name = "list") {
             ctx.emitUpstreamWarningIfNeeded(this)
         }
 
-        val resolvedJob =
-            if (mineFlag && jobFlag == null) {
-                null
-            } else {
-                ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = gitContext)
-            }
+        // COMMANDS-01: always resolve repo-mapped job even with `--mine` so webhook-triggered runs on the
+        // current branch are included identically to `run watch`.
+        val resolvedJob = ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = gitContext)
 
         val runs =
             ctx.openClient(profile).use { client ->
                 runBlocking {
-                    val fetched = fetchRuns(client, profile, resolvedJob, gitContext)
+                    val fetched = fetchRuns(ctx, client, profile, resolvedJob, gitContext)
                     val filtered = expectedStatus?.let { s -> fetched.filter { it.status == s } } ?: fetched
                     RunDiscovery.sortNewestFirst(filtered).take(limit)
                 }
@@ -87,12 +88,13 @@ class RunListCommand : JksSubcommand(name = "list") {
         if (mineFlag && allFlag) {
             throw UsageException("Cannot combine --mine and --all")
         }
-        if (limit <= 0) {
-            throw UsageException("--limit must be a positive integer, got $limit")
+        if (limit !in 1..MAX_LIST_LIMIT) {
+            throw UsageException("--limit must be between 1 and $MAX_LIST_LIMIT, got $limit")
         }
     }
 
     private suspend fun fetchRuns(
+        ctx: CliContext,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
@@ -100,8 +102,8 @@ class RunListCommand : JksSubcommand(name = "list") {
     ): List<RunSummary> =
         when {
             allFlag -> fetchAllBranchRuns(client, profile, resolvedJob)
-            mineFlag || resolvedJob == null -> fetchMineRuns(client, profile, resolvedJob, gitContext)
-            else -> fetchDefaultTargetRuns(client, profile, resolvedJob, gitContext)
+            mineFlag || resolvedJob == null -> fetchMineRuns(ctx, client, profile, resolvedJob, gitContext)
+            else -> fetchDefaultTargetRuns(ctx, client, profile, resolvedJob, gitContext)
         }
 
     private suspend fun fetchAllBranchRuns(
@@ -121,16 +123,24 @@ class RunListCommand : JksSubcommand(name = "list") {
             jobDisplayName = target.displayName,
             branch = null,
             limit = limit,
+            allowNotFound = false,
         )
     }
 
     private suspend fun fetchMineRuns(
+        ctx: CliContext,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
         gitContext: GitContext?,
     ): List<RunSummary> {
-        val all = RunDiscovery.collectAllConfiguredRuns(client, profile, buildsPerJob = limit)
+        val all =
+            RunDiscovery.collectAllConfiguredRuns(
+                client = client,
+                profile = profile,
+                buildsPerJob = limit,
+                onWarning = ctx::warn,
+            )
         val inferredBranch = branchFlag ?: gitContext?.localBranch
         return RunDiscovery.filterMine(
             allRuns = all,
@@ -141,6 +151,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 
     private suspend fun fetchDefaultTargetRuns(
+        ctx: CliContext,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget,
@@ -155,11 +166,18 @@ class RunListCommand : JksSubcommand(name = "list") {
                 jobDisplayName = resolvedJob.displayName,
                 branch = targetBranch,
                 limit = limit,
+                allowNotFound = jobFlag == null && branchFlag == null,
             )
         if (targetRuns.isEmpty()) return emptyList()
 
-        // Deduplicate target runs against configured jobs before linking downstream references (R3).
-        val allConfigured = RunDiscovery.collectAllConfiguredRuns(client, profile, buildsPerJob = limit)
+        // COMMANDS-01: deduplicate target runs against configured jobs before linking downstream references.
+        val allConfigured =
+            RunDiscovery.collectAllConfiguredRuns(
+                client = client,
+                profile = profile,
+                buildsPerJob = limit,
+                onWarning = ctx::warn,
+            )
         val deduped = LinkedHashMap<String, RunSummary>()
         targetRuns.forEach { deduped[it.runId] = it }
         allConfigured.forEach { deduped.putIfAbsent(it.runId, it) }
@@ -208,6 +226,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 }
 
+@Spec("COMMANDS-04", "COMMANDS-03", "COMMANDS-05", "COMMANDS-07")
 class RunViewCommand : JksSubcommand(name = "view") {
     private val runArg by argument(name = "run", help = "$RUN_ID_ARG_HELP (e.g. service-a:main#14 or service-a#q7)")
 
@@ -234,6 +253,12 @@ class RunViewCommand : JksSubcommand(name = "view") {
         queueId: Long,
     ): RunViewJson {
         val item = client.getQueueItem(queueId)
+        RunDiscovery.verifyQueueItemMatchesJob(
+            item = item,
+            jenkinsJobPath = input.jenkinsJobPath,
+            child = input.runId.child,
+            baseUrl = client.config.normalizedBaseUrl,
+        )
         val status =
             when {
                 item.cancelled -> RunStatus.ABORTED
@@ -307,10 +332,11 @@ class RunViewCommand : JksSubcommand(name = "view") {
         input: ResolvedRunInput,
         buildNumber: Int,
     ): NodeWaitAnalysis {
+        // COMMANDS-07: only degrade on 404; never swallow auth/forbidden/server failures.
         val consoleText =
             try {
                 client.getConsoleText(input.jenkinsJobPath, input.runId.child, buildNumber)
-            } catch (_: Exception) {
+            } catch (_: NotFoundException) {
                 ""
             }
         val rawWait = TimestampWaitParser.parse(consoleText)

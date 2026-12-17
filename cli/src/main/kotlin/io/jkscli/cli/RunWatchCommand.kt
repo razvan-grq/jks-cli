@@ -9,10 +9,13 @@ import io.jkscli.core.config.ContextResolver
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.ExitCode
+import io.jkscli.core.model.JksException
 import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Slugger
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
@@ -20,17 +23,23 @@ import io.jkscli.jenkins.RunArchiver
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
+private const val MAX_TRANSIENT_POLL_RETRIES: Int = 2
+
 private data class WatchedTarget(
     val jenkinsJobPath: String,
     val jobDisplayName: String,
     val child: String?,
     var currentRef: RunRef,
-)
+    var transientErrors: Int = 0,
+) {
+    fun canonicalRunId(): String = RunId(null, jobDisplayName, child, currentRef).canonical()
+}
 
 /**
  * Watches a single run (`jks run watch <run>`) or all currently active runs in `--mine`
- * (`jks run watch`) using a single shared poll loop so runs report and save immediately as each finishes (R5, R6, R13, R22).
+ * (`jks run watch`) using a single shared poll loop so runs report and save immediately as each finishes (`COMMANDS-06`, `COMMANDS-07`, `IO-04`).
  */
+@Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "IO-04", "API-03")
 class RunWatchCommand : JksSubcommand(name = "watch") {
     private val runArg by argument(name = "run", help = "$RUN_ID_ARG_HELP (omit to watch all active runs in --mine)").optional()
     private val saveDir by option("--save", help = "Save completed run(s) to this directory")
@@ -40,7 +49,10 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
     override fun run() {
         val ctx = effectiveContext()
         val intervalMs = validateInterval(ctx)
-        val deadlineMs = timeoutRaw?.let { ctx.deps.nowMillis() + DurationParser.parseMillis(it) }
+        val deadlineMs =
+            timeoutRaw?.let {
+                DurationParser.computeDeadlineMillis(ctx.deps.nowMillis(), DurationParser.parseMillis(it))
+            }
 
         val watchOutcome =
             if (runArg != null) {
@@ -59,7 +71,7 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
         val intervalMs = DurationParser.parseMillis(intervalRaw)
         if (intervalMs < ctx.deps.minPollIntervalMillis) {
             throw UsageException(
-                "Poll interval '$intervalRaw' is below the safe minimum of ${DurationParser.formatMillis(ctx.deps.minPollIntervalMillis)} (S6)",
+                "Poll interval '$intervalRaw' is below the safe minimum of ${DurationParser.formatMillis(ctx.deps.minPollIntervalMillis)} (API-03)",
             )
         }
         return intervalMs
@@ -107,7 +119,7 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
 
         return ctx.openClient(profile).use { client ->
             runBlocking {
-                val all = RunDiscovery.collectAllConfiguredRuns(client, profile)
+                val all = RunDiscovery.collectAllConfiguredRuns(client, profile, onWarning = ctx::warn)
                 val mineActive =
                     RunDiscovery.filterMine(
                         allRuns = all,
@@ -170,7 +182,8 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                 recordTimeouts(ctx, profile.name, pending, completed)
                 break
             }
-            ctx.deps.sleepMillis(intervalMs)
+            val sleepMs = computeClampedSleepMillis(ctx, intervalMs, deadlineMs)
+            ctx.deps.sleepMillis(sleepMs)
         }
 
         val exitCodes = completed.map { entry -> ExitCode.entries.first { it.code == entry.exitCode } }
@@ -192,11 +205,77 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
     ) {
         val iterator = pending.iterator()
         while (iterator.hasNext()) {
-            val finishedEntry = checkTargetOnce(client, profile, iterator.next(), saveRoot, multiRunLayout) ?: continue
+            val target = iterator.next()
+            val finishedEntry =
+                pollTargetWithIsolation(client, profile, target, saveRoot, multiRunLayout) ?: continue
             completed.add(finishedEntry)
             iterator.remove()
             emitStreamedEntry(ctx, finishedEntry)
         }
+    }
+
+    private suspend fun pollTargetWithIsolation(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        target: WatchedTarget,
+        saveRoot: Path?,
+        multiRunLayout: Boolean,
+    ): WatchResultEntryJson? =
+        try {
+            val result = checkTargetOnce(client, profile, target, saveRoot, multiRunLayout)
+            target.transientErrors = 0
+            result
+        } catch (e: RuntimeJksException) {
+            handleTransientPollFailure(profile.name, target, multiRunLayout, e)
+        } catch (e: JksException) {
+            if (!multiRunLayout) throw e
+            buildIsolatedErrorEntry(profile.name, target, e)
+        }
+
+    private fun handleTransientPollFailure(
+        profileName: String,
+        target: WatchedTarget,
+        multiRunLayout: Boolean,
+        error: RuntimeJksException,
+    ): WatchResultEntryJson? {
+        target.transientErrors += 1
+        if (target.transientErrors <= MAX_TRANSIENT_POLL_RETRIES) {
+            echo(
+                "Warning: transient error polling ${target.canonicalRunId()} " +
+                    "(retry ${target.transientErrors}/$MAX_TRANSIENT_POLL_RETRIES): ${error.message}",
+                err = true,
+            )
+            return null
+        }
+        if (!multiRunLayout) throw error
+        return buildIsolatedErrorEntry(profileName, target, error)
+    }
+
+    private fun buildIsolatedErrorEntry(
+        profileName: String,
+        target: WatchedTarget,
+        error: JksException,
+    ): WatchResultEntryJson {
+        val runId = target.canonicalRunId()
+        val status = if (target.currentRef is RunRef.QueueId) RunStatus.QUEUED else RunStatus.RUNNING
+        echo("Error: $runId: ${error.message}", err = true)
+        return WatchResultEntryJson(
+            profile = profileName,
+            runId = runId,
+            status = status,
+            exitCode = error.exitCode.code,
+            error = error.message,
+        )
+    }
+
+    private fun computeClampedSleepMillis(
+        ctx: CliContext,
+        intervalMs: Long,
+        deadlineMs: Long?,
+    ): Long {
+        if (deadlineMs == null) return intervalMs
+        val remaining = (deadlineMs - ctx.deps.nowMillis()).coerceAtLeast(0L)
+        return minOf(intervalMs, remaining)
     }
 
     private fun recordTimeouts(
@@ -247,6 +326,12 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
         multiRunLayout: Boolean,
     ): WatchResultEntryJson? {
         val item = client.getQueueItem(ref.id)
+        RunDiscovery.verifyQueueItemMatchesJob(
+            item = item,
+            jenkinsJobPath = target.jenkinsJobPath,
+            child = target.child,
+            baseUrl = client.config.normalizedBaseUrl,
+        )
         if (item.cancelled) {
             return WatchResultEntryJson(
                 profile = profile.name,
@@ -287,19 +372,35 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                 parentNumber = buildNumber,
             )
 
-        val savedPath =
-            saveRoot?.let { root ->
-                archiveCompletedRun(client, profile.name, target, buildNumber, root, multiRunLayout, downstream)
+        var savedPath: String? = null
+        var saveError: String? = null
+        if (saveRoot != null) {
+            try {
+                savedPath = archiveCompletedRun(client, profile.name, target, buildNumber, saveRoot, multiRunLayout, downstream)
+            } catch (e: JksException) {
+                // IO-04: preserve the run's true terminal Jenkins status even when `--save` fails.
+                saveError = e.message
+                echo("Error: failed to save ${details.summary.runId}: ${e.message}", err = true)
+            }
+        }
+
+        val runExit = ExitCode.fromRunStatus(details.summary.status)
+        val entryExit =
+            if (saveError != null && runExit == ExitCode.SUCCESS) {
+                ExitCode.RUNTIME_ERROR
+            } else {
+                runExit
             }
 
         return WatchResultEntryJson(
             profile = profile.name,
             runId = details.summary.runId,
             status = details.summary.status,
-            exitCode = ExitCode.fromRunStatus(details.summary.status).code,
+            exitCode = entryExit.code,
             durationMillis = details.summary.durationMillis,
             downstream = downstream.map { it.ref },
             savedTo = savedPath,
+            saveError = saveError,
         )
     }
 
@@ -318,18 +419,32 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
             } else {
                 saveRoot
             }
-        return RunArchiver(client).save(
-            target =
-                ArchiveTarget(
-                    jenkinsJobPath = target.jenkinsJobPath,
-                    child = target.child,
-                    buildNumber = buildNumber,
-                    profileName = profileName,
-                    jobDisplayName = target.jobDisplayName,
-                ),
-            targetDir = destDir,
-            downstreamTargets = downstream.map { it.archiveTarget },
-        ).directory.toString()
+        val result =
+            RunArchiver(client).save(
+                target =
+                    ArchiveTarget(
+                        jenkinsJobPath = target.jenkinsJobPath,
+                        child = target.child,
+                        buildNumber = buildNumber,
+                        profileName = profileName,
+                        jobDisplayName = target.jobDisplayName,
+                    ),
+                targetDir = destDir,
+                downstreamTargets = downstream.map { it.archiveTarget },
+            )
+        if (result.skippedActiveDownstream.isNotEmpty()) {
+            echo(
+                "Note: skipped archiving active downstream run(s): ${result.skippedActiveDownstream.joinToString(", ")}",
+                err = true,
+            )
+        }
+        if (result.skippedArtifacts.isNotEmpty()) {
+            echo(
+                "Warning: skipped unsafe artifact(s): ${result.skippedArtifacts.joinToString("; ")}",
+                err = true,
+            )
+        }
+        return result.directory.toString()
     }
 
     private fun buildTimeoutEntry(

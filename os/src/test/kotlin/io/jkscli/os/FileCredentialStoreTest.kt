@@ -5,6 +5,7 @@ import io.jkscli.core.model.Credential
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.ProcessResult
 import io.jkscli.core.model.ProcessRunner
+import io.jkscli.core.model.Spec
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -199,6 +200,38 @@ class FileCredentialStoreTest {
             custom.toAbsolutePath().normalize(),
             FileCredentialStore.defaultPath(configDir, mapOf("JKS_CREDENTIALS" to custom.toString())),
         )
+    }
+
+    @Test
+    @Spec("AUTH-07")
+    fun `concurrent credential saves preserve every profile entry under file lock`(
+        @TempDir tempHome: Path,
+    ) {
+        val credsPath = tempHome.resolve(".config/jks/credentials.yaml")
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val profiles = (1..4).map { idx -> "profile-$idx" to "https://jenkins-$idx.example.com" }
+
+        val threads =
+            profiles.map { (name, url) ->
+                Thread {
+                    try {
+                        val store = FileCredentialStore(credsPath, homeDir = tempHome)
+                        store.save(name, Credential(Origin.parse(url), "token-for-$name"))
+                    } catch (t: Throwable) {
+                        errors.add(t)
+                    }
+                }
+            }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+
+        assertTrue(errors.isEmpty(), "Expected zero concurrent save errors, got: $errors")
+        val reader = FileCredentialStore(credsPath, homeDir = tempHome)
+        for ((name, url) in profiles) {
+            val loaded = reader.load(name, Origin.parse(url))
+            assertNotNull(loaded, "Expected credential for '$name' to survive concurrent saves")
+            assertEquals("token-for-$name", loaded.token)
+        }
     }
 
     private fun tempDirOrSibling(

@@ -4,11 +4,13 @@ import com.github.ajalt.clikt.core.NoOpCliktCommand
 import com.github.ajalt.clikt.core.subcommands
 import io.jkscli.core.config.ConfigLoader
 import io.jkscli.core.config.ProfileConfigYaml
+import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Credential
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Origin
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.JenkinsConnectionConfig
 import kotlinx.coroutines.runBlocking
@@ -24,25 +26,31 @@ class AuthCommand : NoOpCliktCommand(name = "auth") {
     }
 }
 
+@Spec("AUTH-05", "AUTH-01")
 class AuthLoginCommand : JksSubcommand(name = "login") {
     override fun run() {
         val ctx = effectiveContext()
         val configDir = ctx.configDir()
         val store = ctx.credentialStore()
 
-        // Guard credentials location BEFORE prompting for any secret (S1).
+        // AUTH-01: guard credentials location BEFORE prompting for any secret.
         store.verifySafeForLogin(ctx.deps.processRunner)
 
         val existingProfileNames = ConfigLoader.listProfileNames(configDir)
         val profileName = resolveLoginProfileName(ctx, existingProfileNames)
         IdentifierRules.validateProfileName(profileName)
 
-        val resolvedProfile =
-            if (profileName in existingProfileNames) {
-                ConfigLoader.loadProfile(configDir, profileName)
-            } else {
-                createProfileInteractively(ctx, configDir, profileName, existingProfileNames.isEmpty())
-            }
+        val isNewProfile = profileName !in existingProfileNames
+        val pendingProfileYaml: ProfileConfigYaml?
+        val resolvedProfile: ResolvedProfileConfig
+        if (isNewProfile) {
+            val candidate = promptNewProfile(ctx, profileName)
+            pendingProfileYaml = candidate.first
+            resolvedProfile = candidate.second
+        } else {
+            pendingProfileYaml = null
+            resolvedProfile = ConfigLoader.loadProfile(configDir, profileName)
+        }
 
         // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
         val securityUrl = "${resolvedProfile.url}/me/security/"
@@ -79,6 +87,13 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
             throw AuthException("Jenkins rejected credentials for '${resolvedProfile.user}' at '${resolvedProfile.url}'")
         }
 
+        // AUTH-05: persist newly created profile + default only AFTER authentication succeeds.
+        if (pendingProfileYaml != null) {
+            ConfigLoader.saveProfile(configDir, profileName, pendingProfileYaml)
+            if (existingProfileNames.isEmpty()) {
+                ConfigLoader.setDefaultProfile(configDir, profileName)
+            }
+        }
         store.save(profileName, Credential(origin = resolvedProfile.origin, token = token))
 
         when {
@@ -117,17 +132,16 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         return entered.ifEmpty { defaultSuggestion }
     }
 
-    private fun createProfileInteractively(
+    private fun promptNewProfile(
         ctx: CliContext,
-        configDir: Path,
         profileName: String,
-        setAsDefault: Boolean,
-    ) = run {
+    ): Pair<ProfileConfigYaml, ResolvedProfileConfig> {
         val rawUrl =
             ctx.deps.lineReader("Jenkins URL (e.g. https://jenkins.example.com): ")?.trim()
                 ?.takeIf { it.isNotEmpty() }
                 ?: throw UsageException("Jenkins URL is required to create profile '$profileName'")
         val normalizedUrl = Origin.normalizeBaseUrl(rawUrl)
+        val origin = Origin.parse(normalizedUrl)
 
         val defaultUser = ctx.env()["USER"]?.takeIf { it.isNotBlank() }
         val userPrompt = if (defaultUser != null) "Jenkins username [$defaultUser]: " else "Jenkins username: "
@@ -138,14 +152,27 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
                 ?: throw UsageException("Jenkins username is required to create profile '$profileName'")
 
         val profileYaml = ProfileConfigYaml(url = normalizedUrl, user = user)
-        ConfigLoader.saveProfile(configDir, profileName, profileYaml)
-        if (setAsDefault) {
-            ConfigLoader.setDefaultProfile(configDir, profileName)
-        }
-        ConfigLoader.loadProfile(configDir, profileName)
+        val resolved =
+            ResolvedProfileConfig(
+                name = profileName,
+                url = normalizedUrl,
+                origin = origin,
+                user = user,
+                tlsTrust = null,
+                allowUnlistedJobs = false,
+                allowUnrestrictedApi = false,
+                allowInsecureLocalhost = false,
+                requireTtyForProtected = false,
+                protectedBranches = emptySet(),
+                protectedParams = emptyMap(),
+                aliases = emptyMap(),
+                jobs = emptyMap(),
+            )
+        return profileYaml to resolved
     }
 }
 
+@Spec("AUTH-06")
 class AuthStatusCommand : JksSubcommand(name = "status") {
     override fun run() {
         val ctx = effectiveContext()
@@ -185,6 +212,7 @@ class AuthStatusCommand : JksSubcommand(name = "status") {
     }
 }
 
+@Spec("AUTH-06")
 class AuthLogoutCommand : JksSubcommand(name = "logout") {
     override fun run() {
         val ctx = effectiveContext()

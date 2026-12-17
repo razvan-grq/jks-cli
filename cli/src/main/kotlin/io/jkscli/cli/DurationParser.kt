@@ -1,10 +1,12 @@
 package io.jkscli.cli
 
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 
 /**
  * Parses and formats compact human durations (e.g. `20s`, `5m`, `1m30s`, `2h`, `500ms`).
  */
+@Spec("COMMANDS-06")
 object DurationParser {
     private val TOKEN_REGEX = Regex("""(\d+)(ms|s|m|h)""")
 
@@ -32,13 +34,32 @@ object DurationParser {
                     "h" -> 3_600_000L
                     else -> throw UsageException("Invalid duration unit in '$raw'")
                 }
-            total += amount * multiplier
+            total =
+                try {
+                    Math.addExact(total, Math.multiplyExact(amount, multiplier))
+                } catch (e: ArithmeticException) {
+                    throw UsageException("Duration '$raw' is out of range", e)
+                }
         }
         if (total <= 0L) {
             throw UsageException("Duration must be greater than zero, got '$raw'")
         }
         return total
     }
+
+    /**
+     * Computes `nowMillis + timeoutMillis` with saturation at [Long.MAX_VALUE] so very large timeouts
+     * never wrap around into an immediate past deadline (`COMMANDS-06`).
+     */
+    fun computeDeadlineMillis(
+        nowMillis: Long,
+        timeoutMillis: Long,
+    ): Long =
+        if (Long.MAX_VALUE - nowMillis < timeoutMillis) {
+            Long.MAX_VALUE
+        } else {
+            nowMillis + timeoutMillis
+        }
 
     fun formatMillis(millis: Long?): String {
         if (millis == null) return "-"

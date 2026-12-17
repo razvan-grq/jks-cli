@@ -1,9 +1,10 @@
 package io.jkscli.core.model
 
 /**
- * Origin-bound Jenkins API credential (S1).
+ * Origin-bound Jenkins API credential (`AUTH-01`).
  * `toString()` intentionally redacts [token] so secrets never leak into logs or exceptions.
  */
+@Spec("AUTH-01")
 data class Credential(
     val origin: Origin,
     val token: String,

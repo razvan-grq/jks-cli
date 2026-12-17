@@ -17,7 +17,8 @@ All captured neutral golden fixtures are saved in `jenkins/src/testFixtures/reso
 | 7 | **Parameters & unbuilt branch** | Before first build, `Unbuilt-Branch` has `"property": []` (no `parameterDefinitions`). After one bare `POST /build`, `hudson.model.ParametersDefinitionProperty` is populated. All 5 types verified (`String`, `Boolean`, `Choice`, `Text`, `Password`). `ParametersAction` masks `PasswordParameterValue` completely (omits `value` field; secret never leaked). | `job-unbuilt.json`, `job-parameter-definitions.json`, `run-parent.json` |
 | 8 | **Special chars in job/folder names** | `/checkJobName` explicitly rejects **`:`**, **`@`**, **`#`**, **`/`**, **`%`** (`is an unsafe character`). Only spaces (`"a b"`) are allowed. Confirms `<profile>@<job>:<child>#<number>` is mathematically unambiguous. | — |
 | 9 | **Context prefix, `tree=`, artifacts & testReport** | `--prefix=/jenkins` worked cleanly across all endpoints. Single `tree=` call fetched all 4 jobs + builds + causes in 1 request. `artifact/build-report.txt` returned `200` byte-identical; `testReport/api/json` returned `200` (`passCount`, `failCount`, `skipCount`). | `folder-batch-tree.json`, `test-report.json` |
-| 10 | **GET side effects** | On Jenkins `2.580.3`, `GET /build?token=...` returned **`405 Method Not Allowed`** and triggered nothing. Keeping R29's strict read-endpoint allowlist + `/build*` block remains valuable defense-in-depth for older Jenkins / Build Token Root plugin. | — |
+| 10 | **GET side effects** | On Jenkins `2.580.3`, `GET /build?token=...` returned **`405 Method Not Allowed`** and triggered nothing. Matrix-parameter paths (`GET .../build;x=/api/json`) returned **`400 Bad Request`** on Jetty 12, and `GET .../doDelete/api/json` returned **`405 Method Not Allowed`**. Keeping R29's strict structural read-endpoint allowlist (including `;` / `%3B` rejection) provides defense-in-depth for older containers/reverse proxies. | — |
+| 11 | **Multibranch encoding (`NAMING-02`)** | Verified against real `WorkflowMultiBranchProject` (`Platform/Service-A-MB`, `spike/jenkins/docker-compose.yml`) with 8 branches: `main`, `feature/x`, `fix#12`, `rel/1.0+b`, `feature/add(x)`, `team/@scope/pkg`, `a=b,c`, and `feature/übung`. Jenkins `branch-api` (`jenkins.branch.NameEncoder.encode`) encodes **only** `#`, `%`, `/`, `?`, `[`, `]`, `\` (plus `""`, `.` → `%2E`, `..` → `%2E%2E`), keeping `(`, `@`, `=`, `,`, `+`, spaces, and non-ASCII UTF-8 unencoded in `job.name` while `job.displayName` holds the raw branch name. Compiled macOS arm64 native binary `jks` passed (`rc=0`) on `auth status`, `run list --all`, `run list -b`, `run view`, `run log`, and `run save` (with downstream `service-a-e2e#1` linked via `BuildUpstreamCause.upstreamProject = "Platform/Service-A-MB/feature%2Fx"`) across all 8 branches. | `multibranch-project-tree.json`, `multibranch-queue-item.json`, `multibranch-downstream-run.json` |
 
 ## Captured Golden Fixtures (`jenkins/src/testFixtures/resources/fixtures/`)
 - `whoami.json`
@@ -31,3 +32,6 @@ All captured neutral golden fixtures are saved in `jenkins/src/testFixtures/reso
 - `wfapi-describe.json`
 - `test-report.json`
 - `folder-batch-tree.json`
+- `multibranch-project-tree.json`
+- `multibranch-queue-item.json`
+- `multibranch-downstream-run.json`

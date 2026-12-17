@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 const val JSON_SCHEMA_VERSION: Int = 1
 
 @Serializable
+@Spec("COMMANDS-07")
 enum class RunStatus(
     val wireName: String,
 ) {
@@ -50,8 +51,15 @@ enum class RunStatus(
             building: Boolean,
             result: String?,
         ): RunStatus {
-            if (building || result == null) {
+            if (building) {
                 return RUNNING
+            }
+            if (result == null) {
+                // COMMANDS-07: never fabricate NOT_BUILT when Jenkins omits result on a non-building run;
+                // exit 15 (allowing `run watch` transient retry in case Jenkins is mid-finalization).
+                throw RuntimeJksException(
+                    "Jenkins returned building=false with null result (incomplete or transient build state)",
+                )
             }
             return when (result.uppercase()) {
                 "SUCCESS" -> SUCCESS
@@ -59,7 +67,7 @@ enum class RunStatus(
                 "UNSTABLE" -> UNSTABLE
                 "ABORTED" -> ABORTED
                 "NOT_BUILT" -> NOT_BUILT
-                else -> RUNNING
+                else -> throw RuntimeJksException("Jenkins returned unrecognized build result '$result'")
             }
         }
     }
@@ -255,6 +263,8 @@ data class SavedRunMetadata(
     val causes: List<BuildCause> = emptyList(),
     @SerialName("downstream_run_ids")
     val downstreamRunIds: List<String> = emptyList(),
+    @SerialName("skipped_artifacts")
+    val skippedArtifacts: List<String> = emptyList(),
 )
 
 @Serializable

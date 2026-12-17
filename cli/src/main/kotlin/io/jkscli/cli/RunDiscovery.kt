@@ -10,8 +10,11 @@ import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.Spec
+import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
+import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
@@ -22,21 +25,35 @@ internal data class DiscoveredDownstream(
 
 /**
  * Shared discovery engine for `run list`, `run view`, `run watch`, `run log --downstream`, and `run save`:
- * - Collects builds + queued items across configured jobs using batched `tree=` calls (S6).
- * - Implements SPEC Section 3's `--mine` union (`UserIdCause` ∪ target branch ∪ upstream-linked downstream).
+ * - Collects builds + queued items across configured jobs using batched `tree=` calls (`API-03`).
+ * - Implements the `--mine` union (`COMMANDS-01`: `UserIdCause` ∪ target branch ∪ upstream-linked downstream).
  * - Links downstream runs across standalone and multibranch upstream projects.
  */
+@Spec("COMMANDS-01", "COMMANDS-03", "COMMANDS-07", "API-03")
 internal object RunDiscovery {
     suspend fun collectAllConfiguredRuns(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         buildsPerJob: Int = 10,
         includeQueue: Boolean = true,
+        onWarning: ((String) -> Unit)? = null,
     ): List<RunSummary> {
         val byId = LinkedHashMap<String, RunSummary>()
         for (job in profile.jobs.values) {
-            fetchTreeBuildsOrEmpty(client, job.path, buildsPerJob, profile, profile::aliasForJobPath)
-                .forEach { byId.putIfAbsent(it.runId, it) }
+            fetchTreeBuildsOrEmpty(
+                client = client,
+                jenkinsPath = job.path,
+                buildsPerJob = buildsPerJob,
+                profile = profile,
+                jobAliasResolver = profile::aliasForJobPath,
+                allowNotFound = true,
+                onNotFoundWarning = {
+                    onWarning?.invoke(
+                        "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
+                            "verify 'path' in profile '${profile.name}'.",
+                    )
+                },
+            ).forEach { byId.putIfAbsent(it.runId, it) }
         }
         if (includeQueue) {
             collectActiveQueueRuns(client, profile).forEach { byId.putIfAbsent(it.runId, it) }
@@ -52,6 +69,7 @@ internal object RunDiscovery {
         branch: String?,
         limit: Int,
         includeQueue: Boolean = true,
+        allowNotFound: Boolean = false,
     ): List<RunSummary> {
         val runs =
             fetchJobOrBranchBuilds(
@@ -61,6 +79,7 @@ internal object RunDiscovery {
                 jobDisplayName = jobDisplayName,
                 branch = branch,
                 limit = limit,
+                allowNotFound = allowNotFound,
             ).toMutableList()
 
         if (includeQueue) {
@@ -96,6 +115,8 @@ internal object RunDiscovery {
         buildsPerJob: Int,
         profile: ResolvedProfileConfig,
         jobAliasResolver: (String) -> String,
+        allowNotFound: Boolean = true,
+        onNotFoundWarning: (() -> Unit)? = null,
     ): List<RunSummary> {
         val tree =
             try {
@@ -105,8 +126,12 @@ internal object RunDiscovery {
                     profileName = profile.name,
                     jobAliasResolver = jobAliasResolver,
                 )
-            } catch (_: NotFoundException) {
-                return emptyList()
+            } catch (e: NotFoundException) {
+                if (allowNotFound) {
+                    onNotFoundWarning?.invoke()
+                    return emptyList()
+                }
+                throw e
             }
         return tree.builds + tree.children.flatMap { it.builds }
     }
@@ -118,6 +143,7 @@ internal object RunDiscovery {
         jobDisplayName: String,
         branch: String?,
         limit: Int,
+        allowNotFound: Boolean,
     ): List<RunSummary> {
         if (branch == null) {
             return fetchTreeBuildsOrEmpty(
@@ -126,6 +152,7 @@ internal object RunDiscovery {
                 buildsPerJob = limit,
                 profile = profile,
                 jobAliasResolver = { path -> if (path == jenkinsJobPath) jobDisplayName else profile.aliasForJobPath(path) },
+                allowNotFound = allowNotFound,
             )
         }
         return try {
@@ -136,8 +163,8 @@ internal object RunDiscovery {
                 profileName = profile.name,
                 jobDisplayName = jobDisplayName,
             )
-        } catch (_: NotFoundException) {
-            emptyList()
+        } catch (e: NotFoundException) {
+            if (allowNotFound) emptyList() else throw e
         }
     }
 
@@ -145,15 +172,16 @@ internal object RunDiscovery {
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
     ): List<RunSummary> {
+        // COMMANDS-07: never swallow auth/forbidden/server errors; only degrade if the queue endpoint itself is 404.
         val queueItems =
             try {
                 client.getQueueItems()
-            } catch (_: Exception) {
+            } catch (_: NotFoundException) {
                 return emptyList()
             }
         return queueItems
             .filter { !it.cancelled && it.executableNumber == null }
-            .mapNotNull { queueItemToRunSummary(it, profile) }
+            .mapNotNull { queueItemToRunSummary(it, profile, client.config.normalizedBaseUrl) }
     }
 
     private fun isDirectMineRun(
@@ -276,12 +304,44 @@ internal object RunDiscovery {
             }
         }
 
+    /**
+     * Verifies that a queue item's `task.url` matches the `<job>[:<child>]` named by the user
+     * in `<job>[:<child>]#q<id>` (`COMMANDS-03`).
+     */
+    fun verifyQueueItemMatchesJob(
+        item: QueueItem,
+        jenkinsJobPath: String,
+        child: String?,
+        baseUrl: String,
+    ) {
+        val taskUrl = item.jobUrl ?: return
+        val relPath = extractRelativePath(taskUrl, baseUrl)
+        val expectedPrefix = "/${JenkinsPathEncoder.jobPath(jenkinsJobPath)}"
+        val matches =
+            when {
+                relPath == null -> false
+                child == null -> relPath == expectedPrefix
+                relPath.startsWith("$expectedPrefix/job/") -> {
+                    val rawChild = relPath.removePrefix("$expectedPrefix/job/")
+                    '/' !in rawChild && decodeBranchSegment(rawChild) == child
+                }
+                else -> false
+            }
+        if (!matches) {
+            val expectedLabel = if (child != null) "$jenkinsJobPath:$child" else jenkinsJobPath
+            throw UsageException(
+                "Queue item #q${item.id} belongs to '$taskUrl', not requested job '$expectedLabel'",
+            )
+        }
+    }
+
     fun queueItemToRunSummary(
         item: QueueItem,
         profile: ResolvedProfileConfig,
+        baseUrl: String = profile.url,
     ): RunSummary? {
         val taskUrl = item.jobUrl ?: return null
-        val matched = matchConfiguredJobFromUrl(taskUrl, profile) ?: return null
+        val matched = matchConfiguredJobFromUrl(taskUrl, profile, baseUrl) ?: return null
         val (jobAlias, child) = matched
         val runId =
             RunId(
@@ -306,27 +366,61 @@ internal object RunDiscovery {
         )
     }
 
+    /**
+     * Matches a queue item's `task.url` against configured jobs strictly from the root path after [baseUrl]
+     * (`COMMANDS-03`: prevents `/job/Service` from accidentally matching `/job/Folder/job/Service`).
+     */
     private fun matchConfiguredJobFromUrl(
         taskUrl: String,
         profile: ResolvedProfileConfig,
+        baseUrl: String,
     ): Pair<String, String?>? {
-        val cleanUrl = taskUrl.trimEnd('/')
+        val relPath = extractRelativePath(taskUrl, baseUrl) ?: return null
         for (job in profile.jobs.values) {
-            val encodedJobSegment = "/${JenkinsPathEncoder.jobPath(job.path)}"
-            val idx = cleanUrl.indexOf(encodedJobSegment)
-            if (idx == -1) continue
-            val remainder = cleanUrl.substring(idx + encodedJobSegment.length)
-            if (remainder.isEmpty()) {
+            if (relPath == "/${JenkinsPathEncoder.jobPath(job.path)}") {
                 return job.alias to null
             }
-            if (remainder.startsWith("/job/")) {
-                val rawChild = remainder.removePrefix("/job/").substringBefore('/')
-                val decodedOnce = safeDecode(rawChild)
-                val decodedTwice = safeDecode(decodedOnce)
-                return job.alias to decodedTwice
+        }
+        for (job in profile.jobs.values) {
+            val prefix = "/${JenkinsPathEncoder.jobPath(job.path)}/job/"
+            if (!relPath.startsWith(prefix)) continue
+            val rawChild = relPath.removePrefix(prefix)
+            if ('/' !in rawChild && rawChild.isNotEmpty()) {
+                return job.alias to decodeBranchSegment(rawChild)
             }
         }
         return null
+    }
+
+    private fun extractRelativePath(
+        taskUrl: String,
+        baseUrl: String,
+    ): String? {
+        val basePath = runCatching { URI(baseUrl.trimEnd('/')).rawPath.orEmpty().trimEnd('/') }.getOrDefault("")
+        val rawTaskPath =
+            if (taskUrl.contains("://")) {
+                runCatching { URI(taskUrl).rawPath }.getOrNull() ?: return null
+            } else {
+                "/" + taskUrl.trimStart('/')
+            }.trimEnd('/')
+
+        // COMMANDS-03: strip matching baseUrl path prefix when present; otherwise anchor at the
+        // first `/job/` segment so internal proxy prefixes (`/ci/job/...`) still match exact job
+        // roots without matching nested folders (`/job/Folder/job/Service` != `/job/Service`).
+        return when {
+            basePath.isNotEmpty() && rawTaskPath.startsWith("$basePath/") ->
+                rawTaskPath.removePrefix(basePath)
+            rawTaskPath.startsWith("/job/") -> rawTaskPath
+            else -> {
+                val jobIdx = rawTaskPath.indexOf("/job/")
+                if (jobIdx >= 0) rawTaskPath.substring(jobIdx) else null
+            }
+        }
+    }
+
+    private fun decodeBranchSegment(rawChild: String): String {
+        val once = safeDecode(rawChild)
+        return safeDecode(once)
     }
 
     private fun isTriggeredBy(
@@ -355,6 +449,7 @@ internal object RunDiscovery {
         } else {
             setOf(
                 "$cleanJob/$child",
+                "$cleanJob/${JenkinsPathEncoder.encodeBranchJobName(child)}",
                 "$cleanJob/${JenkinsPathEncoder.encodePathSegment(child)}",
             )
         }
@@ -365,7 +460,7 @@ internal object RunDiscovery {
 
     private fun safeDecode(raw: String): String =
         try {
-            URLDecoder.decode(raw, StandardCharsets.UTF_8)
+            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8)
         } catch (_: IllegalArgumentException) {
             raw
         }

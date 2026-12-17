@@ -158,6 +158,11 @@ internal data class WorkflowRunDto(
         jobDisplayName: String,
         child: String? = null,
     ): RunSummary {
+        if (number <= 0) {
+            throw io.jkscli.core.model.RuntimeJksException(
+                "Jenkins returned invalid build payload for '$jobDisplayName': missing positive build number (got $number)",
+            )
+        }
         val isRunning = building || (inProgress == true)
         val status = RunStatus.fromJenkins(building = isRunning, result = result)
         val runId =

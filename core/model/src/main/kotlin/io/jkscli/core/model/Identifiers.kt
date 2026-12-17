@@ -3,6 +3,7 @@ package io.jkscli.core.model
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
+@Spec("CONFIG-03", "NAMING-01")
 object IdentifierRules {
     private val IDENTIFIER_REGEX = Regex("^[a-zA-Z0-9._-]+$")
 
@@ -12,6 +13,11 @@ object IdentifierRules {
         if (!isValidName(name)) {
             throw UsageException(
                 "Invalid profile name '$name': must match [a-zA-Z0-9._-]+",
+            )
+        }
+        if (name.endsWith(".aliases", ignoreCase = true)) {
+            throw UsageException(
+                "Invalid profile name '$name': names ending in '.aliases' are reserved for companion alias files",
             )
         }
         return name
@@ -28,13 +34,14 @@ object IdentifierRules {
 }
 
 /**
- * Target syntax used by `run start` and `job params` (SPEC Section 3):
+ * Target syntax used by `run start` and `job params` (`NAMING-01`):
  * - `<job>:<child>` (multibranch)
  * - `<job>` (non-multibranch or job-only with branch inferred)
  * - `:<child>` (branch-only with job inferred)
  *
  * Target commands NEVER split on `#`; they split on the FIRST `:` only.
  */
+@Spec("NAMING-01")
 data class Target(
     val job: String?,
     val child: String?,
@@ -119,7 +126,7 @@ sealed interface RunRef {
 }
 
 /**
- * Canonical run identifier (SPEC Section 3):
+ * Canonical run identifier (`NAMING-01`):
  * - Multibranch: `<job>:<child>#<number>` or `<job>:<child>#q<queue-id>`
  * - Non-multibranch: `<job>#<number>` or `<job>#q<queue-id>`
  * - Optional cross-profile prefix: `<profile>@<run-id>`
@@ -129,6 +136,7 @@ sealed interface RunRef {
  * 2. Split `<left>` on the FIRST `:` (`<profile-and-job>` + `<child>`)
  * 3. Split `<profile-and-job>` on `@` for optional explicit profile prefix
  */
+@Spec("NAMING-01")
 data class RunId(
     val profile: String? = null,
     val job: String,
@@ -249,19 +257,45 @@ data class RunId(
 /**
  * Builds Jenkins relative API URL paths from logical folder/job paths and optional multibranch child names.
  */
+@Spec("NAMING-02")
 object JenkinsPathEncoder {
+    private val NAME_ENCODER_UNSAFE = setOf('#', '%', '/', '?', '[', ']', '\\')
+
     fun encodePathSegment(segment: String): String =
         URLEncoder.encode(segment, StandardCharsets.UTF_8)
             .replace("+", "%20")
 
     /**
-     * Jenkins `branch-api` (`NameMangler`) stores multibranch child jobs with `/` (and other unsafe
-     * characters) percent-encoded in the job's disk name (e.g. `feature/my-branch` -> `feature%2Fmy-branch`),
-     * which Jenkins then URL-encodes in HTTP paths (`job/feature%252Fmy-branch`).
-     * Simple child names like `main` or `MR-42` remain unchanged.
+     * Exact match for Jenkins `branch-api`'s `jenkins.branch.NameEncoder.encode(String)`:
+     * handles `""`, `"."` (`%2E`), and `".."` (`%2E%2E`), and percent-encodes only `#`, `%`, `/`, `?`,
+     * `[`, `]`, and `\` in uppercase hex, leaving all other characters (`(`, `@`, `=`, `,`, `+`,
+     * spaces, non-ASCII UTF-8) unencoded in the child job's `name`.
+     */
+    fun encodeBranchJobName(branch: String): String =
+        when (branch) {
+            "" -> ""
+            "." -> "%2E"
+            ".." -> "%2E%2E"
+            else ->
+                buildString(branch.length) {
+                    for (ch in branch) {
+                        if (ch in NAME_ENCODER_UNSAFE) {
+                            append('%')
+                            append(ch.code.toString(16).uppercase().padStart(2, '0'))
+                        } else {
+                            append(ch)
+                        }
+                    }
+                }
+        }
+
+    /**
+     * Encodes a multibranch child branch name into its Jenkins HTTP `/job/<segment>` path segment:
+     * `encodeBranchJobName(child)` produces the Jenkins job `name` (`NameEncoder.encode`), and
+     * `encodePathSegment` encodes that job name for the HTTP URL.
      */
     fun encodeMultibranchChild(child: String): String =
-        encodePathSegment(encodePathSegment(child))
+        encodePathSegment(encodeBranchJobName(child))
 
     fun jobPath(
         jenkinsJobPath: String,

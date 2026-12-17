@@ -4,9 +4,10 @@ import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * Canonical HTTP(S) origin (`scheme://host[:port]`) used for S1 credential binding
+ * Canonical HTTP(S) origin (`scheme://host[:port]`) used for `AUTH-01`/`AUTH-03` credential binding
  * and redirect origin checks.
  */
+@Spec("AUTH-01", "AUTH-03")
 data class Origin(
     val scheme: String,
     val host: String,

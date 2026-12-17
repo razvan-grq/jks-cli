@@ -1,0 +1,25 @@
+pipeline {
+    agent any
+    options { timestamps() }
+    parameters {
+        string(name: 'TEST_FILTER', defaultValue: 'ALL', description: 'Test filter')
+        booleanParam(name: 'RUN_E2E', defaultValue: false, description: 'Trigger downstream E2E')
+    }
+    stages {
+        stage('Build Branch') {
+            steps {
+                echo "Building branch=${env.BRANCH_NAME} filter=${params.TEST_FILTER}"
+                writeFile file: 'branch-report.txt', text: "branch=${env.BRANCH_NAME}\n"
+                archiveArtifacts artifacts: 'branch-report.txt'
+                writeFile file: 'unit.xml', text: '<testsuite name="mb-unit" tests="1" failures="0"><testcase classname="MB" name="testBranch"/></testsuite>'
+                junit 'unit.xml'
+            }
+        }
+        stage('Trigger Downstream') {
+            when { expression { params.RUN_E2E == true } }
+            steps {
+                build job: '/Platform/Service-A-E2E', parameters: [string(name: 'SUITE', value: env.BRANCH_NAME)], wait: true
+            }
+        }
+    }
+}

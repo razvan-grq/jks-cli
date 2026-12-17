@@ -1,6 +1,7 @@
 package io.jkscli.jenkins
 
 import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.Spec
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,8 +21,9 @@ import javax.net.ssl.X509TrustManager
  * Phase 0 Gate 2 finding: macOS `KeychainStore` JNI throws `UnsatisfiedLinkError` under GraalVM CE 25
  * native-image, so v1 uses bundled JDK `cacerts` by default (`null` here) and augments it with custom
  * PEM certificates when configured — allowing both corporate-CA Jenkins instances and external HTTPS
- * presigned artifact redirects (S1) to validate cleanly.
+ * presigned artifact redirects (`AUTH-03`, `AUTH-04`) to validate cleanly.
  */
+@Spec("AUTH-04")
 object TlsContextFactory {
     fun buildSslContext(pemPath: Path): SSLContext {
         val normalized = pemPath.toAbsolutePath().normalize()

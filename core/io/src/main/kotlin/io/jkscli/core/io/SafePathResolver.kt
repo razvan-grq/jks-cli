@@ -1,5 +1,7 @@
 package io.jkscli.core.io
 
+import io.jkscli.core.model.Slugger
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import java.io.IOException
 import java.nio.file.Files
@@ -7,15 +9,24 @@ import java.nio.file.Path
 
 /**
  * Validates and resolves relative output paths (artifacts, saved run files) safely within a
- * target root directory, rejecting path traversal (`..`), absolute paths, Windows drive prefixes,
- * null bytes, and symlink escapes (R10, R12).
+ * target root directory, rejecting:
+ * - Path traversal (`..`), absolute paths, Windows drive prefixes, null bytes, and symlinks (`IO-02`).
+ * - `.git` path segments (preventing working-tree git hook/config overwrites, `IO-02`).
+ * - Windows-unsafe characters (`:`, `*`, `?`, `"`, `<`, `>`, `|`), trailing dots/spaces, and
+ *   Windows reserved device names (`CON`, `NUL`, `COM0`..`COM9`, `LPT0`..`LPT9`, `IO-03`).
  */
+@Spec("IO-02", "IO-03")
 object SafePathResolver {
     private val WINDOWS_DRIVE_REGEX = Regex("^[a-zA-Z]:.*")
+    private val WINDOWS_ILLEGAL_CHARS = setOf(':', '*', '?', '"', '<', '>', '|')
+
+    fun isWindowsHost(): Boolean =
+        System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true)
 
     fun resolveWithin(
         root: Path,
         relativePath: String,
+        windowsSafe: Boolean = isWindowsHost(),
     ): Path {
         if (relativePath.isBlank()) {
             throw UsageException("Relative path cannot be blank")
@@ -44,6 +55,10 @@ object SafePathResolver {
             throw UsageException("Invalid relative path '$relativePath'")
         }
 
+        for (segment in normalizedSegments) {
+            validateSegmentSafety(segment, relativePath, windowsSafe)
+        }
+
         val normalizedRoot = root.toAbsolutePath().normalize()
         var current = normalizedRoot
         for (segment in normalizedSegments) {
@@ -56,6 +71,36 @@ object SafePathResolver {
 
         verifyNoSymlinkEscape(normalizedRoot, normalizedSegments)
         return current
+    }
+
+    private fun validateSegmentSafety(
+        segment: String,
+        fullRelativePath: String,
+        windowsSafe: Boolean,
+    ) {
+        if (segment.equals(".git", ignoreCase = true)) {
+            throw UsageException(
+                "Refusing path '$fullRelativePath': '.git' path segments are forbidden for safety (IO-02)",
+            )
+        }
+        if (segment.any { it.code < 0x20 }) {
+            throw UsageException("Refusing path '$fullRelativePath': segment '$segment' contains control characters")
+        }
+        if (!windowsSafe) return
+
+        if (segment.any { it in WINDOWS_ILLEGAL_CHARS }) {
+            throw UsageException("Refusing path '$fullRelativePath': segment '$segment' contains Windows-illegal characters")
+        }
+        if (segment.endsWith('.') || segment.endsWith(' ')) {
+            throw UsageException(
+                "Refusing path '$fullRelativePath': segment '$segment' ends with a trailing dot or space",
+            )
+        }
+        if (Slugger.isWindowsReservedName(segment)) {
+            throw UsageException(
+                "Refusing path '$fullRelativePath': segment '$segment' is a reserved Windows device name",
+            )
+        }
     }
 
     private fun verifyNoSymlinkEscape(

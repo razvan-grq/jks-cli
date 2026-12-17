@@ -1,0 +1,591 @@
+{
+  "_class": "org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject",
+  "displayName": "Service-A-MB",
+  "fullName": "Platform/Service-A-MB",
+  "name": "Service-A-MB",
+  "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/",
+  "jobs": [
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "a=b,c",
+      "fullName": "Platform/Service-A-MB/a=b,c",
+      "name": "a=b,c",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/a=b,c/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 4429,
+          "estimatedDuration": 4429,
+          "number": 1,
+          "queueId": 5,
+          "result": "SUCCESS",
+          "timestamp": 1797538417249,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/a=b,c/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "feature/add(x)",
+      "fullName": "Platform/Service-A-MB/feature%2Fadd(x)",
+      "name": "feature%2Fadd(x)",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fadd(x)/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 4521,
+          "estimatedDuration": 4521,
+          "number": 1,
+          "queueId": 3,
+          "result": "SUCCESS",
+          "timestamp": 1797538417245,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fadd(x)/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "feature/x",
+      "fullName": "Platform/Service-A-MB/feature%2Fx",
+      "name": "feature%2Fx",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fx/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.ParametersAction"
+            },
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "hudson.model.Cause$UserIdCause",
+                  "shortDescription": "Started by user jdoe",
+                  "userId": "jdoe",
+                  "userName": "jdoe"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 10370,
+          "estimatedDuration": 7124,
+          "number": 2,
+          "queueId": 18,
+          "result": "SUCCESS",
+          "timestamp": 1797538527292,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fx/2/",
+          "inProgress": false
+        },
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 3878,
+          "estimatedDuration": 7124,
+          "number": 1,
+          "queueId": 4,
+          "result": "SUCCESS",
+          "timestamp": 1797538417247,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fx/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "feature/übung",
+      "fullName": "Platform/Service-A-MB/feature%2Fübung",
+      "name": "feature%2Fübung",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252F%C3%BCbung/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 3878,
+          "estimatedDuration": 3878,
+          "number": 1,
+          "queueId": 9,
+          "result": "SUCCESS",
+          "timestamp": 1797538417263,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252F%C3%BCbung/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "fix#12",
+      "fullName": "Platform/Service-A-MB/fix%2312",
+      "name": "fix%2312",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/fix%252312/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 5391,
+          "estimatedDuration": 5391,
+          "number": 1,
+          "queueId": 2,
+          "result": "SUCCESS",
+          "timestamp": 1797538417236,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/fix%252312/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "main",
+      "fullName": "Platform/Service-A-MB/main",
+      "name": "main",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/main/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 6062,
+          "estimatedDuration": 6062,
+          "number": 1,
+          "queueId": 6,
+          "result": "SUCCESS",
+          "timestamp": 1797538417252,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/main/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "rel/1.0+b",
+      "fullName": "Platform/Service-A-MB/rel%2F1.0+b",
+      "name": "rel%2F1.0+b",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/rel%252F1.0+b/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 6159,
+          "estimatedDuration": 6159,
+          "number": 1,
+          "queueId": 7,
+          "result": "SUCCESS",
+          "timestamp": 1797538417254,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/rel%252F1.0+b/1/",
+          "inProgress": false
+        }
+      ]
+    },
+    {
+      "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+      "displayName": "team/@scope/pkg",
+      "fullName": "Platform/Service-A-MB/team%2F@scope%2Fpkg",
+      "name": "team%2F@scope%2Fpkg",
+      "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/team%252F@scope%252Fpkg/",
+      "builds": [
+        {
+          "_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun",
+          "actions": [
+            {
+              "_class": "hudson.model.CauseAction",
+              "causes": [
+                {
+                  "_class": "jenkins.branch.BranchIndexingCause",
+                  "shortDescription": "Branch indexing"
+                }
+              ]
+            },
+            {
+              "_class": "jenkins.scm.api.SCMRevisionAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.workflow.libs.LibrariesAction"
+            },
+            {},
+            {
+              "_class": "hudson.plugins.git.util.BuildData"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
+            },
+            {
+              "_class": "hudson.tasks.junit.TestResultAction"
+            },
+            {},
+            {},
+            {},
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.displayurlapi.actions.RunDisplayAction"
+            },
+            {
+              "_class": "org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction"
+            },
+            {},
+            {
+              "_class": "org.jenkinsci.plugins.workflow.job.views.FlowGraphAction"
+            },
+            {},
+            {}
+          ],
+          "building": false,
+          "duration": 5301,
+          "estimatedDuration": 5301,
+          "number": 1,
+          "queueId": 8,
+          "result": "SUCCESS",
+          "timestamp": 1797538417259,
+          "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/team%252F@scope%252Fpkg/1/",
+          "inProgress": false
+        }
+      ]
+    }
+  ]
+}

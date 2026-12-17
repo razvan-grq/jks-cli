@@ -1,6 +1,7 @@
 package io.jkscli.core.io
 
 import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.Spec
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -10,8 +11,9 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * POSIX permission and symlink checks for credential files (S1).
+ * POSIX permission and symlink checks for credential files (`AUTH-01`).
  */
+@Spec("AUTH-01")
 object PosixFileSecurity {
     private val GROUP_OR_OTHER_PERMS: Set<PosixFilePermission> =
         setOf(

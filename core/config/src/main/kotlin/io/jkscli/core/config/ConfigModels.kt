@@ -1,6 +1,7 @@
 package io.jkscli.core.config
 
 import io.jkscli.core.model.Origin
+import io.jkscli.core.model.Spec
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
@@ -51,6 +52,10 @@ data class ProfileConfigYaml(
     val allowInsecureLocalhost: Boolean = false,
     @SerialName("require_tty_for_protected")
     val requireTtyForProtected: Boolean = true,
+    @SerialName("request_timeout_seconds")
+    val requestTimeoutSeconds: Int? = null,
+    @SerialName("idle_timeout_seconds")
+    val idleTimeoutSeconds: Int? = null,
     @SerialName("protected_branches")
     val protectedBranches: List<String> = emptyList(),
     @SerialName("protected_params")
@@ -60,9 +65,10 @@ data class ProfileConfigYaml(
 )
 
 /**
- * Strict closed-schema DTO for `profiles/<name>.aliases.yaml` (SPEC Section 5).
+ * Strict closed-schema DTO for `profiles/<name>.aliases.yaml` (`CONFIG-03`).
  * Only `aliases` and `jobs:<existing-job-alias>:{ param_aliases, aliases }` are allowed.
  */
+@Spec("CONFIG-03")
 @Serializable
 data class AliasesOverlayYaml(
     val aliases: Map<String, Map<String, String>> = emptyMap(),
@@ -97,6 +103,8 @@ data class ResolvedProfileConfig(
     val allowUnrestrictedApi: Boolean = false,
     val allowInsecureLocalhost: Boolean = false,
     val requireTtyForProtected: Boolean = true,
+    val requestTimeoutSeconds: Int? = null,
+    val idleTimeoutSeconds: Int? = null,
     val protectedBranches: Set<String> = emptySet(),
     val protectedParams: Map<String, Set<String>> = emptyMap(),
     val aliases: Map<String, Map<String, String>> = emptyMap(),

@@ -1,0 +1,46 @@
+{
+  "_class": "hudson.model.Queue$WaitingItem",
+  "actions": [
+    {
+      "_class": "hudson.model.ParametersAction",
+      "parameters": [
+        {
+          "_class": "hudson.model.StringParameterValue",
+          "name": "TEST_FILTER",
+          "value": "SMOKE"
+        },
+        {
+          "_class": "hudson.model.BooleanParameterValue",
+          "name": "RUN_E2E",
+          "value": true
+        }
+      ]
+    },
+    {
+      "_class": "hudson.model.CauseAction",
+      "causes": [
+        {
+          "_class": "hudson.model.Cause$UserIdCause",
+          "shortDescription": "Started by user jdoe",
+          "userId": "jdoe",
+          "userName": "jdoe"
+        }
+      ]
+    }
+  ],
+  "blocked": false,
+  "buildable": false,
+  "id": 10,
+  "inQueueSince": 1797532569535,
+  "params": "\nTEST_FILTER=SMOKE\nRUN_E2E=true",
+  "stuck": false,
+  "task": {
+    "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+    "name": "feature%2Fx",
+    "url": "https://jenkins.example.com/jenkins/job/Platform/job/Service-A-MB/job/feature%252Fx/",
+    "color": "blue"
+  },
+  "url": "queue/item/10/",
+  "why": "In the quiet period. Expires in 4.9 sec",
+  "timestamp": 1797532574535
+}

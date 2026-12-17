@@ -15,8 +15,10 @@ import io.jkscli.core.model.ParameterDefinition
 import io.jkscli.core.model.QueueItem
 import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.StageSummary
 import io.jkscli.core.model.TestReportSummary
+import io.jkscli.core.model.UsageException
 import io.jkscli.core.model.WhoAmI
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
@@ -25,12 +27,20 @@ import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerializationException
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -38,6 +48,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class JenkinsConnectionConfig(
     val baseUrl: String,
@@ -45,12 +56,21 @@ data class JenkinsConnectionConfig(
     val token: String,
     val tlsTrustPemPath: Path? = null,
     val allowInsecureLocalhost: Boolean = false,
+    val requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
+    val idleTimeoutMillis: Long = DEFAULT_IDLE_TIMEOUT_MILLIS,
 ) {
     val normalizedBaseUrl: String = Origin.normalizeBaseUrl(baseUrl)
     val origin: Origin = Origin.parse(normalizedBaseUrl)
+    val contextPathPrefix: String =
+        URI(normalizedBaseUrl).rawPath?.trimEnd('/').orEmpty()
 
     override fun toString(): String =
         "JenkinsConnectionConfig(baseUrl=$normalizedBaseUrl, user=$user, token=<redacted>)"
+
+    companion object {
+        const val DEFAULT_REQUEST_TIMEOUT_MILLIS: Long = 30_000L
+        const val DEFAULT_IDLE_TIMEOUT_MILLIS: Long = 30_000L
+    }
 }
 
 data class RunDetails(
@@ -85,13 +105,27 @@ data class RawApiResponse(
     val body: String,
 )
 
+data class RawApiBytesResponse(
+    val statusCode: Int,
+    val contentType: String?,
+    val bytes: ByteArray,
+)
+
+data class RawApiStreamResult(
+    val statusCode: Int,
+    val contentType: String?,
+    val bytesWritten: Long,
+)
+
 /**
- * Ktor-based read-only (M1) Jenkins HTTP client enforcing SPEC S1, S5, S6, and R29:
+ * Ktor-based read-only (`0.1`) Jenkins HTTP client enforcing `AUTH-02`, `AUTH-03`, `API-01`, `API-03`, and `IO-01`:
  * - Basic auth (`user:token`) sent ONLY to [config.origin] over HTTPS (or loopback-only HTTP when enabled).
- * - Manual redirect loop (max 5 hops) stripping `Authorization` and `Cookie` on any origin change (S1).
- * - Context path prefix support (e.g. `https://host/jenkins`).
- * - Batched `tree=` queries (S6) and graceful 404 degradation for `wfapi`, `testReport`, and Timestamper.
+ * - Manual redirect loop (max 5 hops): once a chain leaves [config.origin], credentials are NEVER
+ *   re-attached even if a later hop redirects back; same-origin redirects must pass [ApiPathPolicy].
+ * - Total per-request timeout so stalled servers never hang `run watch` indefinitely (`API-03`).
+ * - Raw byte endpoints for byte-for-byte fidelity (`consoleText`, `jks api`, `IO-01`).
  */
+@Spec("AUTH-02", "AUTH-03", "API-01", "API-03", "IO-01", "NAMING-02")
 class JenkinsClient private constructor(
     val config: JenkinsConnectionConfig,
     private val hostResolver: HostResolver,
@@ -196,9 +230,6 @@ class JenkinsClient private constructor(
         return dto.builds.map { it.toRunSummary(profileName = profileName, jobDisplayName = jobDisplayName, child = child) }
     }
 
-    /**
-     * Fetches a folder or multibranch project tree in a single batched `tree=` API call (S6).
-     */
     suspend fun getJobTree(
         jenkinsPath: String,
         buildsPerJob: Int = 10,
@@ -225,9 +256,6 @@ class JenkinsClient private constructor(
         )
     }
 
-    /**
-     * Fetches Pipeline Stage View metadata (`wfapi/describe`), degrading cleanly to `null` on HTTP 404 (R8).
-     */
     suspend fun getWfApiDescribe(
         jenkinsJobPath: String,
         child: String? = null,
@@ -242,19 +270,54 @@ class JenkinsClient private constructor(
         )
     }
 
+    suspend fun streamConsoleTo(
+        jenkinsJobPath: String,
+        child: String? = null,
+        buildNumber: Int,
+        output: OutputStream,
+    ): Long {
+        val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/consoleText"
+        val url = buildUrl(path, emptyMap())
+        return executeGetStreaming(url) { response ->
+            copyChannelWithIdleTimeout(response.bodyAsChannel(), config.idleTimeoutMillis, output, url)
+        }
+    }
+
+    suspend fun streamConsoleToFile(
+        jenkinsJobPath: String,
+        child: String? = null,
+        buildNumber: Int,
+        targetFile: Path,
+        replaceExisting: Boolean = true,
+    ): Long {
+        val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/consoleText"
+        val url = buildUrl(path, emptyMap())
+        return executeGetStreaming(url) { response ->
+            AtomicFileWriter.beginStagedWrite(targetFile, replaceExisting = replaceExisting).use { staged ->
+                val written =
+                    copyChannelWithIdleTimeout(response.bodyAsChannel(), config.idleTimeoutMillis, staged.outputStream, url)
+                staged.commit()
+                written
+            }
+        }
+    }
+
+    suspend fun getConsoleBytes(
+        jenkinsJobPath: String,
+        child: String? = null,
+        buildNumber: Int,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        streamConsoleTo(jenkinsJobPath, child, buildNumber, out)
+        return out.toByteArray()
+    }
+
     suspend fun getConsoleText(
         jenkinsJobPath: String,
         child: String? = null,
         buildNumber: Int,
-    ): String {
-        val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/consoleText"
-        return getText(path)
-    }
+    ): String = getConsoleBytes(jenkinsJobPath, child, buildNumber).toString(StandardCharsets.UTF_8)
 
-    /**
-     * Fetches Timestamper ISO-8601 console log (`/timestamps/?time=yyyy-MM-dd'T'HH:mm:ss.SSSX&appendLog`),
-     * degrading cleanly to `null` when Timestamper is absent (404) or unavailable (R9, Phase 0 #6).
-     */
     suspend fun getTimestampedConsole(
         jenkinsJobPath: String,
         child: String? = null,
@@ -273,9 +336,6 @@ class JenkinsClient private constructor(
         }
     }
 
-    /**
-     * Fetches JUnit test report summary (`testReport/api/json`), degrading cleanly to `null` on HTTP 404 (R11).
-     */
     suspend fun getTestReport(
         jenkinsJobPath: String,
         child: String? = null,
@@ -290,16 +350,13 @@ class JenkinsClient private constructor(
         )
     }
 
-    /**
-     * Downloads an archived artifact directly to [targetFile] atomically (R10, R20),
-     * following S1 origin-checked redirects (stripping auth/cookies on external hosts such as S3).
-     */
     suspend fun downloadArtifact(
         jenkinsJobPath: String,
         child: String? = null,
         buildNumber: Int,
         artifactRelativePath: String,
         targetFile: Path,
+        replaceExisting: Boolean = true,
     ): Long {
         val encodedRelPath =
             artifactRelativePath
@@ -307,43 +364,90 @@ class JenkinsClient private constructor(
                 .filter { it.isNotEmpty() }
                 .joinToString("/") { JenkinsPathEncoder.encodePathSegment(it) }
         val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/artifact/$encodedRelPath"
-        return executeGetStreaming(buildUrl(path, emptyMap())) { response ->
-            val stream = response.bodyAsChannel().toInputStream()
-            AtomicFileWriter.writeStream(targetFile, stream)
+        val url = buildUrl(path, emptyMap())
+        return executeGetStreaming(
+            initialUrl = url,
+            redirectScopeJobs = listOf(jenkinsJobPath),
+            redirectAllowUnrestricted = false,
+        ) { response ->
+            AtomicFileWriter.beginStagedWrite(targetFile, replaceExisting = replaceExisting).use { staged ->
+                val written =
+                    copyChannelWithIdleTimeout(response.bodyAsChannel(), config.idleTimeoutMillis, staged.outputStream, url)
+                staged.commit()
+                written
+            }
         }
     }
 
-    /**
-     * Read-only `jks api <path>` escape hatch (R29, S5).
-     */
-    suspend fun rawApiGet(
+    suspend fun streamRawApiGet(
         rawPath: String,
         queryParams: Map<String, String> = emptyMap(),
         configuredJobPaths: Collection<String>,
         allowUnrestrictedApi: Boolean,
-    ): RawApiResponse {
+        output: OutputStream,
+    ): RawApiStreamResult {
         val normalizedPath =
             ApiPathPolicy.validateAndNormalize(
                 rawPath = rawPath,
                 configuredJobPaths = configuredJobPaths,
                 allowUnrestrictedApi = allowUnrestrictedApi,
             )
-        return executeGetStreaming(buildUrl(normalizedPath, queryParams)) { response ->
-            RawApiResponse(
+        val url = buildUrl(normalizedPath, queryParams)
+        return executeGetStreaming(
+            initialUrl = url,
+            redirectScopeJobs = configuredJobPaths,
+            redirectAllowUnrestricted = allowUnrestrictedApi,
+        ) { response ->
+            val written =
+                copyChannelWithIdleTimeout(response.bodyAsChannel(), config.idleTimeoutMillis, output, url)
+            RawApiStreamResult(
                 statusCode = response.status.value,
                 contentType = response.headers[HttpHeaders.ContentType],
-                body = response.bodyAsText(),
+                bytesWritten = written,
             )
         }
+    }
+
+    suspend fun rawApiGetBytes(
+        rawPath: String,
+        queryParams: Map<String, String> = emptyMap(),
+        configuredJobPaths: Collection<String>,
+        allowUnrestrictedApi: Boolean,
+    ): RawApiBytesResponse {
+        val out = ByteArrayOutputStream()
+        val res = streamRawApiGet(rawPath, queryParams, configuredJobPaths, allowUnrestrictedApi, out)
+        return RawApiBytesResponse(
+            statusCode = res.statusCode,
+            contentType = res.contentType,
+            bytes = out.toByteArray(),
+        )
+    }
+
+    suspend fun rawApiGet(
+        rawPath: String,
+        queryParams: Map<String, String> = emptyMap(),
+        configuredJobPaths: Collection<String>,
+        allowUnrestrictedApi: Boolean,
+    ): RawApiResponse {
+        val res = rawApiGetBytes(rawPath, queryParams, configuredJobPaths, allowUnrestrictedApi)
+        return RawApiResponse(
+            statusCode = res.statusCode,
+            contentType = res.contentType,
+            body = res.bytes.toString(StandardCharsets.UTF_8),
+        )
     }
 
     private suspend fun getText(
         relativePath: String,
         queryParams: Map<String, String> = emptyMap(),
-    ): String =
-        executeGetStreaming(buildUrl(relativePath, queryParams)) { response ->
-            response.bodyAsText()
+    ): String {
+        val url = buildUrl(relativePath, queryParams)
+        return executeGetStreaming(url) { response ->
+            val out = ByteArrayOutputStream()
+            copyChannelWithIdleTimeout(response.bodyAsChannel(), config.idleTimeoutMillis, out, url)
+            out.toByteArray().toString(StandardCharsets.UTF_8)
         }
+    }
 
     private suspend fun getTextOrNullOn404(
         relativePath: String,
@@ -356,19 +460,26 @@ class JenkinsClient private constructor(
         }
 
     /**
-     * Core S1 HTTP GET execution with manual redirect handling (max 5 hops):
+     * Core `AUTH-02`, `AUTH-03`, `API-03` HTTP GET execution with manual redirect handling (max 5 hops):
      * - Checks HTTPS / loopback-only HTTP transport policy on every hop.
-     * - Attaches `Authorization: Basic` ONLY when the hop origin matches [config.origin].
-     * - Strips `Authorization` and `Cookie` on any origin change.
+     * - Once a redirect leaves [config.origin], credentials are NEVER re-attached even if a later hop
+     *   redirects back to [config.origin].
+     * - Every redirect target landing on [config.origin] must satisfy [ApiPathPolicy] (refusing
+     *   redirects to `/build*` or mutating endpoints).
+     * - Enforces [timeoutMillis] per request so stalled servers fail cleanly with exit 15.
      */
     private suspend fun <T> executeGetStreaming(
         initialUrl: String,
+        redirectScopeJobs: Collection<String> = emptyList(),
+        redirectAllowUnrestricted: Boolean = true,
+        headerTimeoutMillis: Long = config.requestTimeoutMillis,
         consumer: suspend (HttpResponse) -> T,
     ): T {
         var currentUrl = initialUrl
+        var leftBoundOrigin = false
 
         for (hop in 0..MAX_REDIRECT_HOPS) {
-            val hopOrigin = Origin.parse(currentUrl)
+            val hopOrigin = parseHopOrigin(currentUrl, isRedirect = hop > 0)
             LoopbackGuard.requireAllowedTransport(
                 origin = hopOrigin,
                 allowInsecureLocalhost = config.allowInsecureLocalhost,
@@ -376,60 +487,182 @@ class JenkinsClient private constructor(
             )
 
             val isBoundOrigin = hopOrigin == config.origin
-            var nextUrl: String? = null
-            var result: T? = null
-            var completed = false
-
-            try {
-                httpClient.prepareGet(currentUrl) {
-                    header(HttpHeaders.UserAgent, USER_AGENT)
-                    if (isBoundOrigin) {
-                        header(HttpHeaders.Authorization, basicAuthHeader)
-                    } else {
-                        // Explicitly ensure credentials and cookies are never sent cross-origin (S1).
-                        headers.remove(HttpHeaders.Authorization)
-                        headers.remove(HttpHeaders.Cookie)
-                    }
-                }.execute { response ->
-                    val status = response.status
-                    if (status.value in REDIRECT_STATUS_CODES) {
-                        val location =
-                            response.headers[HttpHeaders.Location]
-                                ?: throw RuntimeJksException(
-                                    "Received HTTP ${status.value} redirect without Location header from '$currentUrl'",
-                                )
-                        nextUrl = resolveRedirectUrl(currentUrl, location)
-                    } else {
-                        ensureSuccessStatus(status, currentUrl)
-                        result = consumer(response)
-                        completed = true
-                    }
-                }
-            } catch (e: JksException) {
-                throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                throw RuntimeJksException(
-                    "HTTP request failed for '${sanitizeUrlForError(currentUrl)}': ${e.message}",
-                    e,
-                )
+            if (!isBoundOrigin) {
+                leftBoundOrigin = true
+            }
+            if (hop > 0 && isBoundOrigin) {
+                validateBoundOriginRedirectPath(currentUrl, redirectScopeJobs, redirectAllowUnrestricted)
             }
 
-            if (completed) {
-                @Suppress("UNCHECKED_CAST")
-                return result as T
-            }
-
-            if (nextUrl != null) {
-                if (hop == MAX_REDIRECT_HOPS) {
-                    throw RuntimeJksException("Exceeded maximum of $MAX_REDIRECT_HOPS HTTP redirects for '$initialUrl'")
+            val attachAuth = isBoundOrigin && !leftBoundOrigin
+            val hopResult = executeSingleHop(currentUrl, attachAuth, headerTimeoutMillis, consumer)
+            when (hopResult) {
+                is HopResult.Completed -> return hopResult.value
+                is HopResult.Redirect -> {
+                    if (hop == MAX_REDIRECT_HOPS) {
+                        throw RuntimeJksException("Exceeded maximum of $MAX_REDIRECT_HOPS HTTP redirects for '${sanitizeUrlForError(initialUrl)}'")
+                    }
+                    currentUrl = hopResult.nextUrl
                 }
-                currentUrl = nextUrl
             }
         }
 
-        throw RuntimeJksException("Exceeded maximum of $MAX_REDIRECT_HOPS HTTP redirects for '$initialUrl'")
+        throw RuntimeJksException("Exceeded maximum of $MAX_REDIRECT_HOPS HTTP redirects for '${sanitizeUrlForError(initialUrl)}'")
+    }
+
+    private sealed interface HopResult<out T> {
+        data class Completed<T>(val value: T) : HopResult<T>
+        data class Redirect(val nextUrl: String) : HopResult<Nothing>
+    }
+
+    // API-03: bound header arrival with `headerTimeoutMillis`, then let streaming bodies run
+    // indefinitely as long as chunks arrive within `config.idleTimeoutMillis`.
+    private suspend fun <T> executeSingleHop(
+        url: String,
+        attachAuth: Boolean,
+        headerTimeoutMillis: Long,
+        consumer: suspend (HttpResponse) -> T,
+    ): HopResult<T> {
+        val headersReceived = AtomicBoolean(false)
+        val headerTimedOut = AtomicBoolean(false)
+        return try {
+            coroutineScope {
+                val requestJob =
+                    async {
+                        var outcome: HopResult<T>? = null
+                        httpClient.prepareGet(url) {
+                            header(HttpHeaders.UserAgent, USER_AGENT)
+                            if (attachAuth) {
+                                header(HttpHeaders.Authorization, basicAuthHeader)
+                            } else {
+                                headers.remove(HttpHeaders.Authorization)
+                                headers.remove(HttpHeaders.Cookie)
+                            }
+                        }.execute { response ->
+                            headersReceived.set(true)
+                            outcome = handleHopResponse(url, response, consumer)
+                        }
+                        outcome ?: throw RuntimeJksException("Empty HTTP response from '${sanitizeUrlForError(url)}'")
+                    }
+                val watchdog =
+                    launch {
+                        delay(headerTimeoutMillis)
+                        if (!headersReceived.get()) {
+                            headerTimedOut.set(true)
+                            requestJob.cancel()
+                        }
+                    }
+                try {
+                    requestJob.await()
+                } finally {
+                    watchdog.cancel()
+                }
+            }
+        } catch (e: CancellationException) {
+            if (headerTimedOut.get()) {
+                throw RuntimeJksException(
+                    "HTTP request timed out waiting for headers after ${headerTimeoutMillis}ms for '${sanitizeUrlForError(url)}'",
+                    e,
+                )
+            }
+            throw e
+        } catch (e: JksException) {
+            throw e
+        } catch (e: Exception) {
+            throw RuntimeJksException(
+                "HTTP request failed for '${sanitizeUrlForError(url)}': ${e.message}",
+                e,
+            )
+        }
+    }
+
+    private suspend fun <T> handleHopResponse(
+        url: String,
+        response: HttpResponse,
+        consumer: suspend (HttpResponse) -> T,
+    ): HopResult<T> {
+        val status = response.status
+        return if (status.value in REDIRECT_STATUS_CODES) {
+            val location =
+                response.headers[HttpHeaders.Location]
+                    ?: throw RuntimeJksException(
+                        "Received HTTP ${status.value} redirect without Location header from '${sanitizeUrlForError(url)}'",
+                    )
+            HopResult.Redirect(resolveRedirectUrl(url, location))
+        } else {
+            ensureSuccessStatus(status, url)
+            HopResult.Completed(consumer(response))
+        }
+    }
+
+    private suspend fun copyChannelWithIdleTimeout(
+        channel: ByteReadChannel,
+        idleTimeoutMillis: Long,
+        output: OutputStream,
+        urlForError: String,
+    ): Long {
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        while (!channel.isClosedForRead) {
+            val read =
+                try {
+                    withTimeout(idleTimeoutMillis) {
+                        channel.readAvailable(buffer, 0, buffer.size)
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    throw RuntimeJksException(
+                        "HTTP stream stalled (no data received for ${idleTimeoutMillis}ms) for '${sanitizeUrlForError(urlForError)}'",
+                        e,
+                    )
+                }
+            if (read < 0) break
+            if (read > 0) {
+                output.write(buffer, 0, read)
+                total += read
+            }
+        }
+        output.flush()
+        return total
+    }
+
+    private fun parseHopOrigin(
+        url: String,
+        isRedirect: Boolean,
+    ): Origin =
+        try {
+            Origin.parse(url)
+        } catch (e: UsageException) {
+            if (isRedirect) {
+                throw RuntimeJksException("Server redirected to unsupported URL '${sanitizeUrlForError(url)}': ${e.message}", e)
+            }
+            throw e
+        }
+
+    private fun validateBoundOriginRedirectPath(
+        redirectUrl: String,
+        scopeJobs: Collection<String>,
+        allowUnrestricted: Boolean,
+    ) {
+        val rawPath =
+            try {
+                URI(redirectUrl).rawPath.orEmpty()
+            } catch (e: Exception) {
+                throw RuntimeJksException("Invalid redirect URL '${sanitizeUrlForError(redirectUrl)}'", e)
+            }
+
+        val prefix = config.contextPathPrefix
+        val relativePath =
+            if (prefix.isNotEmpty() && rawPath.startsWith(prefix)) {
+                rawPath.removePrefix(prefix).ifEmpty { "/" }
+            } else {
+                rawPath.ifEmpty { "/" }
+            }
+
+        if (!ApiPathPolicy.isAllowedReadPathOnBoundOrigin(relativePath, scopeJobs, allowUnrestricted)) {
+            throw RuntimeJksException(
+                "Refusing redirect to non-read or out-of-scope path '$relativePath' on Jenkins origin '${config.origin}' (AUTH-03)",
+            )
+        }
     }
 
     private fun resolveRedirectUrl(
@@ -439,7 +672,7 @@ class JenkinsClient private constructor(
         try {
             URI(currentUrl).resolve(location).toASCIIString()
         } catch (e: IllegalArgumentException) {
-            throw RuntimeJksException("Invalid redirect Location '$location' from '$currentUrl'", e)
+            throw RuntimeJksException("Invalid redirect Location '$location' from '${sanitizeUrlForError(currentUrl)}'", e)
         }
 
     private fun ensureSuccessStatus(
@@ -499,7 +732,7 @@ class JenkinsClient private constructor(
             }
         val childName =
             if (parentIsMultibranch && parentPath != null) {
-                dto.displayName ?: safeDecodeName(dto.name)
+                dto.displayName ?: decodePathSegment(dto.name)
             } else {
                 null
             }
@@ -530,9 +763,12 @@ class JenkinsClient private constructor(
         )
     }
 
-    private fun safeDecodeName(raw: String): String =
+    /**
+     * Decodes a Jenkins percent-encoded path segment without turning literal `+` into space (`NAMING-02`).
+     */
+    private fun decodePathSegment(raw: String): String =
         try {
-            URLDecoder.decode(raw, StandardCharsets.UTF_8)
+            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8)
         } catch (_: IllegalArgumentException) {
             raw
         }
@@ -550,6 +786,7 @@ class JenkinsClient private constructor(
     companion object {
         const val MAX_REDIRECT_HOPS: Int = 5
         private const val CONNECT_TIMEOUT_SECONDS: Long = 15L
+        private const val STREAM_BUFFER_BYTES: Int = 16 * 1024
         private const val USER_AGENT: String = "jkscli/0.1"
         private val REDIRECT_STATUS_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
 
@@ -578,10 +815,6 @@ class JenkinsClient private constructor(
                 }
             }
 
-        /**
-         * Links candidate runs triggered by [parentJobPath] #[parentNumber] via `UpstreamCause`
-         * or Pipeline's `BuildUpstreamCause` (Phase 0 #3, R3, R6).
-         */
         fun findDownstreamRuns(
             parentJobPath: String,
             parentNumber: Int,

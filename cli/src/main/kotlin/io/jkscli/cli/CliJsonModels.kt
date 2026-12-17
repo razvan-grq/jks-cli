@@ -7,11 +7,13 @@ import io.jkscli.core.model.JSON_SCHEMA_VERSION
 import io.jkscli.core.model.QueueItem
 import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.StageSummary
 import io.jkscli.core.model.TestReportSummary
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Spec("CLI-02")
 @Serializable
 data class AuthStatusJson(
     @SerialName("schema_version")
@@ -107,6 +109,9 @@ data class WatchResultEntryJson(
     val downstream: List<DownstreamRunRef> = emptyList(),
     @SerialName("saved_to")
     val savedTo: String? = null,
+    @SerialName("save_error")
+    val saveError: String? = null,
+    val error: String? = null,
 )
 
 @Serializable
@@ -175,4 +180,13 @@ data class RunSaveJson(
     val artifactCount: Int,
     @SerialName("downstream_directories")
     val downstreamDirectories: List<String>,
+    @SerialName("skipped_active_downstream")
+    val skippedActiveDownstream: List<String> = emptyList(),
+    @SerialName("skipped_artifacts")
+    val skippedArtifacts: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class ParamsYamlAliasExport(
+    val aliases: Map<String, Map<String, String>>,
 )

@@ -3,16 +3,18 @@ package io.jkscli.os
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RuntimeJksException
+import io.jkscli.core.model.Spec
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Path
 
 /**
- * Resolves git repository context for profile/job/branch inference (SPEC Section 3 & R24):
+ * Resolves git repository context for profile/job/branch inference (`CONFIG-04`):
  * - Normalizes remote URL (`origin` or sole remote; exits 10 if multiple remotes exist without `origin`).
  * - Resolves local branch name (`git branch --show-current`; detects detached HEAD cleanly).
  * - Checks `@{u}` divergence and returns a one-line stderr warning without auto-following `@{u}`.
  */
+@Spec("CONFIG-04")
 class GitContextResolver(
     private val processRunner: ProcessRunner = JvmProcessRunner(),
 ) {

@@ -4,6 +4,10 @@ import jenkins.security.ApiTokenProperty
 import com.cloudbees.hudson.plugins.folder.Folder
 import org.jenkinsci.plugins.workflow.job.WorkflowJob
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition
+import org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject
+import jenkins.branch.BranchSource
+import jenkins.plugins.git.GitSCMSource
+import jenkins.plugins.git.traits.BranchDiscoveryTrait
 
 def instance = Jenkins.get()
 
@@ -98,9 +102,8 @@ pipeline {
 ''', true))
 unbuilt.save()
 
-// Job with remote trigger token to test GET /build?token=... side effect (item 10!)
+// Job for testing GET /build and matrix-param ';' rejection
 def remoteJob = folder.createProject(WorkflowJob.class, "Remote-Trigger-Test")
-remoteJob.setAuthToken(new hudson.model.BuildAuthorizationToken("remote-secret-token"))
 remoteJob.setDefinition(new CpsFlowDefinition('''
 pipeline {
     agent any
@@ -108,6 +111,14 @@ pipeline {
 }
 ''', true))
 remoteJob.save()
+
+// Multibranch Pipeline job: Platform/Service-A-MB (local bare Git repo with main, feature/x, fix#12, rel/1.0+b)
+def mb = folder.createProject(WorkflowMultiBranchProject.class, "Service-A-MB")
+def gitSource = new GitSCMSource("/usr/share/jenkins/sample-repos/service-a.git")
+gitSource.setTraits([new BranchDiscoveryTrait()])
+mb.getSourcesList().add(new BranchSource(gitSource))
+mb.save()
+mb.scheduleBuild2(0)
 
 instance.save()
 println("JKS SPIKE INIT COMPLETE")

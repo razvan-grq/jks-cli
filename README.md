@@ -2,7 +2,9 @@
 
 A standalone, open-source command-line client for Jenkins — designed with `gh`/`glab` ergonomics for developers and AI agent sessions.
 
-See [SPEC.md](SPEC.md) for the full v1 specification and [spike/stack-gates.md](spike/stack-gates.md) for the Phase 0 GraalVM/TLS verification results.
+See [spec/INDEX.md](spec/INDEX.md) for the multi-axis specification catalog and [spike/stack-gates.md](spike/stack-gates.md) for the Phase 0 GraalVM/TLS verification results.
+
+> **Release status (`0.1.x`):** Read, Watch, Save (`auth`, `profile`, `completion`, `api`, `run list/view/watch/log/params/artifacts/download/save`) is implemented and verified on macOS arm64 + Linux amd64 native binaries and live Jenkins `2.580.3` LTS. Triggering, aliases, safety guards, and MR/PR support (`COMMANDS-02`, `TRIGGER-01`..`TRIGGER-08`) target `0.2.0`.
 
 ## Repository layout
 

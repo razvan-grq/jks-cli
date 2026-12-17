@@ -1,5 +1,6 @@
 package io.jkscli.jenkins
 
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,11 +10,8 @@ class ApiPathPolicyTest {
     private val configuredJobs = listOf("Platform/CI-Service-A", "Platform/Test/Service-A-E2E")
 
     @Test
+    @Spec("API-01")
     fun `allows read-only allowlisted endpoints within configured jobs`() {
-        assertEquals(
-            "/api/json",
-            ApiPathPolicy.validateAndNormalize("/api/json", configuredJobs, allowUnrestrictedApi = false),
-        )
         assertEquals(
             "/whoAmI/api/json",
             ApiPathPolicy.validateAndNormalize("whoAmI/api/json", configuredJobs, allowUnrestrictedApi = false),
@@ -54,7 +52,7 @@ class ApiPathPolicyTest {
                 allowUnrestrictedApi = false,
             ),
         )
-        // Artifact path containing a folder named `build` is NOT a build trigger endpoint
+        // Artifact path containing a folder named `build` or `a..b.txt` is NOT a build trigger or traversal
         assertEquals(
             "/job/Platform/job/CI-Service-A/2/artifact/build/output.jar",
             ApiPathPolicy.validateAndNormalize(
@@ -63,9 +61,26 @@ class ApiPathPolicyTest {
                 allowUnrestrictedApi = false,
             ),
         )
+        assertEquals(
+            "/job/Platform/job/CI-Service-A/2/artifact/a..b.txt",
+            ApiPathPolicy.validateAndNormalize(
+                "/job/Platform/job/CI-Service-A/2/artifact/a..b.txt",
+                configuredJobs,
+                allowUnrestrictedApi = false,
+            ),
+        )
+        assertEquals(
+            "/job/Platform/job/CI-Service-A/2/execution/node/12/wfapi/log",
+            ApiPathPolicy.validateAndNormalize(
+                "/job/Platform/job/CI-Service-A/2/execution/node/12/wfapi/log",
+                configuredJobs,
+                allowUnrestrictedApi = false,
+            ),
+        )
     }
 
     @Test
+    @Spec("API-01")
     fun `rejects full URLs traversal build triggers and non-allowlisted endpoints`() {
         assertFailsWith<UsageException> {
             ApiPathPolicy.validateAndNormalize("https://jenkins.example.com/whoAmI/api/json", configuredJobs, true)
@@ -112,10 +127,39 @@ class ApiPathPolicyTest {
         assertFailsWith<UsageException> {
             ApiPathPolicy.validateAndNormalize("/manage", configuredJobs, true)
         }
+        // CR-02: reject matrix parameters `;`, `%3B`, branch named `artifact`, and mutating suffixes
+        for (bad in listOf(
+            "/job/Platform/job/CI-Service-A/build;x=/api/json",
+            "/job/Platform/job/CI-Service-A/build%3Bx=/api/json",
+            "/job/Platform/job/CI-Service-A/build%253Bx=/api/json",
+            "/job/Platform/job/CI-Service-A/job/artifact/build",
+            "/job/Platform/job/CI-Service-A/job/artifact/buildWithParameters",
+            "/job/Platform/job/CI-Service-A/doDelete/api/json",
+            "/job/Platform/job/CI-Service-A/disable/api/json",
+            "/job/Platform/job/CI-Service-A/2/stop/api/json",
+            "/job/Platform/job/CI-Service-A/polling/api/json",
+            "/job/Platform/job/CI-Service-A/14/artifact/..%2F..%2Fbuild",
+            "/job/Platform/job/CI-Service-A/14/artifact/..%252F..%252Fbuild",
+        )) {
+            assertFailsWith<UsageException>("Expected rejection for '$bad'") {
+                ApiPathPolicy.validateAndNormalize(bad, configuredJobs, true)
+            }
+        }
     }
 
     @Test
-    fun `scopes job and view paths to configured jobs unless allowUnrestrictedApi is true`() {
+    @Spec("API-02")
+    fun `scopes root, queue, job, and view paths unless allowUnrestrictedApi is true`() {
+        // CR-16: root /api/* and /queue/api/* refused in scoped mode, allowed in unrestricted mode
+        for (rootPath in listOf("/api/json", "/api/xml", "/queue/api/json", "/queue/api/xml")) {
+            assertFailsWith<UsageException>("Expected scoped rejection for '$rootPath'") {
+                ApiPathPolicy.validateAndNormalize(rootPath, configuredJobs, allowUnrestrictedApi = false)
+            }
+            assertEquals(
+                rootPath,
+                ApiPathPolicy.validateAndNormalize(rootPath, configuredJobs, allowUnrestrictedApi = true),
+            )
+        }
         assertFailsWith<UsageException> {
             ApiPathPolicy.validateAndNormalize(
                 "/job/Other/job/Secret/api/json",

@@ -3,12 +3,14 @@ package io.jkscli.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 
 /**
  * Base class for leaf commands so global flags (`-P/--profile`, `--json`, `-q/--quiet`, `--no-color`)
  * work cleanly both before and after the subcommand (e.g. `jks --json run list` or `jks run list --json`).
  */
+@Spec("CLI-03")
 abstract class JksSubcommand(
     name: String,
 ) : CliktCommand(name = name) {
@@ -30,10 +32,10 @@ abstract class JksSubcommand(
                 quiet = parent.global.quiet || subQuiet,
                 noColor = parent.global.noColor || subNoColor,
             )
-        return if (mergedGlobal == parent.global) {
-            parent
-        } else {
-            CliContext(deps = parent.deps, global = mergedGlobal)
-        }
+        return CliContext(
+            deps = parent.deps,
+            global = mergedGlobal,
+            warningSink = { msg -> echo(msg, err = true) },
+        )
     }
 }

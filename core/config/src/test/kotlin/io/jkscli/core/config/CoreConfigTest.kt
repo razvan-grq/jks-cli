@@ -1,6 +1,7 @@
 package io.jkscli.core.config
 
 import io.jkscli.core.model.GitContext
+import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -357,6 +358,7 @@ class CoreConfigTest {
     }
 
     @Test
+    @Spec("CONFIG-06")
     fun `glob matching handles protected branch patterns accurately`() {
         val patterns = listOf("main", "develop", "release/*", "hotfix/*")
         assertTrue(SafetyMerger.isProtectedBranch("main", patterns))
@@ -364,5 +366,116 @@ class CoreConfigTest {
         assertTrue(SafetyMerger.isProtectedBranch("hotfix/urgent", patterns))
         assertFalse(SafetyMerger.isProtectedBranch("feature/main", patterns))
         assertFalse(SafetyMerger.isProtectedBranch("my-release/1.0", patterns))
+    }
+
+    @Test
+    @Spec("CONFIG-05")
+    fun `setDefaultProfile handles yaml document markers, nested keys, quoted special names, comments, and CRLF`(
+        @TempDir configDir: Path,
+    ) {
+        for (name in listOf("work", "null", "-")) {
+            ConfigLoader.saveProfile(configDir, name, ProfileConfigYaml(url = "https://jenkins.example.com", user = "jdoe"))
+        }
+
+        // 1. Starts with `---` and has no default_profile: inserts BELOW `---`
+        val configFile = configDir.resolve("config.yaml")
+        Files.writeString(configFile, "---\n# header\naliases:\n  demo:\n    default_profile: keep-nested\n")
+        ConfigLoader.setDefaultProfile(configDir, "work")
+        val afterDocMarker = Files.readString(configFile)
+        assertTrue(afterDocMarker.startsWith("---\ndefault_profile: \"work\"\n"))
+        assertTrue(afterDocMarker.contains("    default_profile: keep-nested"))
+        assertEquals("work", ConfigLoader.load(configDir).defaultProfile)
+
+        // 2. Inline comment & CRLF preserved; nested default_profile untouched; special names `null` and `-` stay strings
+        Files.writeString(
+            configFile,
+            "aliases:\r\n  demo:\r\n    default_profile: nested-val\r\ndefault_profile: work # keep comment\r\n",
+        )
+        ConfigLoader.setDefaultProfile(configDir, "null")
+        val afterNull = Files.readString(configFile)
+        assertTrue("\r\n" in afterNull)
+        assertTrue(afterNull.contains("# keep comment"))
+        assertTrue(afterNull.contains("    default_profile: nested-val"))
+        assertEquals("null", ConfigLoader.load(configDir).defaultProfile)
+
+        ConfigLoader.setDefaultProfile(configDir, "-")
+        assertEquals("-", ConfigLoader.load(configDir).defaultProfile)
+    }
+
+    @Test
+    @Spec("CONFIG-01", "CONFIG-03", "CONFIG-06")
+    fun `documented YAML examples from spec CONFIG md decode strictly without error`(
+        @TempDir configDir: Path,
+    ) {
+        Files.createDirectories(configDir.resolve("profiles"))
+        Files.writeString(
+            configDir.resolve("config.yaml"),
+            """
+            default_profile: "work"
+            protected_branches:
+              - main
+              - develop
+              - "release/*"
+              - "hotfix/*"
+            protected_params:
+              TARGET_ENV:
+                safe_values: ["NONE", "STAGING"]
+            aliases:
+              clean-build:
+                CLEAN_WORKSPACE: "true"
+            """.trimIndent(),
+        )
+        Files.writeString(
+            configDir.resolve("profiles/work.yaml"),
+            """
+            url: https://jenkins.example.com
+            user: jdoe
+            tls_trust: certs/corporate-ca.pem
+            allow_unlisted_jobs: false
+            allow_unrestricted_api: false
+            allow_insecure_localhost: false
+            require_tty_for_protected: true
+            request_timeout_seconds: 30
+            idle_timeout_seconds: 30
+            jobs:
+              service-a:
+                path: Platform/CI-Service-A
+                repo_match: "*/service-a"
+                triggerable: true
+                protected_params:
+                  RELEASE_ARTIFACT:
+                    safe_values: ["false"]
+                  TARGET_ENV:
+                    safe_values: ["NONE", ""]
+              service-a-e2e:
+                path: Platform/Test/Service-A-E2E
+                triggerable: false
+            """.trimIndent(),
+        )
+        Files.writeString(
+            configDir.resolve("profiles/work.aliases.yaml"),
+            """
+            aliases:
+              no-e2e:
+                RUN_E2E: "false"
+            jobs:
+              service-a:
+                param_aliases:
+                  filter: TEST_FILTER
+                  e2e: RUN_E2E
+                aliases:
+                  smoke:
+                    TEST_FILTER: "SMOKE"
+                    RUN_E2E: "true"
+            """.trimIndent(),
+        )
+
+        val resolved = ConfigLoader.load(configDir)
+        val work = resolved.profiles.getValue("work")
+        assertEquals("work", resolved.defaultProfile)
+        assertEquals(30, work.requestTimeoutSeconds)
+        assertEquals(30, work.idleTimeoutSeconds)
+        assertEquals(setOf("NONE"), work.jobs.getValue("service-a").protectedParams["TARGET_ENV"])
+        assertEquals("TEST_FILTER", work.jobs.getValue("service-a").paramAliases["filter"])
     }
 }
