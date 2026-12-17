@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag name to build (dry-run package without publishing when dispatched manually)"
+        required: false
+        default: "v0.0.0-dev"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Build & Test (JVM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup GraalVM CE 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run full verification suite
+        run: ./gradlew check
+
+  build:
+    name: Build Release Binary (${{ matrix.target }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            os: ubuntu-latest
+          - target: macos-arm64
+            os: macos-latest
+          # Optional extra v1 targets when running on public repos / enabled runners:
+          # - target: linux-arm64
+          #   os: ubuntu-24.04-arm
+          # - target: macos-amd64
+          #   os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup GraalVM CE 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compile native binary
+        run: ./gradlew :cli:nativeCompile -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
+
+      - name: Verify standalone native binary & exit-code trap
+        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
+
+      - name: Package release tarball & checksum
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          STAGE="dist/jks-${RELEASE_TAG}-${TARGET}"
+          mkdir -p "$STAGE"
+          cp cli/build/native/nativeCompile/jks "$STAGE/jks"
+          chmod +x "$STAGE/jks"
+          cp LICENSE README.md "$STAGE/"
+
+          ARCHIVE="jks-${RELEASE_TAG}-${TARGET}.tar.gz"
+          tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
+
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+            else
+              shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+            fi
+          )
+          cat "dist/${ARCHIVE}.sha256"
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/jks-*.tar.gz
+            dist/jks-*.tar.gz.sha256
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download release bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Combine checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cat *.sha256 | sort -k2 > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          FLAGS=(--generate-notes --title "jks ${RELEASE_TAG}")
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" \
+            "${FLAGS[@]}" \
+            release-assets/*.tar.gz \
+            release-assets/checksums.txt

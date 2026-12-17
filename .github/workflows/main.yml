@@ -1,0 +1,83 @@
+name: Main Branch Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Build & Test (JVM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup GraalVM CE 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run check, test report & coverage
+        run: ./gradlew check testAggregateTestReport testCodeCoverageReport
+
+      - name: Upload test & coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-jvm-reports
+          retention-days: 14
+          path: |
+            build/reports/tests/test/aggregated-results
+            build/reports/jacoco/testCodeCoverageReport/html
+
+  native-build:
+    name: Native Build (${{ matrix.target }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            os: ubuntu-latest
+          - target: macos-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup GraalVM CE 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compile native binary
+        run: ./gradlew :cli:nativeCompile -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
+
+      - name: Verify standalone native binary & exit-code trap
+        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
+
+      - name: Upload standalone native binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: jks-${{ matrix.target }}
+          retention-days: 14
+          path: cli/build/native/nativeCompile/jks
