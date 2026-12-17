@@ -1,5 +1,6 @@
 plugins {
     id("jks.library")
+    id("jks.serialization")
 }
 
 dependencies {

@@ -47,6 +47,7 @@ interface ProcessRunner {
 
 data class GitContext(
     val normalizedRemoteUrl: String? = null,
+    val ambiguousRemotes: List<String> = emptyList(),
     val localBranch: String? = null,
     val upstreamBranch: String? = null,
     val upstreamMismatchWarning: String? = null,

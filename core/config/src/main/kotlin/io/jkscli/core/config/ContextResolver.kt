@@ -48,6 +48,13 @@ object ContextResolver {
             return requireProfile(config, fromEnv, source = PROFILE_ENV)
         }
 
+        if (gitContext != null && gitContext.ambiguousRemotes.isNotEmpty()) {
+            throw UsageException(
+                "Multiple git remotes found (${gitContext.ambiguousRemotes.joinToString(", ")}) and no 'origin'. " +
+                    "Select a profile explicitly with -P/--profile.",
+            )
+        }
+
         val remoteUrl = gitContext?.normalizedRemoteUrl
         if (remoteUrl != null) {
             val matchingProfiles =
@@ -98,6 +105,13 @@ object ContextResolver {
             } else {
                 ResolvedJobTarget(jenkinsPath = explicitJob.trim('/'), configuredJob = null)
             }
+        }
+
+        if (gitContext != null && gitContext.ambiguousRemotes.isNotEmpty()) {
+            throw UsageException(
+                "Multiple git remotes found (${gitContext.ambiguousRemotes.joinToString(", ")}) and no 'origin'. " +
+                    "Select a job explicitly with -j/--job.",
+            )
         }
 
         val remoteUrl = gitContext?.normalizedRemoteUrl ?: return null

@@ -285,6 +285,23 @@ class CoreConfigTest {
         assertFailsWith<UsageException> {
             ContextResolver.resolveJob(p1, gitContext = git)
         }
+
+        // Ambiguous git remotes (no origin) fail when inferring profile/job, but succeed when explicit flags are passed
+        val ambiguousRemoteGit = GitContext(ambiguousRemotes = listOf("fork", "upstream"), localBranch = "feature/x")
+        val profileEx =
+            assertFailsWith<UsageException> {
+                ContextResolver.resolveProfile(config, envProfile = null, gitContext = ambiguousRemoteGit)
+            }
+        assertTrue(profileEx.message.contains("fork"))
+        assertTrue(profileEx.message.contains("upstream"))
+
+        assertFailsWith<UsageException> {
+            ContextResolver.resolveJob(p1, gitContext = ambiguousRemoteGit)
+        }
+
+        assertEquals("p1", ContextResolver.resolveProfile(config, explicitProfile = "p1", gitContext = ambiguousRemoteGit).name)
+        assertEquals("P/A1", ContextResolver.resolveJob(p1, explicitJob = "a1", gitContext = ambiguousRemoteGit)?.jenkinsPath)
+        assertEquals("feature/x", ContextResolver.resolveBranch(gitContext = ambiguousRemoteGit))
     }
 
     @Test
