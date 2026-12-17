@@ -62,14 +62,15 @@ class CoreIoTest {
         assertEquals(7L, written)
         assertEquals("updated", FileIo.readUtf8(secretFile))
 
-        // Symlinked credentials file must be refused explicitly
+        // Symlinked credentials file must be refused explicitly (skipped only on Windows without symlink privilege)
         val symlink = tempDir.resolve("nested/credentials-link.yaml")
-        Files.createSymbolicLink(symlink, secretFile)
-        val symlinkEx =
-            assertFailsWith<AuthException> {
-                PosixFileSecurity.requireOwnerOnlyPermissions(symlink)
-            }
-        assertTrue(symlinkEx.message.contains("symbolic links"))
+        if (tryCreateSymlink(symlink, secretFile)) {
+            val symlinkEx =
+                assertFailsWith<AuthException> {
+                    PosixFileSecurity.requireOwnerOnlyPermissions(symlink)
+                }
+            assertTrue(symlinkEx.message.contains("symbolic links"))
+        }
 
         // Loosening permissions triggers AuthException (exit 11)
         if (secretFile.fileSystem.supportedFileAttributeViews().contains("posix")) {
@@ -108,16 +109,30 @@ class CoreIoTest {
         assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "foo\u0000bar") }
         assertFailsWith<UsageException> { SafePathResolver.resolveWithin(tempDir, "") }
 
-        // Symlink escape test
+        // Symlink escape test (skipped only on Windows without symlink privilege)
         val outside = Files.createTempDirectory("jks-outside")
         try {
             val link = tempDir.resolve("evil-link")
-            Files.createSymbolicLink(link, outside)
-            assertFailsWith<UsageException> {
-                SafePathResolver.resolveWithin(tempDir, "evil-link/secret.txt")
+            if (tryCreateSymlink(link, outside)) {
+                assertFailsWith<UsageException> {
+                    SafePathResolver.resolveWithin(tempDir, "evil-link/secret.txt")
+                }
             }
         } finally {
             outside.toFile().deleteRecursively()
         }
     }
+
+    private fun tryCreateSymlink(
+        link: Path,
+        target: Path,
+    ): Boolean =
+        try {
+            Files.createSymbolicLink(link, target)
+            true
+        } catch (_: UnsupportedOperationException) {
+            false
+        } catch (_: java.nio.file.FileSystemException) {
+            false
+        }
 }

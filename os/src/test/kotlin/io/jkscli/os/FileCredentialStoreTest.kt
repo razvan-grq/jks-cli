@@ -94,10 +94,11 @@ class FileCredentialStoreTest {
             )
         }
 
-        val linkPath = tempHome.resolve(".config/jks/creds-link.yaml")
-        Files.createSymbolicLink(linkPath, credsPath)
-        val linkStore = FileCredentialStore(linkPath, homeDir = tempHome)
-        assertFailsWith<AuthException> { linkStore.load("work", origin) }
+        val linkPath = tempDirOrSibling(credsPath, "creds-link.yaml")
+        if (tryCreateSymlink(linkPath, credsPath)) {
+            val linkStore = FileCredentialStore(linkPath, homeDir = tempHome)
+            assertFailsWith<AuthException> { linkStore.load("work", origin) }
+        }
     }
 
     @Test
@@ -132,10 +133,11 @@ class FileCredentialStoreTest {
 
         // Case 4: symlinked parent directory pointing into a project git repo -> BLOCKED via real-path walk
         val symlinkParent = tempHome.resolve(".config/jks/repo-link")
-        Files.createSymbolicLink(symlinkParent, projectRepo)
-        val symlinkedCredsStore = FileCredentialStore(symlinkParent.resolve("sub/credentials.yaml"), homeDir = tempHome)
-        assertFailsWith<AuthException> {
-            symlinkedCredsStore.save("work", Credential(Origin.parse("https://jenkins.example.com"), "tok"))
+        if (tryCreateSymlink(symlinkParent, projectRepo)) {
+            val symlinkedCredsStore = FileCredentialStore(symlinkParent.resolve("sub/credentials.yaml"), homeDir = tempHome)
+            assertFailsWith<AuthException> {
+                symlinkedCredsStore.save("work", Credential(Origin.parse("https://jenkins.example.com"), "tok"))
+            }
         }
     }
 
@@ -198,4 +200,22 @@ class FileCredentialStoreTest {
             FileCredentialStore.defaultPath(configDir, mapOf("JKS_CREDENTIALS" to custom.toString())),
         )
     }
+
+    private fun tempDirOrSibling(
+        path: Path,
+        siblingName: String,
+    ): Path = path.parent.resolve(siblingName)
+
+    private fun tryCreateSymlink(
+        link: Path,
+        target: Path,
+    ): Boolean =
+        try {
+            Files.createSymbolicLink(link, target)
+            true
+        } catch (_: UnsupportedOperationException) {
+            false
+        } catch (_: java.nio.file.FileSystemException) {
+            false
+        }
 }

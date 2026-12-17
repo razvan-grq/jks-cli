@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Verifies that the GraalVM native binary `jks` is truly standalone, starts cleanly,
-# and upholds the SPEC Section 4 exit-code trap (tool errors never exit 0-5).
+# upholds the SPEC Section 4 exit-code trap, validates private-CA TLS (`tls_trust: /path/to/ca.pem`),
+# and hides API tokens in a real PTY (`jks auth login` via JDK System.console().readPassword()).
 #
 # Usage: .github/scripts/verify-native.sh [path/to/jks]
 
@@ -51,18 +52,16 @@ if [[ -z "$VERSION_OUT" ]]; then
 fi
 
 echo "==> Measuring warm startup time:"
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "$BIN" <<'PY'
+python3 - "$BIN" <<'PY'
 import subprocess, sys, time
 bin_path = sys.argv[1]
 runs = []
 for _ in range(5):
     t0 = time.perf_counter()
-    res = subprocess.run([bin_path, "--version"], capture_output=True, text=True, check=True)
+    subprocess.run([bin_path, "--version"], capture_output=True, text=True, check=True)
     runs.append((time.perf_counter() - t0) * 1000.0)
 print(f"    runs_ms={[round(x, 1) for x in runs]} min={min(runs):.1f}ms")
 PY
-fi
 
 echo "==> Checking --help exits 0:"
 "$BIN" --help >/dev/null
@@ -82,8 +81,198 @@ if [[ -z "$ERR_OUT" ]]; then
   exit 1
 fi
 
-# Milestone 1 Slices 3-4 will extend this script with:
-#   - Linux private-CA TLS smoke (`tls_trust: /path/to/ca.pem` via `jks api` against a local Python HTTPS server)
-#   - Linux real-PTY hidden prompt check (`jks auth login` via Python `pty`, asserting token is never echoed)
+echo "==> Checking private-CA TLS (tls_trust) + real-PTY hidden prompt (jks auth login):"
+cat > "$ISOLATED_DIR/openssl.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = v3_ext
+prompt = no
+
+[dn]
+CN = 127.0.0.1
+
+[v3_ext]
+basicConstraints = CA:TRUE
+keyUsage = digitalSignature, keyEncipherment, keyCertSign
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1, DNS:localhost
+EOF
+
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "$ISOLATED_DIR/server.key" \
+  -out "$ISOLATED_DIR/ca.pem" \
+  -days 1 \
+  -config "$ISOLATED_DIR/openssl.cnf" 2>/dev/null
+
+python3 - "$BIN" "$ISOLATED_DIR" <<'PY'
+import base64
+import http.server
+import json
+import os
+import pty
+import select
+import ssl
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+bin_path = sys.argv[1]
+work_dir = sys.argv[2]
+ca_pem = os.path.join(work_dir, "ca.pem")
+key_pem = os.path.join(work_dir, "server.key")
+
+SECRET = "pty-canary-secret-987654"
+EXPECTED_AUTH = "Basic " + base64.b64encode(f"ci-user:{SECRET}".encode()).decode()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/whoAmI/api/json"):
+            if self.headers.get("Authorization") != EXPECTED_AUTH:
+                self.send_response(401)
+                self.end_headers()
+                self.wfile.write(b"Unauthorized")
+                return
+            payload = json.dumps({
+                "_class": "hudson.security.WhoAmI",
+                "anonymous": False,
+                "authenticated": True,
+                "authorities": ["authenticated"],
+                "name": "ci-user",
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, fmt, *args):
+        pass
+
+httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+port = httpd.server_address[1]
+ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ssl_ctx.load_cert_chain(certfile=ca_pem, keyfile=key_pem)
+httpd.socket = ssl_ctx.wrap_socket(httpd.socket, server_side=True)
+thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+thread.start()
+
+try:
+    origin = f"https://127.0.0.1:{port}"
+    cfg_dir = os.path.join(work_dir, "jks-config")
+    profiles_dir = os.path.join(cfg_dir, "profiles")
+    os.makedirs(profiles_dir, exist_ok=True)
+
+    # Profile A: NO tls_trust (must reject untrusted private CA with exit 15)
+    with open(os.path.join(profiles_dir, "untrusted.yaml"), "w") as f:
+        f.write(f"url: {origin}\nuser: ci-user\n")
+
+    # Profile B: WITH tls_trust: ca.pem (must succeed with exit 0)
+    with open(os.path.join(profiles_dir, "trusted.yaml"), "w") as f:
+        f.write(f"url: {origin}\nuser: ci-user\ntls_trust: {ca_pem}\n")
+
+    creds_path = os.path.join(cfg_dir, "credentials.yaml")
+    with open(creds_path, "w") as f:
+        f.write(
+            "profiles:\n"
+            f"  untrusted:\n    origin: {origin}\n    token: \"{SECRET}\"\n"
+            f"  trusted:\n    origin: {origin}\n    token: \"{SECRET}\"\n"
+        )
+    os.chmod(creds_path, 0o600)
+
+    base_env = os.environ.copy()
+    base_env["JKS_CONFIG_DIR"] = cfg_dir
+    base_env.pop("JKS_CREDENTIALS", None)
+    base_env.pop("JKS_PROFILE", None)
+
+    # Check 1: Untrusted CA must fail with exit 15
+    res_untrusted = subprocess.run(
+        [bin_path, "-P", "untrusted", "api", "/whoAmI/api/json"],
+        capture_output=True, text=True, env=base_env,
+    )
+    print(f"    TLS_UNTRUSTED rc={res_untrusted.returncode}")
+    if res_untrusted.returncode != 15:
+        raise AssertionError(f"Expected exit 15 for untrusted CA, got {res_untrusted.returncode}: {res_untrusted.stderr}")
+
+    # Check 2: Custom PEM CA (`tls_trust`) must succeed with exit 0
+    res_trusted = subprocess.run(
+        [bin_path, "-P", "trusted", "api", "/whoAmI/api/json"],
+        capture_output=True, text=True, env=base_env,
+    )
+    print(f"    TLS_CA_PEM rc={res_trusted.returncode} bytes={len(res_trusted.stdout)}")
+    if res_trusted.returncode != 0 or "ci-user" not in res_trusted.stdout:
+        raise AssertionError(f"Expected exit 0 + ci-user with ca.pem, got rc={res_trusted.returncode}: {res_trusted.stderr}")
+
+    # Check 3: Real PTY hidden prompt (`jks auth login -P ptytest`)
+    with open(os.path.join(profiles_dir, "ptytest.yaml"), "w") as f:
+        f.write(f"url: {origin}\nuser: ci-user\ntls_trust: {ca_pem}\n")
+
+    master_fd, slave_fd = pty.openpty()
+    proc = subprocess.Popen(
+        [bin_path, "auth", "login", "-P", "ptytest"],
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=base_env,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+
+    captured = bytearray()
+    sent_token = False
+    deadline = time.monotonic() + 20.0
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master_fd], [], [], 0.1)
+            if ready:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                captured.extend(chunk)
+                if (not sent_token) and (b"API token for " in captured):
+                    os.write(master_fd, (SECRET + "\n").encode())
+                    sent_token = True
+            elif proc.poll() is not None:
+                break
+        rc = proc.wait(timeout=5)
+    finally:
+        os.close(master_fd)
+
+    pty_text = captured.decode("utf-8", errors="replace")
+    secret_echoed = SECRET in pty_text
+    print(f"    PTY_LOGIN rc={rc} sent_token={sent_token} secret_echoed={secret_echoed}")
+    if rc != 0:
+        raise AssertionError(f"PTY auth login failed (rc={rc}): {pty_text!r}")
+    if not sent_token:
+        raise AssertionError(f"Never observed API token prompt in PTY output: {pty_text!r}")
+    if secret_echoed:
+        raise AssertionError(f"SECURITY FAILURE: API token was echoed in PTY output: {pty_text!r}")
+
+    mode = stat.S_IMODE(os.stat(creds_path).st_mode)
+    if mode != 0o600:
+        raise AssertionError(f"Expected credentials.yaml mode 0600, got {oct(mode)}")
+
+    # Check 4: Verify saved credential via `jks auth status -P ptytest --json`
+    res_status = subprocess.run(
+        [bin_path, "auth", "status", "-P", "ptytest", "--json"],
+        capture_output=True, text=True, env=base_env,
+    )
+    print(f"    AUTH_STATUS rc={res_status.returncode}")
+    if res_status.returncode != 0:
+        raise AssertionError(f"auth status failed: {res_status.stderr}")
+    parsed = json.loads(res_status.stdout)
+    if parsed.get("schema_version") != 1 or parsed.get("authenticated") is not True:
+        raise AssertionError(f"Unexpected auth status JSON: {parsed}")
+finally:
+    httpd.shutdown()
+    httpd.server_close()
+PY
 
 echo "==> All native binary checks PASSED."
