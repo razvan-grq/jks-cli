@@ -40,52 +40,9 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         val profileName = resolveLoginProfileName(ctx, existingProfileNames)
         IdentifierRules.validateProfileName(profileName)
 
-        val isNewProfile = profileName !in existingProfileNames
-        val pendingProfileYaml: ProfileConfigYaml?
-        val resolvedProfile: ResolvedProfileConfig
-        if (isNewProfile) {
-            val candidate = promptNewProfile(ctx, profileName)
-            pendingProfileYaml = candidate.first
-            resolvedProfile = candidate.second
-        } else {
-            pendingProfileYaml = null
-            resolvedProfile = ConfigLoader.loadProfile(configDir, profileName)
-        }
-
-        // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
-        val securityUrl = "${resolvedProfile.url}/me/security/"
-        echo("Create or copy an API token at: $securityUrl", err = true)
-
-        // Phase 0 Gate 1 finding #2: read hidden token via JDK System.console().readPassword().
-        val rawToken =
-            ctx.deps.passwordReader("API token for '${resolvedProfile.user}' (${resolvedProfile.origin}): ")
-                ?: throw AuthException(
-                    "No interactive TTY available to read API token securely. " +
-                        "For headless setup, write '${store.credentialsPath}' (mode 0600) directly.",
-                )
-
-        val token = rawToken.trim()
-        if (token.isEmpty()) {
-            throw AuthException("API token cannot be empty")
-        }
-
-        val connectionConfig =
-            JenkinsConnectionConfig(
-                baseUrl = resolvedProfile.url,
-                user = resolvedProfile.user,
-                token = token,
-                tlsTrustPemPath = resolvedProfile.tlsTrust?.let { Path.of(it) },
-                allowInsecureLocalhost = resolvedProfile.allowInsecureLocalhost,
-            )
-
-        val whoAmI =
-            ctx.deps.clientFactory(connectionConfig).use { client ->
-                runBlocking { client.whoAmI() }
-            }
-
-        if (!whoAmI.authenticated) {
-            throw AuthException("Jenkins rejected credentials for '${resolvedProfile.user}' at '${resolvedProfile.url}'")
-        }
+        val (pendingProfileYaml, resolvedProfile) = loadOrPromptProfile(ctx, configDir, profileName, existingProfileNames)
+        val token = promptApiToken(ctx, resolvedProfile, store.credentialsPath)
+        val whoAmI = verifyCredentials(ctx, resolvedProfile, token)
 
         // AUTH-05: persist newly created profile + default only AFTER authentication succeeds.
         if (pendingProfileYaml != null) {
@@ -96,6 +53,73 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         }
         store.save(profileName, Credential(origin = resolvedProfile.origin, token = token))
 
+        renderLoginSuccess(ctx, profileName, resolvedProfile, whoAmI.name, store.credentialsPath)
+    }
+
+    private fun loadOrPromptProfile(
+        ctx: CliContext,
+        configDir: Path,
+        profileName: String,
+        existingProfileNames: List<String>,
+    ): Pair<ProfileConfigYaml?, ResolvedProfileConfig> =
+        if (profileName !in existingProfileNames) {
+            promptNewProfile(ctx, profileName)
+        } else {
+            null to ConfigLoader.loadProfile(configDir, profileName)
+        }
+
+    private fun promptApiToken(
+        ctx: CliContext,
+        resolvedProfile: ResolvedProfileConfig,
+        credentialsPath: Path,
+    ): String {
+        // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
+        echo("Create or copy an API token at: ${resolvedProfile.url}/me/security/", err = true)
+
+        // Phase 0 Gate 1 finding #2: read hidden token via JDK System.console().readPassword().
+        val rawToken =
+            ctx.deps.passwordReader("API token for '${resolvedProfile.user}' (${resolvedProfile.origin}): ")
+                ?: throw AuthException(
+                    "No interactive TTY available to read API token securely. " +
+                        "For headless setup, write '$credentialsPath' (mode 0600) directly.",
+                )
+        val token = rawToken.trim()
+        if (token.isEmpty()) {
+            throw AuthException("API token cannot be empty")
+        }
+        return token
+    }
+
+    private fun verifyCredentials(
+        ctx: CliContext,
+        resolvedProfile: ResolvedProfileConfig,
+        token: String,
+    ): io.jkscli.core.model.WhoAmI {
+        val connectionConfig =
+            JenkinsConnectionConfig(
+                baseUrl = resolvedProfile.url,
+                user = resolvedProfile.user,
+                token = token,
+                tlsTrustPemPath = resolvedProfile.tlsTrust?.let { Path.of(it) },
+                allowInsecureLocalhost = resolvedProfile.allowInsecureLocalhost,
+            )
+        val whoAmI =
+            ctx.deps.clientFactory(connectionConfig).use { client ->
+                runBlocking { client.whoAmI() }
+            }
+        if (!whoAmI.authenticated) {
+            throw AuthException("Jenkins rejected credentials for '${resolvedProfile.user}' at '${resolvedProfile.url}'")
+        }
+        return whoAmI
+    }
+
+    private fun renderLoginSuccess(
+        ctx: CliContext,
+        profileName: String,
+        resolvedProfile: ResolvedProfileConfig,
+        resolvedUser: String,
+        credentialsPath: Path,
+    ) {
         when {
             ctx.global.json -> {
                 val payload =
@@ -103,7 +127,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
                         profile = profileName,
                         url = resolvedProfile.url,
                         user = resolvedProfile.user,
-                        resolvedUser = whoAmI.name,
+                        resolvedUser = resolvedUser,
                         authenticated = true,
                     )
                 echoMachine(JsonCodec.encode(AuthStatusJson.serializer(), payload))
@@ -112,8 +136,8 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
             ctx.global.quiet -> echoMachine(profileName)
 
             else -> {
-                echo("Logged in as '${whoAmI.name}' on profile '$profileName' (${resolvedProfile.url}).")
-                echo("Saved origin-bound token (0600) to ${store.credentialsPath}.")
+                echo("Logged in as '$resolvedUser' on profile '$profileName' (${resolvedProfile.url}).")
+                echo("Saved origin-bound token (0600) to $credentialsPath.")
             }
         }
     }

@@ -13,6 +13,8 @@ import com.github.ajalt.clikt.parameters.options.versionOption
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.JksException
 import io.jkscli.core.model.Spec
+import io.jkscli.core.text.displayMessage
+import io.jkscli.core.text.nullIfBlank
 import java.util.Properties
 import kotlin.system.exitProcess
 
@@ -78,11 +80,7 @@ fun executeWithExitTrap(
         if (e.error) ExitCode.USAGE_OR_VALIDATION.code else ExitCode.SUCCESS.code
     } catch (e: PrintMessage) {
         command.echoFormattedHelp(e)
-        when {
-            e.statusCode == ExitCode.SUCCESS.code -> ExitCode.SUCCESS.code
-            e.statusCode in 1..5 -> ExitCode.USAGE_OR_VALIDATION.code
-            else -> e.statusCode
-        }
+        mapPrintMessageExitCode(e.statusCode)
     } catch (e: CliktError) {
         command.echoFormattedHelp(e)
         ExitCode.USAGE_OR_VALIDATION.code
@@ -90,9 +88,15 @@ fun executeWithExitTrap(
         command.echo("Error: ${e.message}", err = true)
         e.exitCode.code
     } catch (t: Throwable) {
-        val detail = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "unexpected error"
-        command.echo("Error: $detail", err = true)
+        command.echo("Error: ${t.displayMessage("unexpected error")}", err = true)
         ExitCode.RUNTIME_ERROR.code
+    }
+
+private fun mapPrintMessageExitCode(statusCode: Int): Int =
+    when (statusCode) {
+        ExitCode.SUCCESS.code -> ExitCode.SUCCESS.code
+        in 1..5 -> ExitCode.USAGE_OR_VALIDATION.code
+        else -> statusCode
     }
 
 @Spec("RELEASE-03")
@@ -101,7 +105,7 @@ internal fun readCliVersion(): String {
     return stream.use { input ->
         val props = Properties()
         props.load(input)
-        props.getProperty("version")?.takeIf { it.isNotBlank() } ?: "0.1.0-SNAPSHOT"
+        props.getProperty("version").nullIfBlank() ?: "0.1.0-SNAPSHOT"
     }
 }
 

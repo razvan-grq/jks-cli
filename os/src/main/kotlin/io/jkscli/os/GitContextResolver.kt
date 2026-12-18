@@ -160,34 +160,39 @@ class GitContextResolver(
          */
         fun normalizeRemoteUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim()
-            if (trimmed.isEmpty()) {
-                return ""
+            return when {
+                trimmed.isEmpty() -> ""
+                "://" in trimmed -> normalizeUriRemote(trimmed)
+                else -> normalizeScpRemote(trimmed) ?: cleanRepoPath(trimmed)
             }
-
-            if ("://" in trimmed) {
-                return try {
-                    val uri = URI(trimmed)
-                    val host = uri.host?.lowercase()
-                    val cleanPath = cleanRepoPath(uri.path ?: "")
-                    when {
-                        host != null && cleanPath.isNotEmpty() -> "$host/$cleanPath"
-                        host != null -> host
-                        else -> cleanPath
-                    }
-                } catch (_: URISyntaxException) {
-                    cleanRepoPath(trimmed.substringAfter("://").substringAfter("@"))
-                }
-            }
-
-            val scpMatch = SCP_REMOTE_REGEX.matchEntire(trimmed)
-            if (scpMatch != null) {
-                val host = scpMatch.groupValues[1].lowercase()
-                val path = cleanRepoPath(scpMatch.groupValues[2])
-                return if (path.isNotEmpty()) "$host/$path" else host
-            }
-
-            return cleanRepoPath(trimmed)
         }
+
+        private fun normalizeUriRemote(trimmed: String): String =
+            try {
+                val uri = URI(trimmed)
+                val host = uri.host?.lowercase()
+                val cleanPath = cleanRepoPath(uri.path ?: "")
+                combineHostAndPath(host, cleanPath)
+            } catch (_: URISyntaxException) {
+                cleanRepoPath(trimmed.substringAfter("://").substringAfter("@"))
+            }
+
+        private fun normalizeScpRemote(trimmed: String): String? {
+            val match = SCP_REMOTE_REGEX.matchEntire(trimmed) ?: return null
+            val host = match.groupValues[1].lowercase()
+            val path = cleanRepoPath(match.groupValues[2])
+            return combineHostAndPath(host, path)
+        }
+
+        private fun combineHostAndPath(
+            host: String?,
+            cleanPath: String,
+        ): String =
+            when {
+                host != null && cleanPath.isNotEmpty() -> "$host/$cleanPath"
+                host != null -> host
+                else -> cleanPath
+            }
 
         private fun cleanRepoPath(path: String): String {
             var cleaned = path.trim().trimStart('/').trimEnd('/')

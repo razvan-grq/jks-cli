@@ -1,0 +1,193 @@
+package io.jkscli.cli
+
+import io.jkscli.core.config.ResolvedProfileConfig
+import io.jkscli.core.model.NotFoundException
+import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.Spec
+import io.jkscli.jenkins.JenkinsClient
+import io.jkscli.jenkins.JobTreeItem
+
+internal data class ConfiguredRunsSnapshot(
+    val runs: List<RunSummary>,
+    val changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
+)
+
+internal data class JobRunQuery(
+    val jenkinsJobPath: String,
+    val jobDisplayName: String,
+    val branch: String?,
+    val limit: Int,
+    val includeQueue: Boolean = true,
+    val allowNotFound: Boolean = false,
+)
+
+/**
+ * Fetches builds and active queue entries from Jenkins using batched `tree=` queries
+ * (`API-03`, `COMMANDS-02`, `COMMANDS-07`).
+ */
+@Spec("API-03", "COMMANDS-02", "COMMANDS-07")
+internal object RunCollector {
+    suspend fun collectAllConfiguredSnapshot(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        buildsPerJob: Int = 10,
+        includeQueue: Boolean = true,
+        onWarning: ((String) -> Unit)? = null,
+    ): ConfiguredRunsSnapshot {
+        val byId = LinkedHashMap<String, RunSummary>()
+        val crIndex = LinkedHashMap<Pair<String, String>, MutableSet<String>>()
+        for (job in profile.jobs.values) {
+            val tree =
+                fetchTreeOrNull(
+                    client = client,
+                    jenkinsPath = job.path,
+                    buildsPerJob = buildsPerJob,
+                    profile = profile,
+                    jobAliasResolver = profile::aliasForJobPath,
+                    allowNotFound = true,
+                    onNotFoundWarning = {
+                        onWarning?.invoke(
+                            "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
+                                "verify 'path' in profile '${profile.name}'.",
+                        )
+                    },
+                ) ?: continue
+            (tree.builds + tree.children.flatMap { it.builds }).forEach { byId.putIfAbsent(it.runId, it) }
+            indexChangeRequests(tree, job.alias, crIndex)
+        }
+        if (includeQueue) {
+            collectActiveQueueRuns(client, profile).forEach { byId.putIfAbsent(it.runId, it) }
+        }
+        return ConfiguredRunsSnapshot(
+            runs = DownstreamAndMineResolver.attachDownstreamRefs(byId.values.toList(), profile),
+            changeRequestChildrenByJobAndBranch = crIndex,
+        )
+    }
+
+    suspend fun collectRunsForJob(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        query: JobRunQuery,
+    ): List<RunSummary> {
+        val (fetchedRuns, matchedChildren) = fetchJobOrBranchBuildsWithChangeRequests(client, profile, query)
+        val queuedRuns =
+            if (query.includeQueue) {
+                collectActiveQueueRuns(client, profile).filter { q ->
+                    (q.job == query.jobDisplayName || q.job == query.jenkinsJobPath) &&
+                        (query.branch == null || q.child in matchedChildren)
+                }
+            } else {
+                emptyList()
+            }
+        return fetchedRuns + queuedRuns
+    }
+
+    private fun indexChangeRequests(
+        tree: JobTreeItem,
+        jobDisplayName: String,
+        target: MutableMap<Pair<String, String>, MutableSet<String>>,
+    ) {
+        for (child in tree.children) {
+            val sourceBranch = child.changeRequest?.sourceBranch ?: continue
+            target.getOrPut(jobDisplayName to sourceBranch) { LinkedHashSet() }.add(child.decodedName)
+        }
+    }
+
+    private suspend fun fetchTreeOrNull(
+        client: JenkinsClient,
+        jenkinsPath: String,
+        buildsPerJob: Int,
+        profile: ResolvedProfileConfig,
+        jobAliasResolver: (String) -> String,
+        allowNotFound: Boolean = true,
+        onNotFoundWarning: (() -> Unit)? = null,
+    ): JobTreeItem? =
+        try {
+            client.getJobTree(
+                jenkinsPath = jenkinsPath,
+                buildsPerJob = buildsPerJob,
+                profileName = profile.name,
+                jobAliasResolver = jobAliasResolver,
+            )
+        } catch (e: NotFoundException) {
+            if (allowNotFound) {
+                onNotFoundWarning?.invoke()
+                null
+            } else {
+                throw e
+            }
+        }
+
+    private suspend fun fetchJobOrBranchBuildsWithChangeRequests(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        query: JobRunQuery,
+    ): Pair<List<RunSummary>, Set<String>> {
+        val aliasResolver: (String) -> String = { path ->
+            if (path == query.jenkinsJobPath) query.jobDisplayName else profile.aliasForJobPath(path)
+        }
+        val branch = query.branch
+        if (branch == null) {
+            val tree = fetchTreeOrNull(client, query.jenkinsJobPath, query.limit, profile, aliasResolver, query.allowNotFound)
+            val all = if (tree != null) tree.builds + tree.children.flatMap { it.builds } else emptyList()
+            return all to emptySet()
+        }
+
+        // COMMANDS-02: inspect multibranch tree so branch listings include both the branch child
+        // and any associated GitLab/GitHub MR/PR child whose sourceBranch matches `branch`.
+        val tree = fetchTreeOrNull(client, query.jenkinsJobPath, query.limit, profile, aliasResolver, allowNotFound = true)
+        extractMatchingBranchBuilds(tree, branch)?.let { return it }
+
+        val fallback = fetchBranchFallbackRuns(client, profile, query, branch)
+        return fallback to setOf(branch)
+    }
+
+    private suspend fun fetchBranchFallbackRuns(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        query: JobRunQuery,
+        branch: String,
+    ): List<RunSummary> =
+        try {
+            client.listJobRuns(
+                jenkinsJobPath = query.jenkinsJobPath,
+                child = branch,
+                limit = query.limit,
+                profileName = profile.name,
+                jobDisplayName = query.jobDisplayName,
+            )
+        } catch (e: NotFoundException) {
+            if (query.allowNotFound) emptyList() else throw e
+        }
+
+    private fun extractMatchingBranchBuilds(
+        tree: JobTreeItem?,
+        branch: String,
+    ): Pair<List<RunSummary>, Set<String>>? {
+        if (tree == null || tree.children.isEmpty()) return null
+        val matchingChildren =
+            tree.children.filter { child ->
+                child.decodedName == branch || child.changeRequest?.sourceBranch == branch
+            }
+        if (matchingChildren.isEmpty()) return null
+        val childNames = matchingChildren.mapTo(LinkedHashSet()) { it.decodedName }
+        childNames.add(branch)
+        return matchingChildren.flatMap { it.builds } to childNames
+    }
+
+    private suspend fun collectActiveQueueRuns(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+    ): List<RunSummary> {
+        // COMMANDS-07: never swallow auth/forbidden/server errors; only degrade if the queue endpoint itself is 404.
+        val queueItems =
+            try {
+                client.getQueueItems()
+            } catch (_: NotFoundException) {
+                return emptyList()
+            }
+        return queueItems
+            .filter { !it.cancelled && it.executableNumber == null }
+            .mapNotNull { QueueTaskMatcher.queueItemToRunSummary(it, profile, client.config.normalizedBaseUrl) }
+    }
+}

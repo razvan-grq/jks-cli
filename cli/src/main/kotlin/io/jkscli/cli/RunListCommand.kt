@@ -1,0 +1,241 @@
+package io.jkscli.cli
+
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.int
+import io.jkscli.core.config.ContextResolver
+import io.jkscli.core.config.ResolvedJobTarget
+import io.jkscli.core.config.ResolvedProfileConfig
+import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.model.CauseKind
+import io.jkscli.core.model.GitContext
+import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.Spec
+import io.jkscli.core.model.requireNotNullUsage
+import io.jkscli.core.model.requireUsage
+import io.jkscli.jenkins.JenkinsClient
+import kotlinx.coroutines.runBlocking
+
+private const val MAX_LIST_LIMIT: Int = 500
+
+@Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-07", "CLI-06", "CLI-07")
+class RunListCommand : JksSubcommand(name = "list") {
+    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
+    private val mineFlag by option("--mine", help = "List runs associated with you (and linked downstream runs)").flag()
+    private val allFlag by option("--all", help = "List runs across all branches of the target job").flag()
+    private val statusFilter by option("--status", help = "Filter by status (queued|running|success|failure|unstable|aborted|not_built)")
+    private val limit by option("--limit", help = "Maximum number of runs to return").int().default(20)
+
+    override fun run() {
+        val ctx = effectiveContext()
+        validateFlags()
+        val expectedStatus = statusFilter?.let { RunStatus.parse(it) }
+        val profile = ctx.resolveProfile()
+        val gitContext = ctx.gitContext()
+        if (branchFlag == null && !allFlag) {
+            ctx.emitUpstreamWarningIfNeeded(this)
+        }
+
+        // COMMANDS-01: always resolve repo-mapped job even with `--mine` so webhook-triggered runs on the
+        // current branch are included identically to `run watch`.
+        val resolvedJob = ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = gitContext)
+
+        val runs =
+            ctx.openClient(profile).use { client ->
+                runBlocking {
+                    val fetched = fetchRuns(ctx, client, profile, resolvedJob, gitContext)
+                    val filtered = expectedStatus?.let { s -> fetched.filter { it.status == s } } ?: fetched
+                    RunDiscovery.sortNewestFirst(filtered).take(limit)
+                }
+            }
+
+        renderRuns(ctx, profile, runs)
+    }
+
+    private fun validateFlags() {
+        requireUsage(!(mineFlag && allFlag)) { "Cannot combine --mine and --all" }
+        requireUsage(limit in 1..MAX_LIST_LIMIT) { "--limit must be between 1 and $MAX_LIST_LIMIT, got $limit" }
+    }
+
+    private suspend fun fetchRuns(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        resolvedJob: ResolvedJobTarget?,
+        gitContext: GitContext?,
+    ): List<RunSummary> =
+        when {
+            allFlag -> fetchAllBranchRuns(client, profile, resolvedJob)
+            mineFlag || resolvedJob == null -> fetchMineRuns(ctx, client, profile, resolvedJob, gitContext)
+            else -> fetchDefaultTargetRuns(ctx, client, profile, resolvedJob, gitContext)
+        }
+
+    private suspend fun fetchAllBranchRuns(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        resolvedJob: ResolvedJobTarget?,
+    ): List<RunSummary> {
+        val target =
+            requireNotNullUsage(resolvedJob) {
+                "--all requires a target job (pass -j/--job or run inside a mapped git repository)"
+            }
+        return RunDiscovery.collectRunsForJob(
+            client = client,
+            profile = profile,
+            query =
+                JobRunQuery(
+                    jenkinsJobPath = target.jenkinsPath,
+                    jobDisplayName = target.displayName,
+                    branch = null,
+                    limit = limit,
+                    allowNotFound = false,
+                ),
+        )
+    }
+
+    private suspend fun fetchMineRuns(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        resolvedJob: ResolvedJobTarget?,
+        gitContext: GitContext?,
+    ): List<RunSummary> {
+        val snapshot =
+            RunDiscovery.collectAllConfiguredSnapshot(
+                client = client,
+                profile = profile,
+                buildsPerJob = limit,
+                onWarning = ctx::warn,
+            )
+        val inferredBranch = branchFlag ?: gitContext?.localBranch
+        return RunDiscovery.filterMine(
+            allRuns = snapshot.runs,
+            profile = profile,
+            targetJobDisplayName = resolvedJob?.displayName,
+            targetBranch = inferredBranch,
+            changeRequestChildrenByJobAndBranch = snapshot.changeRequestChildrenByJobAndBranch,
+        )
+    }
+
+    private suspend fun fetchDefaultTargetRuns(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        resolvedJob: ResolvedJobTarget,
+        gitContext: GitContext?,
+    ): List<RunSummary> {
+        val targetBranch = branchFlag ?: gitContext?.localBranch
+        val targetRuns =
+            RunDiscovery.collectRunsForJob(
+                client = client,
+                profile = profile,
+                query =
+                    JobRunQuery(
+                        jenkinsJobPath = resolvedJob.jenkinsPath,
+                        jobDisplayName = resolvedJob.displayName,
+                        branch = targetBranch,
+                        limit = limit,
+                        allowNotFound = jobFlag == null && branchFlag == null,
+                    ),
+            )
+        if (targetRuns.isEmpty()) return emptyList()
+
+        // COMMANDS-01: deduplicate target runs against configured jobs before linking downstream references.
+        val allConfigured =
+            RunDiscovery.collectAllConfiguredRuns(
+                client = client,
+                profile = profile,
+                buildsPerJob = limit,
+                onWarning = ctx::warn,
+            )
+        val deduped = LinkedHashMap<String, RunSummary>()
+        targetRuns.forEach { deduped[it.runId] = it }
+        allConfigured.forEach { deduped.putIfAbsent(it.runId, it) }
+
+        val targetIds = targetRuns.map { it.runId }.toSet()
+        return RunDiscovery.attachDownstreamRefs(deduped.values.toList(), profile)
+            .filter { it.runId in targetIds }
+    }
+
+    private fun renderRuns(
+        ctx: CliContext,
+        profile: ResolvedProfileConfig,
+        runs: List<RunSummary>,
+    ) {
+        when {
+            ctx.global.json ->
+                echoMachine(JsonCodec.encode(RunListJson.serializer(), RunListJson(profile = profile.name, runs = runs)))
+
+            ctx.global.quiet -> runs.forEach { echoMachine(it.runId) }
+
+            runs.isEmpty() -> renderEmptyHint(profile)
+
+            else -> renderHumanTable(ctx, runs)
+        }
+    }
+
+    private fun renderEmptyHint(profile: ResolvedProfileConfig) {
+        // COMMANDS-02: bare `run list` on a profile with no configured `jobs:` prints an actionable hint.
+        if (profile.jobs.isEmpty() && jobFlag == null) {
+            echo(
+                "No runs found. Profile '${profile.name}' has no configured jobs — " +
+                    "try '-j <jenkins-path> --all', run 'jks job list', or configure 'jobs:' in profiles/${profile.name}.yaml.",
+            )
+        } else {
+            echo("No runs found.")
+        }
+    }
+
+    private fun renderHumanTable(
+        ctx: CliContext,
+        runs: List<RunSummary>,
+    ) {
+        val hasTitle = runs.any { !it.title.isNullOrBlank() }
+        val hasDownstream = runs.any { it.downstream.isNotEmpty() }
+        val columns =
+            buildList {
+                add(TableColumn("RUN"))
+                add(TableColumn("STATUS"))
+                add(TableColumn("DURATION"))
+                add(TableColumn("CAUSE", truncatable = !hasTitle))
+                if (hasTitle) add(TableColumn("TITLE", truncatable = true))
+                if (hasDownstream) add(TableColumn("DOWNSTREAM"))
+            }
+        val rows = runs.map { toRunRow(it, hasTitle, hasDownstream) }
+        echoStyled(ctx.tableFormatter().render(columns, rows))
+    }
+
+    private fun toRunRow(
+        run: RunSummary,
+        hasTitle: Boolean,
+        hasDownstream: Boolean,
+    ): List<TableCell> =
+        buildList {
+            add(TableCell(run.runId))
+            add(TableCell(run.status.wireName, CellStyle.forRunStatus(run.status)))
+            add(TableCell(DurationParser.formatMillis(run.durationMillis)))
+            add(TableCell(formatShortCause(run)))
+            if (hasTitle) add(TableCell(run.title ?: "-"))
+            if (hasDownstream) {
+                val ds =
+                    if (run.downstream.isNotEmpty()) {
+                        run.downstream.joinToString(", ") { "${it.runId}:${it.status.wireName}" }
+                    } else {
+                        "-"
+                    }
+                add(TableCell(ds, CellStyle.MUTED))
+            }
+        }
+
+    private fun formatShortCause(run: RunSummary): String {
+        val first = run.causes.firstOrNull() ?: return "-"
+        return when (first.kind) {
+            CauseKind.USER -> "user:${first.userId ?: first.userName ?: "unknown"}"
+            CauseKind.UPSTREAM -> "upstream:${first.upstreamProject}#${first.upstreamBuild}"
+            else -> first.shortDescription ?: first.kind.name.lowercase()
+        }
+    }
+}

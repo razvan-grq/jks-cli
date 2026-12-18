@@ -1,7 +1,9 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.ConfiguredJobLookup
+import io.jkscli.core.model.ConfiguredJobRef
+import io.jkscli.core.model.JenkinsJobPath
 import io.jkscli.core.model.Origin
-import io.jkscli.core.text.PathNormalizer
 import io.jkscli.core.model.Spec
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -104,7 +106,10 @@ data class ResolvedJobConfig(
     val aliases: Map<String, Map<String, String>> = emptyMap(),
     val paramAliasSources: Map<String, AliasSource> = emptyMap(),
     val aliasSources: Map<String, AliasSource> = emptyMap(),
-)
+) {
+    val safetyPolicy: SafetyPolicy
+        get() = SafetyPolicy(protectedBranches = protectedBranches, protectedParams = protectedParams)
+}
 
 data class ResolvedProfileConfig(
     val name: String,
@@ -123,12 +128,18 @@ data class ResolvedProfileConfig(
     val aliases: Map<String, Map<String, String>> = emptyMap(),
     val jobs: Map<String, ResolvedJobConfig> = emptyMap(),
     val aliasSources: Map<String, AliasSource> = emptyMap(),
-) {
+) : ConfiguredJobLookup {
+    val safetyPolicy: SafetyPolicy
+        get() = SafetyPolicy(protectedBranches = protectedBranches, protectedParams = protectedParams)
+
+    override fun configuredJobRefs(): List<ConfiguredJobRef> =
+        jobs.values.map { ConfiguredJobRef(alias = it.alias, path = it.path) }
+
     fun findJobByAliasOrPath(jobRef: String): ResolvedJobConfig? {
         jobs[jobRef]?.let { return it }
-        val normalized = normalizeJobPath(jobRef)
-        return jobs[normalized]
-            ?: jobs.values.firstOrNull { normalizeJobPath(it.path).equals(normalized, ignoreCase = true) }
+        val normalized = JenkinsJobPath.of(jobRef)
+        return jobs[normalized.value]
+            ?: jobs.values.firstOrNull { normalized matches it.path }
     }
 
     /**
@@ -136,26 +147,16 @@ data class ResolvedProfileConfig(
      * (case-insensitively, matching Jenkins item resolution), returns `(configuredJob, rawChild)`.
      */
     fun findParentJobForChildPath(fullPath: String): Pair<ResolvedJobConfig, String>? {
-        val normalized = normalizeJobPath(fullPath)
-        val slashIdx = normalized.lastIndexOf('/')
-        if (slashIdx <= 0 || slashIdx == normalized.lastIndex) return null
-        val parentPath = normalized.substring(0, slashIdx)
-        val childSegment = normalized.substring(slashIdx + 1)
-        val parentJob =
-            jobs.values.firstOrNull { normalizeJobPath(it.path).equals(parentPath, ignoreCase = true) }
-                ?: return null
-        return parentJob to childSegment
+        val candidate = JenkinsJobPath.of(fullPath)
+        val parentPath = candidate.parent ?: return null
+        val parentJob = jobs.values.firstOrNull { parentPath matches it.path } ?: return null
+        return parentJob to candidate.leafName
     }
 
-    fun aliasForJobPath(jobPath: String): String {
-        val normalized = normalizeJobPath(jobPath)
-        return jobs.values.firstOrNull { normalizeJobPath(it.path).equals(normalized, ignoreCase = true) }?.alias
+    override fun aliasForJobPath(jobPath: String): String {
+        val normalized = JenkinsJobPath.of(jobPath)
+        return jobs.values.firstOrNull { normalized matches it.path }?.alias
             ?: jobPath
-    }
-
-    companion object {
-        internal fun normalizeJobPath(raw: String): String =
-            PathNormalizer.normalizeSlashes(raw, trimSegments = true)
     }
 }
 

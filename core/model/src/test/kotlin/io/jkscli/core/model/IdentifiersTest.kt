@@ -116,4 +116,22 @@ class IdentifiersTest {
             JenkinsPathEncoder.queueItemPath(7L),
         )
     }
+
+    @Test
+    fun `job reference contract unifies Target and RunId formatting and profile stripping`() {
+        val refs: List<JobReference> =
+            listOf(
+                Target.parse("service-a:feature/my-branch"),
+                RunId.parse("work@service-a:feature/my-branch#14"),
+            )
+
+        assertEquals(
+            listOf("service-a:feature/my-branch", "work@service-a:feature/my-branch#14"),
+            refs.map { it.canonical() },
+        )
+        assertEquals(
+            listOf("service-a:feature/my-branch", "service-a:feature/my-branch#14"),
+            refs.map { it.withoutProfile().canonical() },
+        )
+    }
 }

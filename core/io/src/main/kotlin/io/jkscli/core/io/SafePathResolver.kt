@@ -3,6 +3,7 @@ package io.jkscli.core.io
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.model.requireUsage
 import io.jkscli.core.text.AsciiTables
 import io.jkscli.core.text.PathNormalizer
 import java.io.IOException
@@ -27,43 +28,48 @@ object SafePathResolver {
         relativePath: String,
         windowsSafe: Boolean = isWindowsHost(),
     ): Path {
-        if (relativePath.isBlank()) {
-            throw UsageException("Relative path cannot be blank")
-        }
-        if (relativePath.indexOf('\u0000') != -1) {
-            throw UsageException("Path contains illegal null byte")
-        }
-        if (relativePath.startsWith("/") || relativePath.startsWith("\\") || AsciiTables.isWindowsDrivePrefix(relativePath)) {
-            throw UsageException("Refusing absolute path '$relativePath': must be relative to target directory")
-        }
-
-        val normalizedSegments = ArrayList<String>(4)
-        PathNormalizer.forEachSegment(relativePath, treatBackslashAsSeparator = true) { start, end ->
-            val segment = relativePath.substring(start, end)
-            if (segment == "..") {
-                throw UsageException("Refusing unsafe path traversal in '$relativePath'")
-            }
-            if (segment != ".") {
-                validateSegmentSafety(segment, relativePath, windowsSafe)
-                normalizedSegments.add(segment)
-            }
-        }
-        if (normalizedSegments.isEmpty()) {
-            throw UsageException("Invalid relative path '$relativePath'")
-        }
+        validateRawRelativePath(relativePath)
+        val normalizedSegments = collectSafeSegments(relativePath, windowsSafe)
 
         val normalizedRoot = root.toAbsolutePath().normalize()
-        var current = normalizedRoot
-        for (segment in normalizedSegments) {
-            current = current.resolve(segment).normalize()
-        }
-
-        if (!current.startsWith(normalizedRoot) || current == normalizedRoot) {
-            throw UsageException("Resolved path '$relativePath' escapes target directory '$normalizedRoot'")
+        val current = normalizedSegments.fold(normalizedRoot) { acc, seg -> acc.resolve(seg).normalize() }
+        requireUsage(current.startsWith(normalizedRoot) && current != normalizedRoot) {
+            "Resolved path '$relativePath' escapes target directory '$normalizedRoot'"
         }
 
         verifyNoSymlinkEscape(normalizedRoot, normalizedSegments)
         return current
+    }
+
+    private fun validateRawRelativePath(relativePath: String) {
+        requireUsage(relativePath.isNotBlank()) { "Relative path cannot be blank" }
+        requireUsage(relativePath.indexOf('\u0000') == -1) { "Path contains illegal null byte" }
+        val isAbsoluteLike =
+            relativePath.startsWith("/") ||
+                relativePath.startsWith("\\") ||
+                AsciiTables.isWindowsDrivePrefix(relativePath)
+        requireUsage(!isAbsoluteLike) {
+            "Refusing absolute path '$relativePath': must be relative to target directory"
+        }
+    }
+
+    private fun collectSafeSegments(
+        relativePath: String,
+        windowsSafe: Boolean,
+    ): List<String> {
+        val segments =
+            buildList {
+                PathNormalizer.forEachSegment(relativePath, treatBackslashAsSeparator = true) { start, end ->
+                    val segment = relativePath.substring(start, end)
+                    requireUsage(segment != "..") { "Refusing unsafe path traversal in '$relativePath'" }
+                    if (segment != ".") {
+                        validateSegmentSafety(segment, relativePath, windowsSafe)
+                        add(segment)
+                    }
+                }
+            }
+        requireUsage(segments.isNotEmpty()) { "Invalid relative path '$relativePath'" }
+        return segments
     }
 
     private fun validateSegmentSafety(
@@ -100,34 +106,35 @@ object SafePathResolver {
         normalizedRoot: Path,
         segments: List<String>,
     ) {
-        val canonicalRoot =
-            if (Files.exists(normalizedRoot)) {
-                try {
-                    normalizedRoot.toRealPath()
-                } catch (e: IOException) {
-                    throw UsageException("Unable to resolve target directory '$normalizedRoot': ${e.message}", e)
-                }
-            } else {
-                return
-            }
+        if (!Files.exists(normalizedRoot)) return
+        val canonicalRoot = resolveRealPathOrThrow(normalizedRoot, "target directory")
 
         var cursor = normalizedRoot
         for (segment in segments) {
             cursor = cursor.resolve(segment)
-            if (Files.isSymbolicLink(cursor)) {
-                throw UsageException("Refusing symbolic link in target path '$cursor'")
-            }
-            if (Files.exists(cursor)) {
-                val realCursor =
-                    try {
-                        cursor.toRealPath()
-                    } catch (e: IOException) {
-                        throw UsageException("Unable to resolve path '$cursor': ${e.message}", e)
-                    }
-                if (!realCursor.startsWith(canonicalRoot)) {
-                    throw UsageException("Path '$cursor' resolves outside target directory '$canonicalRoot'")
-                }
-            }
+            verifyCursorWithinRoot(cursor, canonicalRoot)
         }
     }
+
+    private fun verifyCursorWithinRoot(
+        cursor: Path,
+        canonicalRoot: Path,
+    ) {
+        requireUsage(!Files.isSymbolicLink(cursor)) { "Refusing symbolic link in target path '$cursor'" }
+        if (!Files.exists(cursor)) return
+        val realCursor = resolveRealPathOrThrow(cursor, "path")
+        requireUsage(realCursor.startsWith(canonicalRoot)) {
+            "Path '$cursor' resolves outside target directory '$canonicalRoot'"
+        }
+    }
+
+    private fun resolveRealPathOrThrow(
+        path: Path,
+        label: String,
+    ): Path =
+        try {
+            path.toRealPath()
+        } catch (e: IOException) {
+            throw UsageException("Unable to resolve $label '$path': ${e.message}", e)
+        }
 }

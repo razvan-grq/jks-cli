@@ -4,6 +4,8 @@ import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.Target
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.text.matchesGlob
+import io.jkscli.core.text.nullIfBlank
 
 data class ResolvedJobTarget(
     val jenkinsPath: String,
@@ -45,7 +47,7 @@ object ContextResolver {
             return requireProfile(config, explicitProfile, source = "flag/prefix")
         }
 
-        val fromEnv = envProfile?.takeIf { it.isNotBlank() }
+        val fromEnv = envProfile.nullIfBlank()
         if (fromEnv != null) {
             return requireProfile(config, fromEnv, source = PROFILE_ENV)
         }
@@ -57,24 +59,8 @@ object ContextResolver {
             )
         }
 
-        val remoteUrl = gitContext?.normalizedRemoteUrl
-        if (remoteUrl != null) {
-            val matchingProfiles =
-                config.profiles.values.filter { profile ->
-                    profile.jobs.values.any { job ->
-                        job.repoMatch != null && SafetyMerger.matchesGlob(job.repoMatch, remoteUrl)
-                    }
-                }
-            if (matchingProfiles.size == 1) {
-                return matchingProfiles.single()
-            }
-            if (matchingProfiles.size > 1) {
-                val names = matchingProfiles.joinToString(", ") { it.name }
-                throw UsageException(
-                    "Ambiguous git repo_match for '$remoteUrl': matched multiple profiles ($names). " +
-                        "Select one explicitly with -P/--profile.",
-                )
-            }
+        gitContext?.normalizedRemoteUrl?.let { remoteUrl ->
+            findProfileByRepoMatch(config, remoteUrl)?.let { return it }
         }
 
         val defaultName = config.defaultProfile
@@ -93,6 +79,29 @@ object ContextResolver {
             "Could not infer profile (no -P/--profile, $PROFILE_ENV, matching repo_match, or default_profile). " +
                 "Available profiles: $available",
         )
+    }
+
+    private fun findProfileByRepoMatch(
+        config: ResolvedConfig,
+        remoteUrl: String,
+    ): ResolvedProfileConfig? {
+        val matchingProfiles =
+            config.profiles.values.filter { profile ->
+                profile.jobs.values.any { job ->
+                    job.repoMatch != null && (remoteUrl matchesGlob job.repoMatch)
+                }
+            }
+        return when (matchingProfiles.size) {
+            0 -> null
+            1 -> matchingProfiles.single()
+            else -> {
+                val names = matchingProfiles.joinToString(", ") { it.name }
+                throw UsageException(
+                    "Ambiguous git repo_match for '$remoteUrl': matched multiple profiles ($names). " +
+                        "Select one explicitly with -P/--profile.",
+                )
+            }
+        }
     }
 
     fun resolveJob(
@@ -119,7 +128,7 @@ object ContextResolver {
         val remoteUrl = gitContext?.normalizedRemoteUrl ?: return null
         val matchingJobs =
             profile.jobs.values.filter { job ->
-                job.repoMatch != null && SafetyMerger.matchesGlob(job.repoMatch, remoteUrl)
+                job.repoMatch != null && (remoteUrl matchesGlob job.repoMatch)
             }
 
         return when (matchingJobs.size) {

@@ -1,11 +1,11 @@
-# Detekt 2.x local & CI quality gate for jkscli.
-# Mirrors AGENTS.md & Sonar rules (cognitive complexity <= 15, string literal duplication,
-# unused code, equals/hashCode hygiene) without noisy false positives on CLI/protocol code.
+# Detekt 2.x local & CI quality report for jkscli (report-only).
+# Sweet-spot thresholds: cognitive complexity <= 10, long method <= 50, string literal duplication,
+# unused code, equals/hashCode hygiene without noisy false positives on CLI/protocol code.
 
 complexity:
   CognitiveComplexMethod:
     active: true
-    allowedComplexity: 15
+    allowedComplexity: 10
     excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
   CyclomaticComplexMethod:
     active: false
@@ -13,7 +13,7 @@ complexity:
     active: false
   LongMethod:
     active: true
-    allowedLines: 80
+    allowedLines: 50
     excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
   LongParameterList:
     active: false

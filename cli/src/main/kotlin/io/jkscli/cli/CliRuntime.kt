@@ -10,7 +10,8 @@ import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunId
-import io.jkscli.core.model.UsageException
+import io.jkscli.core.model.requireUsage
+import io.jkscli.core.text.nullIfBlank
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.JenkinsConnectionConfig
 import io.jkscli.os.FileCredentialStore
@@ -133,7 +134,7 @@ class CliContext(
 
     fun resolveProfile(explicitOverride: String? = null): ResolvedProfileConfig {
         val flagProfile = explicitOverride ?: global.profile
-        val envProfile = env()[ContextResolver.PROFILE_ENV]?.takeIf { it.isNotBlank() }
+        val envProfile = env()[ContextResolver.PROFILE_ENV].nullIfBlank()
 
         // CONFIG-02: when profile is explicitly named via flag, `<profile>@`, or env var,
         // load ONLY that profile so an unrelated malformed profile file never blocks this call.
@@ -178,10 +179,8 @@ class CliContext(
 
     fun resolveRunInput(rawRunId: String): ResolvedRunInput {
         val parsed = RunId.parse(rawRunId)
-        if (parsed.profile != null && global.profile != null && parsed.profile != global.profile) {
-            throw UsageException(
-                "Conflicting profiles: run ID specifies '${parsed.profile}@' but -P/--profile specifies '${global.profile}'",
-            )
+        requireUsage(parsed.profile == null || global.profile == null || parsed.profile == global.profile) {
+            "Conflicting profiles: run ID specifies '${parsed.profile}@' but -P/--profile specifies '${global.profile}'"
         }
         val profile = resolveProfile(explicitOverride = parsed.profile)
         val configuredJob = profile.findJobByAliasOrPath(parsed.job)

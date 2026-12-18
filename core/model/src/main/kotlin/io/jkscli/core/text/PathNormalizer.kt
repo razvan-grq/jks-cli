@@ -18,19 +18,33 @@ object PathNormalizer {
         action: (start: Int, end: Int) -> Unit,
     ) {
         val len = raw.length
-        var i = 0
+        var i = skipSeparators(raw, 0, treatBackslashAsSeparator)
         while (i < len) {
-            val segStart = skipSeparators(raw, i, treatBackslashAsSeparator)
-            if (segStart >= len) break
-            val segEnd = findSeparator(raw, segStart, treatBackslashAsSeparator)
-            val trimmedStart = if (trimSegments) trimStartWhitespace(raw, segStart, segEnd) else segStart
-            val trimmedEnd = if (trimSegments) trimEndWhitespace(raw, trimmedStart, segEnd) else segEnd
-            if (trimmedStart < trimmedEnd) {
-                action(trimmedStart, trimmedEnd)
+            val segEnd = findSeparator(raw, i, treatBackslashAsSeparator)
+            val start = adjustedStart(raw, i, segEnd, trimSegments)
+            val end = adjustedEnd(raw, start, segEnd, trimSegments)
+            if (start < end) {
+                action(start, end)
             }
-            i = segEnd
+            i = skipSeparators(raw, segEnd, treatBackslashAsSeparator)
         }
     }
+
+    @PublishedApi
+    internal fun adjustedStart(
+        raw: String,
+        segStart: Int,
+        segEnd: Int,
+        trimSegments: Boolean,
+    ): Int = if (trimSegments) trimStartWhitespace(raw, segStart, segEnd) else segStart
+
+    @PublishedApi
+    internal fun adjustedEnd(
+        raw: String,
+        start: Int,
+        segEnd: Int,
+        trimSegments: Boolean,
+    ): Int = if (trimSegments) trimEndWhitespace(raw, start, segEnd) else segEnd
 
     @PublishedApi
     internal fun skipSeparators(

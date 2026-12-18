@@ -1,51 +1,26 @@
 package io.jkscli.jenkins
 
 import io.jkscli.core.io.AtomicFileWriter
-import io.jkscli.core.io.FileIo
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.io.SafePathResolver
 import io.jkscli.core.model.ArtifactInfo
-import io.jkscli.core.model.JSON_SCHEMA_VERSION
-import io.jkscli.core.model.NodeWaitAnalysis
-import io.jkscli.core.model.RunId
-import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
-import io.jkscli.core.model.TimestampWaitParser
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.model.requireUsage
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import java.io.IOException
-import java.io.UncheckedIOException
-import java.nio.file.AccessDeniedException
-import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
-data class ArchiveTarget(
-    val jenkinsJobPath: String,
-    val child: String? = null,
-    val buildNumber: Int,
-    val profileName: String,
-    val jobDisplayName: String = jenkinsJobPath,
-)
-
-data class ArchiveResult(
-    val directory: Path,
-    val metadata: SavedRunMetadata,
-    val summary: SavedRunSummary,
-    val artifactCount: Int,
-    val downstreamDirectories: List<Path>,
-    val skippedActiveDownstream: List<String> = emptyList(),
-    val skippedArtifacts: List<String> = emptyList(),
+private data class ArchiveOptions(
+    val partial: Boolean,
+    val windowsSafe: Boolean,
 )
 
 /**
@@ -53,10 +28,20 @@ data class ArchiveResult(
  * `IO-04`, `IO-01`, `IO-02`, `IO-03`, `IO-05`, and `NAMING-03`.
  */
 @Spec("IO-04", "IO-01", "IO-02", "IO-03", "IO-05", "NAMING-03")
-class RunArchiver(
-    private val client: JenkinsClient,
+class RunArchiver internal constructor(
+    private val queries: JenkinsQueryApi,
+    private val streams: JenkinsStreamApi,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    constructor(
+        client: JenkinsClient,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        queries = client,
+        streams = client,
+        ioDispatcher = ioDispatcher,
+    )
+
     /**
      * Saves [target] (and [downstreamTargets]) into [targetDir].
      *
@@ -72,15 +57,15 @@ class RunArchiver(
         windowsSafe: Boolean = SafePathResolver.isWindowsHost(),
     ): ArchiveResult {
         val normalizedDir = targetDir.toAbsolutePath().normalize()
+        val options = ArchiveOptions(partial = partial, windowsSafe = windowsSafe)
         val visited = LinkedHashSet<Triple<String, String?, Int>>()
         // IO-04: filesystem errors (permission denied, disk full, ...) surface as exit-15 errors naming the path.
-        return withFilesystemErrorsWrapped(normalizedDir) {
+        return ArchiveTargetGuard.withFilesystemErrorsWrapped(normalizedDir) {
             saveInternal(
                 target = target,
                 targetDir = normalizedDir,
-                partial = partial,
                 downstreamTargets = downstreamTargets,
-                windowsSafe = windowsSafe,
+                options = options,
                 visited = visited,
             )
         }
@@ -89,36 +74,25 @@ class RunArchiver(
     private suspend fun saveInternal(
         target: ArchiveTarget,
         targetDir: Path,
-        partial: Boolean,
         downstreamTargets: List<ArchiveTarget>,
-        windowsSafe: Boolean,
+        options: ArchiveOptions,
         visited: MutableSet<Triple<String, String?, Int>>,
     ): ArchiveResult {
-        visited.add(Triple(target.jenkinsJobPath, target.child, target.buildNumber))
+        visited.add(target.identityKey())
 
-        val runDetails =
-            client.getRun(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-                profileName = target.profileName,
-                jobDisplayName = target.jobDisplayName,
-            )
-
-        if (runDetails.summary.status.isActive && !partial) {
-            throw UsageException(
-                "Run '${runDetails.summary.runId}' is still ${runDetails.summary.status.wireName}. " +
-                    "Wait for completion or pass --partial to archive an in-progress run.",
-            )
+        val runDetails = fetchRunDetails(target)
+        requireUsage(!runDetails.summary.status.isActive || options.partial) {
+            "Run '${runDetails.summary.runId}' is still ${runDetails.summary.status.wireName}. " +
+                "Wait for completion or pass --partial to archive an in-progress run."
         }
 
         // IO-04: refuse foreign targets, write the in-progress marker FIRST, then remove any prior
         // `metadata.json` on re-save so a failed save never looks complete but stays resumable.
-        prepareArchiveDirectory(targetDir, runDetails.summary.runId)
+        ArchiveTargetGuard.prepareArchiveDirectory(targetDir, runDetails.summary.runId)
 
         // IO-01: stream raw consoleText bytes directly to disk (byte-for-byte, constant memory).
         val consoleFile = targetDir.resolve("console.txt")
-        client.streamConsoleToFile(
+        streams.streamConsoleToFile(
             jenkinsJobPath = target.jenkinsJobPath,
             child = target.child,
             buildNumber = target.buildNumber,
@@ -126,83 +100,87 @@ class RunArchiver(
             replaceExisting = true,
         )
 
-        // COMMANDS-04: raw wfapi/describe (present if plugin installed).
-        val wfApi =
-            client.getWfApiDescribe(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-            )
-        if (wfApi != null) {
-            AtomicFileWriter.writeUtf8(targetDir.resolve("wfapi.json"), wfApi.rawJson)
-        }
-
-        // COMMANDS-05: parse console.txt timestamps first, fall back to /timestamps/ when absent.
-        val waitAnalysis = resolveNodeWait(target, consoleFile)
-
-        // COMMANDS-04: raw testReport/api/json (present if available).
-        val testReport =
-            client.getTestReport(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-            )
-        if (testReport != null) {
-            AtomicFileWriter.writeUtf8(targetDir.resolve("test-report.json"), testReport.rawJson)
-        }
+        // COMMANDS-04 & COMMANDS-05: optional stage describe, node wait analysis, and JUnit test report.
+        val wfApi = saveOptionalWfApi(target, targetDir)
+        val waitAnalysis = ArchivePayloadBuilder.resolveNodeWait(queries, target, consoleFile)
+        val testReport = saveOptionalTestReport(target, targetDir)
 
         // IO-02: archive valid artifacts; skip unsafe paths with warning + metadata record instead of aborting.
-        val (downloadedArtifacts, skippedArtifacts) =
-            archiveArtifacts(target, targetDir, runDetails.artifacts, windowsSafe)
+        val artifacts = archiveArtifacts(target, targetDir, runDetails.artifacts, options.windowsSafe)
 
         // IO-04: archive downstream runs (skip active detached downstream without failing parent save).
-        val (downstreamDirs, downstreamRunIds, skippedActive) =
-            archiveDownstreamRuns(targetDir, partial, downstreamTargets, windowsSafe, visited)
+        val downstream = archiveDownstreamRuns(targetDir, downstreamTargets, options, visited)
 
         // IO-04: write `summary.json`, then `metadata.json` LAST as the completion commit marker.
-        val summary = buildSummary(target, runDetails, wfApi, waitAnalysis, testReport)
-        AtomicFileWriter.writeUtf8(
-            targetDir.resolve("summary.json"),
-            JsonCodec.encode(SavedRunSummary.serializer(), summary, pretty = true),
-        )
-
-        val metadata = buildMetadata(target, runDetails, partial, downstreamRunIds, skippedArtifacts)
-        AtomicFileWriter.writeUtf8(
-            targetDir.resolve(METADATA_FILE),
-            JsonCodec.encode(SavedRunMetadata.serializer(), metadata, pretty = true),
-        )
-        // IO-04: the archive is committed; only now drop the in-progress marker.
-        withContext(ioDispatcher) {
-            Files.deleteIfExists(targetDir.resolve(IN_PROGRESS_MARKER))
-        }
+        val summary = ArchivePayloadBuilder.buildSummary(target, runDetails, wfApi, waitAnalysis, testReport)
+        val metadata =
+            ArchivePayloadBuilder.buildMetadata(
+                target = target,
+                runDetails = runDetails,
+                partial = options.partial,
+                downstreamRunIds = downstream.runIds,
+                skippedArtifacts = artifacts.skippedEntries,
+            )
+        commitArchiveFiles(targetDir, summary, metadata)
 
         return ArchiveResult(
             directory = targetDir,
             metadata = metadata,
             summary = summary,
-            artifactCount = downloadedArtifacts,
-            downstreamDirectories = downstreamDirs,
-            skippedActiveDownstream = skippedActive,
-            skippedArtifacts = skippedArtifacts,
+            artifactCount = artifacts.downloadedCount,
+            downstreamDirectories = downstream.directories,
+            skippedActiveDownstream = downstream.skippedActiveRunIds,
+            skippedArtifacts = artifacts.skippedEntries,
         )
     }
 
-    private suspend fun resolveNodeWait(
+    private suspend fun fetchRunDetails(target: ArchiveTarget): RunDetails =
+        queries.getRun(
+            jenkinsJobPath = target.jenkinsJobPath,
+            child = target.child,
+            buildNumber = target.buildNumber,
+            profileName = target.profileName,
+            jobDisplayName = target.jobDisplayName,
+        )
+
+    private suspend fun saveOptionalWfApi(
         target: ArchiveTarget,
-        consoleFile: Path,
-    ): NodeWaitAnalysis {
-        val rawWait = TimestampWaitParser.parse(FileIo.readUtf8(consoleFile))
-        if (rawWait.hasTimestamps) return rawWait
-        val timestampedConsole =
-            client.getTimestampedConsole(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-            )
-        return if (!timestampedConsole.isNullOrBlank()) {
-            TimestampWaitParser.parse(timestampedConsole)
-        } else {
-            rawWait
+        targetDir: Path,
+    ): WfApiResult? {
+        val wfApi = queries.getWfApiDescribe(target.jenkinsJobPath, target.child, target.buildNumber)
+        if (wfApi != null) {
+            AtomicFileWriter.writeUtf8(targetDir.resolve("wfapi.json"), wfApi.rawJson)
+        }
+        return wfApi
+    }
+
+    private suspend fun saveOptionalTestReport(
+        target: ArchiveTarget,
+        targetDir: Path,
+    ): TestReportResult? {
+        val testReport = queries.getTestReport(target.jenkinsJobPath, target.child, target.buildNumber)
+        if (testReport != null) {
+            AtomicFileWriter.writeUtf8(targetDir.resolve("test-report.json"), testReport.rawJson)
+        }
+        return testReport
+    }
+
+    private suspend fun commitArchiveFiles(
+        targetDir: Path,
+        summary: SavedRunSummary,
+        metadata: SavedRunMetadata,
+    ) {
+        AtomicFileWriter.writeUtf8(
+            targetDir.resolve("summary.json"),
+            JsonCodec.encode(SavedRunSummary.serializer(), summary, pretty = true),
+        )
+        AtomicFileWriter.writeUtf8(
+            targetDir.resolve(ArchiveTargetGuard.METADATA_FILE),
+            JsonCodec.encode(SavedRunMetadata.serializer(), metadata, pretty = true),
+        )
+        // IO-04: the archive is committed; only now drop the in-progress marker.
+        withContext(ioDispatcher) {
+            Files.deleteIfExists(targetDir.resolve(ArchiveTargetGuard.IN_PROGRESS_MARKER))
         }
     }
 
@@ -211,343 +189,122 @@ class RunArchiver(
         targetDir: Path,
         artifacts: List<ArtifactInfo>,
         windowsSafe: Boolean,
-    ): Pair<Int, List<String>> {
+    ): ArtifactsArchiveSummary {
         val artifactsDir = targetDir.resolve("artifacts")
-        var downloaded = 0
-        val skipped = mutableListOf<String>()
-
-        for (artifact in artifacts) {
-            val dest =
-                try {
-                    SafePathResolver.resolveWithin(artifactsDir, artifact.relativePath, windowsSafe = windowsSafe)
-                } catch (e: UsageException) {
-                    skipped.add("${artifact.relativePath} (${e.message})")
-                    continue
+        var dirCreated = false
+        val outcomes =
+            artifacts.map { artifact ->
+                val outcome = archiveSingleArtifact(target, artifactsDir, artifact, windowsSafe, dirCreated)
+                if (outcome is ArtifactArchiveOutcome.Downloaded) {
+                    dirCreated = true
                 }
-            if (downloaded == 0) {
-                withContext(ioDispatcher) {
-                    Files.createDirectories(artifactsDir)
-                }
+                outcome
             }
-            client.downloadArtifact(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-                artifactRelativePath = artifact.relativePath,
-                targetFile = dest,
-                replaceExisting = true,
-            )
-            downloaded += 1
+        return ArtifactsArchiveSummary(
+            downloadedCount = outcomes.count { it is ArtifactArchiveOutcome.Downloaded },
+            skippedEntries = outcomes.filterIsInstance<ArtifactArchiveOutcome.Skipped>().map { it.entry },
+        )
+    }
+
+    private suspend fun archiveSingleArtifact(
+        target: ArchiveTarget,
+        artifactsDir: Path,
+        artifact: ArtifactInfo,
+        windowsSafe: Boolean,
+        dirCreated: Boolean,
+    ): ArtifactArchiveOutcome {
+        val dest =
+            try {
+                SafePathResolver.resolveWithin(artifactsDir, artifact.relativePath, windowsSafe = windowsSafe)
+            } catch (e: UsageException) {
+                return ArtifactArchiveOutcome.Skipped("${artifact.relativePath} (${e.message})")
+            }
+        if (!dirCreated) {
+            withContext(ioDispatcher) {
+                Files.createDirectories(artifactsDir)
+            }
         }
-        return downloaded to skipped
+        streams.downloadArtifact(
+            jenkinsJobPath = target.jenkinsJobPath,
+            child = target.child,
+            buildNumber = target.buildNumber,
+            artifactRelativePath = artifact.relativePath,
+            targetFile = dest,
+            replaceExisting = true,
+        )
+        return ArtifactArchiveOutcome.Downloaded
     }
 
     private suspend fun archiveDownstreamRuns(
         targetDir: Path,
-        partial: Boolean,
         downstreamTargets: List<ArchiveTarget>,
-        windowsSafe: Boolean,
+        options: ArchiveOptions,
         visited: MutableSet<Triple<String, String?, Int>>,
-    ): Triple<List<Path>, List<String>, List<String>> {
-        val downstreamDirs = mutableListOf<Path>()
-        val downstreamRunIds = mutableListOf<String>()
-        val skippedActive = mutableListOf<String>()
-
-        for (downstream in downstreamTargets) {
-            val key = Triple(downstream.jenkinsJobPath, downstream.child, downstream.buildNumber)
-            if (key in visited) continue
-
-            val downstreamDetails =
-                client.getRun(
-                    jenkinsJobPath = downstream.jenkinsJobPath,
-                    child = downstream.child,
-                    buildNumber = downstream.buildNumber,
-                    profileName = downstream.profileName,
-                    jobDisplayName = downstream.jobDisplayName,
-                )
-            downstreamRunIds.add(downstreamDetails.summary.runId)
-
-            if (downstreamDetails.summary.status.isActive && !partial) {
-                skippedActive.add(downstreamDetails.summary.runId)
-                continue
+    ): DownstreamArchiveSummary {
+        val outcomes =
+            downstreamTargets.map { downstream ->
+                archiveSingleDownstream(targetDir, downstream, options, visited)
             }
-
-            val dirName =
-                Slugger.runDirectoryName(
-                    jobAliasOrPath = downstream.jobDisplayName,
-                    child = downstream.child,
-                    number = downstream.buildNumber,
-                )
-            val downstreamDir = targetDir.resolve("downstream").resolve(dirName)
-            val result =
-                saveInternal(
-                    target = downstream,
-                    targetDir = downstreamDir,
-                    partial = partial,
-                    downstreamTargets = emptyList(),
-                    windowsSafe = windowsSafe,
-                    visited = visited,
-                )
-            downstreamDirs.add(result.directory)
-        }
-        return Triple(downstreamDirs, downstreamRunIds, skippedActive)
-    }
-
-    private fun buildSummary(
-        target: ArchiveTarget,
-        runDetails: RunDetails,
-        wfApi: WfApiResult?,
-        waitAnalysis: NodeWaitAnalysis,
-        testReport: TestReportResult?,
-    ): SavedRunSummary {
-        val stagesWithWait =
-            wfApi?.stages.orEmpty().map { stage ->
-                stage.copy(nodeWaitMillis = waitAnalysis.stageWaitMillis[stage.name])
-            }
-        return SavedRunSummary(
-            profile = target.profileName,
-            runId = runDetails.summary.runId,
-            status = runDetails.summary.status,
-            durationMillis = runDetails.summary.durationMillis ?: 0L,
-            totalNodeWaitMillis = waitAnalysis.totalWaitMillis,
-            unscopedNodeWaitMillis = waitAnalysis.unscopedWaitMillis,
-            stages = stagesWithWait,
-            testReport = testReport?.summary,
+        val archived = outcomes.filterIsInstance<DownstreamArchiveOutcome.Archived>()
+        val skipped = outcomes.filterIsInstance<DownstreamArchiveOutcome.SkippedActive>()
+        return DownstreamArchiveSummary(
+            directories = archived.map { it.directory },
+            runIds =
+                outcomes.mapNotNull { outcome ->
+                    when (outcome) {
+                        is DownstreamArchiveOutcome.Archived -> outcome.runId
+                        is DownstreamArchiveOutcome.SkippedActive -> outcome.runId
+                        DownstreamArchiveOutcome.AlreadyVisited -> null
+                    }
+                },
+            skippedActiveRunIds = skipped.map { it.runId },
         )
     }
 
-    private fun buildMetadata(
-        target: ArchiveTarget,
-        runDetails: RunDetails,
-        partial: Boolean,
-        downstreamRunIds: List<String>,
-        skippedArtifacts: List<String>,
-    ): SavedRunMetadata {
-        val safeParameters = LinkedHashMap<String, String?>()
-        for (param in runDetails.parameters) {
-            if (!param.isPassword) {
-                safeParameters[param.name] = param.value
-            }
-        }
-        return SavedRunMetadata(
-            profile = target.profileName,
-            runId = runDetails.summary.runId,
-            url = runDetails.summary.url ?: "",
-            status = runDetails.summary.status,
-            timestampMillis = runDetails.summary.timestampMillis ?: 0L,
-            durationMillis = runDetails.summary.durationMillis ?: 0L,
-            partial = partial && runDetails.summary.status.isActive,
-            parameters = safeParameters,
-            causes = runDetails.summary.causes,
-            downstreamRunIds = downstreamRunIds,
-            skippedArtifacts = skippedArtifacts,
-        )
-    }
-
-    private fun prepareArchiveDirectory(
+    private suspend fun archiveSingleDownstream(
         targetDir: Path,
-        expectedRunId: String,
-    ) {
-        // IO-04: same refusal rules as `checkSaveTarget` (symlink, non-directory, foreign non-empty folder).
-        if (inspectSaveTarget(targetDir, expectedRunId) == TargetState.ABSENT) {
-            Files.createDirectories(targetDir)
+        downstream: ArchiveTarget,
+        options: ArchiveOptions,
+        visited: MutableSet<Triple<String, String?, Int>>,
+    ): DownstreamArchiveOutcome {
+        if (downstream.identityKey() in visited) {
+            return DownstreamArchiveOutcome.AlreadyVisited
         }
-        // IO-04: in-progress marker FIRST, so a retry of the same run recognises an interrupted archive.
-        AtomicFileWriter.writeUtf8(
-            targetDir.resolve(IN_PROGRESS_MARKER),
-            JsonCodec.encode(
-                ArchiveInProgressMarker.serializer(),
-                ArchiveInProgressMarker(schemaVersion = JSON_SCHEMA_VERSION, runId = expectedRunId),
-                pretty = true,
-            ),
-        )
-        // IO-04: remove previous completion marker before cleaning so a failed re-save never appears complete.
-        Files.deleteIfExists(targetDir.resolve(METADATA_FILE))
-        cleanStaleOptionalFilesNoFollow(targetDir)
-    }
-
-    private fun cleanStaleOptionalFilesNoFollow(targetDir: Path) {
-        deleteNoFollow(targetDir.resolve("wfapi.json"))
-        deleteNoFollow(targetDir.resolve("test-report.json"))
-        deleteNoFollow(targetDir.resolve("artifacts"))
-    }
-
-    private fun deleteNoFollow(path: Path) {
-        if (Files.isSymbolicLink(path)) {
-            Files.deleteIfExists(path)
-            return
+        val downstreamDetails = fetchRunDetails(downstream)
+        val runId = downstreamDetails.summary.runId
+        if (downstreamDetails.summary.status.isActive && !options.partial) {
+            return DownstreamArchiveOutcome.SkippedActive(runId)
         }
-        if (!Files.exists(path)) return
-        if (Files.isDirectory(path)) {
-            Files.list(path).use { children ->
-                children.forEach { child -> deleteNoFollow(child) }
-            }
-        }
-        Files.deleteIfExists(path)
+        val dirName =
+            Slugger.runDirectoryName(
+                jobAliasOrPath = downstream.jobDisplayName,
+                child = downstream.child,
+                number = downstream.buildNumber,
+            )
+        val downstreamDir = targetDir.resolve("downstream").resolve(dirName)
+        val result =
+            saveInternal(
+                target = downstream,
+                targetDir = downstreamDir,
+                downstreamTargets = emptyList(),
+                options = options,
+                visited = visited,
+            )
+        return DownstreamArchiveOutcome.Archived(result.directory, runId)
     }
 
     companion object {
         /** IO-04: in-progress marker written first by every save and removed after `metadata.json`. */
-        const val IN_PROGRESS_MARKER: String = ".jks-incomplete.json"
+        const val IN_PROGRESS_MARKER: String = ArchiveTargetGuard.IN_PROGRESS_MARKER
 
-        private const val METADATA_FILE = "metadata.json"
-
-        /**
-         * Read-only `IO-04` pre-check of a save target; creates and deletes nothing.
-         *
-         * [expectedRunId] is the canonical run ID the archive will carry (see [expectedRunId]); `null` means a run
-         * that has not been triggered yet, so the target must be absent or empty.
-         *
-         * @throws UsageException (exit `10`) when the target or its nearest existing ancestor is not a directory,
-         *   the target is a symlink, or the target is a non-empty folder without a `metadata.json` or
-         *   in-progress marker for [expectedRunId].
-         * @throws RuntimeJksException (exit `15`) when the filesystem cannot be inspected (e.g. permission denied).
-         */
         @Spec("IO-04")
         fun checkSaveTarget(
             targetDir: Path,
             expectedRunId: String?,
-        ) {
-            val normalizedDir = targetDir.toAbsolutePath().normalize()
-            withFilesystemErrorsWrapped(normalizedDir) { inspectSaveTarget(normalizedDir, expectedRunId) }
-        }
+        ) = ArchiveTargetGuard.checkSaveTarget(targetDir, expectedRunId)
 
         /** Canonical run ID that [RunArchiver.save] records in `metadata.json` and the marker for [target]. */
         @Spec("IO-04")
-        fun expectedRunId(target: ArchiveTarget): String =
-            RunId(job = target.jobDisplayName, child = target.child, ref = RunRef.BuildNumber(target.buildNumber))
-                .canonical()
-
-        private fun inspectSaveTarget(
-            dir: Path,
-            expectedRunId: String?,
-        ): TargetState =
-            when {
-                Files.isSymbolicLink(dir) ->
-                    throw UsageException("Refusing symbolic link target directory '$dir' (IO-04)")
-                !Files.exists(dir, LinkOption.NOFOLLOW_LINKS) -> {
-                    requireDirectoryAncestor(dir)
-                    TargetState.ABSENT
-                }
-                !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) ->
-                    throw UsageException("Target path '$dir' exists and is not a directory (IO-04)")
-                isEmptyDirectory(dir) -> TargetState.EMPTY
-                expectedRunId == null ->
-                    throw UsageException(
-                        "Target directory '$dir' is not empty. Choose a fresh or empty directory for a new run (IO-04).",
-                    )
-                else -> {
-                    requireOwnArchive(dir, expectedRunId)
-                    TargetState.OWN_ARCHIVE
-                }
-            }
-
-        private fun requireDirectoryAncestor(dir: Path) {
-            var ancestor = dir.parent
-            while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
-                ancestor = ancestor.parent
-            }
-            // Ancestors may be symlinks to directories (e.g. macOS `/var`); only the target itself must not be.
-            if (ancestor != null && !Files.isDirectory(ancestor)) {
-                throw UsageException(
-                    "Cannot create target directory '$dir': '$ancestor' exists and is not a directory (IO-04)",
-                )
-            }
-        }
-
-        private fun isEmptyDirectory(dir: Path): Boolean = Files.list(dir).use { !it.findFirst().isPresent }
-
-        private fun requireOwnArchive(
-            dir: Path,
-            expectedRunId: String,
-        ) {
-            val savedRunId = readOwnerRunId(dir, METADATA_FILE) { JsonCodec.decode(SavedRunMetadata.serializer(), it).runId }
-            val markerRunId = readOwnerRunId(dir, IN_PROGRESS_MARKER, ::decodeMarkerRunId)
-            when {
-                savedRunId != null && savedRunId != expectedRunId ->
-                    throw UsageException(
-                        "Target directory '$dir' already holds saved run '$savedRunId'; " +
-                            "refusing to mix with '$expectedRunId'. Choose a different target directory (IO-04).",
-                    )
-                markerRunId != null && markerRunId != expectedRunId ->
-                    throw UsageException(
-                        "Target directory '$dir' holds an interrupted save of run '$markerRunId'; " +
-                            "refusing to mix with '$expectedRunId'. Choose a different target directory (IO-04).",
-                    )
-                savedRunId == null && markerRunId == null ->
-                    throw UsageException(
-                        "Target directory '$dir' is not empty and does not hold a jks archive for '$expectedRunId'. " +
-                            "Choose a fresh or empty directory (IO-04).",
-                    )
-            }
-        }
-
-        /** Returns the `run_id` recorded in [fileName], `null` when absent; symlinked or unreadable files are foreign. */
-        private fun readOwnerRunId(
-            dir: Path,
-            fileName: String,
-            decodeRunId: (String) -> String,
-        ): String? {
-            val file = dir.resolve(fileName)
-            return when {
-                Files.isSymbolicLink(file) ->
-                    throw UsageException("Refusing symbolic link '$fileName' in '$dir' (IO-04)")
-                !Files.exists(file, LinkOption.NOFOLLOW_LINKS) -> null
-                else ->
-                    try {
-                        require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                        decodeRunId(FileIo.readUtf8(file))
-                    } catch (_: Exception) {
-                        throw UsageException(
-                            "Target directory '$dir' contains an unreadable '$fileName'. Choose a fresh directory (IO-04).",
-                        )
-                    }
-            }
-        }
-
-        private fun decodeMarkerRunId(content: String): String {
-            val marker = JsonCodec.decode(ArchiveInProgressMarker.serializer(), content)
-            require(marker.schemaVersion == JSON_SCHEMA_VERSION) { "unsupported schema_version ${marker.schemaVersion}" }
-            return marker.runId
-        }
-
-        private inline fun <T> withFilesystemErrorsWrapped(
-            targetDir: Path,
-            block: () -> T,
-        ): T =
-            try {
-                block()
-            } catch (e: IOException) {
-                throw filesystemFailure(targetDir, e)
-            } catch (e: UncheckedIOException) {
-                throw filesystemFailure(targetDir, e.cause ?: IOException(e.message))
-            }
-
-        private fun filesystemFailure(
-            targetDir: Path,
-            e: IOException,
-        ): RuntimeJksException {
-            val failedPath = (e as? FileSystemException)?.file
-            val location = if (failedPath == null || failedPath == targetDir.toString()) "" else " at '$failedPath'"
-            val reason =
-                when (e) {
-                    is AccessDeniedException -> "permission denied"
-                    is NoSuchFileException -> "no such file or directory"
-                    is FileSystemException -> e.reason ?: e.javaClass.simpleName
-                    else -> e.message ?: e.javaClass.simpleName
-                }
-            return RuntimeJksException("Failed to save run archive to '$targetDir'$location: $reason (IO-04)", e)
-        }
+        fun expectedRunId(target: ArchiveTarget): String = ArchiveTargetGuard.expectedRunId(target)
     }
-
-    private enum class TargetState { ABSENT, EMPTY, OWN_ARCHIVE }
 }
-
-/** `IO-04` in-progress marker (`.jks-incomplete.json`) payload; `schema_version` is required. */
-@Serializable
-private data class ArchiveInProgressMarker(
-    @SerialName("schema_version")
-    val schemaVersion: Int,
-    @SerialName("run_id")
-    val runId: String,
-)

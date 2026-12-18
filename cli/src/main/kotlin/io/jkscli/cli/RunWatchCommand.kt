@@ -12,11 +12,9 @@ import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
-import io.jkscli.core.model.UsageException
+import io.jkscli.core.model.requireUsage
 import io.jkscli.jenkins.RunArchiver
 import kotlinx.coroutines.runBlocking
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -38,9 +36,10 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                 DurationParser.computeDeadlineMillis(ctx.deps.nowMillis(), DurationParser.parseMillis(it))
             }
 
+        val runTarget = runArg
         val watchOutcome =
-            if (runArg != null) {
-                watchSingleRun(ctx, runArg!!, intervalMs, deadlineMs)
+            if (runTarget != null) {
+                watchSingleRun(ctx, runTarget, intervalMs, deadlineMs)
             } else {
                 watchAllMine(ctx, intervalMs, deadlineMs)
             }
@@ -53,10 +52,8 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
 
     private fun validateInterval(ctx: CliContext): Long {
         val intervalMs = DurationParser.parseMillis(intervalRaw)
-        if (intervalMs < ctx.deps.minPollIntervalMillis) {
-            throw UsageException(
-                "Poll interval '$intervalRaw' is below the safe minimum of ${DurationParser.formatMillis(ctx.deps.minPollIntervalMillis)} (API-03)",
-            )
+        requireUsage(intervalMs >= ctx.deps.minPollIntervalMillis) {
+            "Poll interval '$intervalRaw' is below the safe minimum of ${DurationParser.formatMillis(ctx.deps.minPollIntervalMillis)} (API-03)"
         }
         return intervalMs
     }
@@ -112,7 +109,7 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
     ): RunWatchJson {
         val profile = ctx.resolveProfile()
         // IO-04: validate multi-run `--save` root before polling starts (refuse symlinks or non-directory paths).
-        saveDir?.let { validateMultiRunSaveRoot(Path.of(it)) }
+        saveDir?.let { ArchiveOutcomeReporter.validateMultiRunSaveRoot(Path.of(it)) }
         val gitContext = ctx.gitContext()
         ctx.emitUpstreamWarningIfNeeded(this)
         val inferredJob = ContextResolver.resolveJob(profile, gitContext = gitContext)
@@ -137,27 +134,8 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                     )
                 }
 
-                val targets =
-                    mineActive.map { active ->
-                        val parsed = RunId.parse(active.runId)
-                        val fullJobPath = profile.findJobByAliasOrPath(parsed.job)?.path ?: parsed.job
-                        WatchedTarget(
-                            jenkinsJobPath = fullJobPath,
-                            jobDisplayName = parsed.job,
-                            child = parsed.child,
-                            currentRef = parsed.ref,
-                        )
-                    }
-                saveDir?.let { rawRoot ->
-                    val root = Path.of(rawRoot)
-                    for (t in targets) {
-                        val ref = t.currentRef
-                        if (ref is RunRef.BuildNumber) {
-                            val dest = root.resolve(Slugger.runDirectoryName(t.jobDisplayName, t.child, ref.number))
-                            RunArchiver.checkSaveTarget(dest, expectedRunId = t.canonicalRunId())
-                        }
-                    }
-                }
+                val targets = mineActive.map { active -> toWatchedTarget(profile, active.runId) }
+                saveDir?.let { precheckMultiRunSaveTargets(Path.of(it), targets) }
 
                 RunPoller(
                     ctx = ctx,
@@ -176,17 +154,28 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
         }
     }
 
-    private fun validateMultiRunSaveRoot(saveRoot: Path) {
-        val normalized = saveRoot.toAbsolutePath().normalize()
-        if (Files.isSymbolicLink(normalized)) {
-            throw UsageException("Refusing to save into symlink directory '$normalized' (IO-04)")
-        }
-        var cursor: Path? = normalized
-        while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
-            cursor = cursor.parent
-        }
-        if (cursor != null && !Files.isDirectory(cursor)) {
-            throw UsageException("Cannot save into '$normalized': '$cursor' is not a directory (IO-04)")
+    private fun toWatchedTarget(
+        profile: io.jkscli.core.config.ResolvedProfileConfig,
+        rawRunId: String,
+    ): WatchedTarget {
+        val parsed = RunId.parse(rawRunId)
+        val fullJobPath = profile.findJobByAliasOrPath(parsed.job)?.path ?: parsed.job
+        return WatchedTarget(
+            jenkinsJobPath = fullJobPath,
+            jobDisplayName = parsed.job,
+            child = parsed.child,
+            currentRef = parsed.ref,
+        )
+    }
+
+    private fun precheckMultiRunSaveTargets(
+        root: Path,
+        targets: List<WatchedTarget>,
+    ) {
+        for (target in targets) {
+            val ref = target.currentRef as? RunRef.BuildNumber ?: continue
+            val dest = root.resolve(Slugger.runDirectoryName(target.jobDisplayName, target.child, ref.number))
+            RunArchiver.checkSaveTarget(dest, expectedRunId = target.canonicalRunId())
         }
     }
 

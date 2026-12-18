@@ -1,0 +1,91 @@
+package io.jkscli.cli
+
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.io.SafePathResolver
+import io.jkscli.core.model.Spec
+import io.jkscli.jenkins.ArchiveTarget
+import io.jkscli.jenkins.RunArchiver
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Path
+
+@Spec("IO-04")
+class RunSaveCommand : JksSubcommand(name = "save") {
+    private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
+    private val dirArg by argument(name = "dir", help = "Target archive directory")
+    private val partial by option("--partial", help = "Allow archiving an in-progress run").flag()
+    private val windowsSafe by option("--windows-safe", help = "Enforce Windows-safe artifact path rules on POSIX hosts").flag()
+
+    override fun run() {
+        val ctx = effectiveContext()
+        val input = ctx.resolveRunInput(runArg)
+        val buildNum =
+            requireBuildNumber(input, "Cannot save queued run '${input.runId.canonical()}' before it has a build number")
+
+        val archiveResult =
+            ctx.openClient(input.profile).use { client ->
+                runBlocking {
+                    val downstream =
+                        RunDiscovery.discoverDownstream(
+                            client = client,
+                            profile = input.profile,
+                            parentJobPath = input.jenkinsJobPath,
+                            parentChild = input.runId.child,
+                            parentNumber = buildNum,
+                        )
+                    RunArchiver(client).save(
+                        target =
+                            ArchiveTarget(
+                                jenkinsJobPath = input.jenkinsJobPath,
+                                child = input.runId.child,
+                                buildNumber = buildNum,
+                                profileName = input.profile.name,
+                                jobDisplayName = input.jobDisplayName,
+                            ),
+                        targetDir = Path.of(dirArg),
+                        partial = partial,
+                        downstreamTargets = downstream.map { it.archiveTarget },
+                        windowsSafe = windowsSafe || SafePathResolver.isWindowsHost(),
+                    )
+                }
+            }
+
+        ArchiveOutcomeReporter.emitArchiveWarnings(archiveResult) { echo(it, err = true) }
+        renderSaveResult(ctx, input.profile.name, archiveResult)
+    }
+
+    private fun renderSaveResult(
+        ctx: CliContext,
+        profileName: String,
+        archiveResult: io.jkscli.jenkins.ArchiveResult,
+    ) {
+        when {
+            ctx.global.json -> {
+                val payload =
+                    RunSaveJson(
+                        profile = profileName,
+                        runId = archiveResult.metadata.runId,
+                        directory = archiveResult.directory.toString(),
+                        status = archiveResult.metadata.status,
+                        partial = archiveResult.metadata.partial,
+                        artifactCount = archiveResult.artifactCount,
+                        downstreamDirectories = archiveResult.downstreamDirectories.map { it.toString() },
+                        skippedActiveDownstream = archiveResult.skippedActiveDownstream,
+                        skippedArtifacts = archiveResult.skippedArtifacts,
+                    )
+                echoMachine(JsonCodec.encode(RunSaveJson.serializer(), payload))
+            }
+
+            ctx.global.quiet -> echoMachine(archiveResult.directory.toString())
+
+            else ->
+                echo(
+                    "Saved ${TerminalSanitizer.sanitizeCell(archiveResult.metadata.runId)} (${archiveResult.metadata.status.wireName}) " +
+                        "to ${TerminalSanitizer.sanitizeCell(archiveResult.directory.toString())} " +
+                        "[artifacts=${archiveResult.artifactCount}, downstream=${archiveResult.downstreamDirectories.size}].",
+                )
+        }
+    }
+}
