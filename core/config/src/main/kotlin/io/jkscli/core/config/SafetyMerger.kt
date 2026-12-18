@@ -1,6 +1,7 @@
 package io.jkscli.core.config
 
 import io.jkscli.core.model.Spec
+import io.jkscli.core.text.GlobMatcher
 
 /**
  * Safety merge semantics and glob matching (`CONFIG-06`, `TRIGGER-06`):
@@ -42,43 +43,11 @@ object SafetyMerger {
     fun matchesGlob(
         pattern: String,
         value: String,
-    ): Boolean = globToRegex(pattern).matches(value)
+        ignoreCase: Boolean = false,
+    ): Boolean = GlobMatcher.matches(pattern, value, ignoreCase = ignoreCase)
 
     fun isProtectedBranch(
         branch: String,
         patterns: Collection<String>,
-    ): Boolean = patterns.any { matchesGlob(it, branch) }
-
-    private fun globToRegex(pattern: String): Regex {
-        val sb = StringBuilder("^")
-        val literal = StringBuilder()
-
-        fun flushLiteral() {
-            if (literal.isNotEmpty()) {
-                sb.append(Regex.escape(literal.toString()))
-                literal.clear()
-            }
-        }
-
-        for (ch in pattern) {
-            when (ch) {
-                '*' -> {
-                    flushLiteral()
-                    sb.append(".*")
-                }
-
-                '?' -> {
-                    flushLiteral()
-                    sb.append('.')
-                }
-
-                else -> {
-                    literal.append(ch)
-                }
-            }
-        }
-        flushLiteral()
-        sb.append('$')
-        return Regex(sb.toString())
-    }
+    ): Boolean = patterns.any { GlobMatcher.matches(it, branch, ignoreCase = true) }
 }

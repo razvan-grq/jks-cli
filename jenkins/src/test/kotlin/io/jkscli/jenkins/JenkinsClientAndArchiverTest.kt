@@ -137,7 +137,7 @@ class JenkinsClientAndArchiverTest {
     @Test
     fun `S1 strips Authorization header on cross-origin redirect and blocks HTTP downgrade`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ): Unit = runBlocking {
         val presignedUrl = "https://s3.external.example.com/bucket/report.xml?sig=abc"
         val mock =
             givenJenkins("https://jenkins.example.com") {

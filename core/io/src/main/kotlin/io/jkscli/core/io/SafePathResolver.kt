@@ -3,6 +3,8 @@ package io.jkscli.core.io
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.text.AsciiTables
+import io.jkscli.core.text.PathNormalizer
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,9 +19,6 @@ import java.nio.file.Path
  */
 @Spec("IO-02", "IO-03")
 object SafePathResolver {
-    private val WINDOWS_DRIVE_REGEX = Regex("^[a-zA-Z]:.*")
-    private val WINDOWS_ILLEGAL_CHARS = setOf(':', '*', '?', '"', '<', '>', '|')
-
     fun isWindowsHost(): Boolean =
         System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true)
 
@@ -34,29 +33,23 @@ object SafePathResolver {
         if (relativePath.indexOf('\u0000') != -1) {
             throw UsageException("Path contains illegal null byte")
         }
-        if (relativePath.startsWith("/") || relativePath.startsWith("\\") || WINDOWS_DRIVE_REGEX.matches(relativePath)) {
+        if (relativePath.startsWith("/") || relativePath.startsWith("\\") || AsciiTables.isWindowsDrivePrefix(relativePath)) {
             throw UsageException("Refusing absolute path '$relativePath': must be relative to target directory")
         }
 
-        val rawSegments =
-            relativePath
-                .replace('\\', '/')
-                .split('/')
-                .filter { it.isNotEmpty() }
-
-        for (segment in rawSegments) {
+        val normalizedSegments = ArrayList<String>(4)
+        PathNormalizer.forEachSegment(relativePath, treatBackslashAsSeparator = true) { start, end ->
+            val segment = relativePath.substring(start, end)
             if (segment == "..") {
                 throw UsageException("Refusing unsafe path traversal in '$relativePath'")
             }
+            if (segment != ".") {
+                validateSegmentSafety(segment, relativePath, windowsSafe)
+                normalizedSegments.add(segment)
+            }
         }
-
-        val normalizedSegments = rawSegments.filter { it != "." }
         if (normalizedSegments.isEmpty()) {
             throw UsageException("Invalid relative path '$relativePath'")
-        }
-
-        for (segment in normalizedSegments) {
-            validateSegmentSafety(segment, relativePath, windowsSafe)
         }
 
         val normalizedRoot = root.toAbsolutePath().normalize()
@@ -83,12 +76,12 @@ object SafePathResolver {
                 "Refusing path '$fullRelativePath': '.git' path segments are forbidden for safety (IO-02)",
             )
         }
-        if (segment.any { it.code < 0x20 }) {
+        if (AsciiTables.hasControlChars(segment)) {
             throw UsageException("Refusing path '$fullRelativePath': segment '$segment' contains control characters")
         }
         if (!windowsSafe) return
 
-        if (segment.any { it in WINDOWS_ILLEGAL_CHARS }) {
+        if (AsciiTables.hasWindowsIllegalChars(segment)) {
             throw UsageException("Refusing path '$fullRelativePath': segment '$segment' contains Windows-illegal characters")
         }
         if (segment.endsWith('.') || segment.endsWith(' ')) {

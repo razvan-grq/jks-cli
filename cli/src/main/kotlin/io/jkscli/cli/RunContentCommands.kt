@@ -4,7 +4,6 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
-import io.jkscli.core.config.SafetyMerger
 import io.jkscli.core.io.AtomicFileWriter
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.io.SafePathResolver
@@ -14,6 +13,7 @@ import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.text.GlobMatcher
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.RunArchiver
@@ -87,7 +87,7 @@ class RunLogCommand : JksSubcommand(name = "log") {
                 parentNumber = buildNum,
             )
         val out = ByteArrayOutputStream(trimmedParent.size + 1024)
-        out.write(trimmedParent)
+        out.writeBytes(trimmedParent)
         for (ds in downstream) {
             val dsConsole =
                 client.getConsoleBytes(
@@ -99,8 +99,8 @@ class RunLogCommand : JksSubcommand(name = "log") {
             if (currentBytes.isNotEmpty() && currentBytes.last() != '\n'.code.toByte()) {
                 out.write('\n'.code)
             }
-            out.write("\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8))
-            out.write(applyTailBytes(dsConsole, tail))
+            out.writeBytes("\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8))
+            out.writeBytes(applyTailBytes(dsConsole, tail))
         }
         return out.toByteArray()
     }
@@ -150,7 +150,7 @@ class RunLogCommand : JksSubcommand(name = "log") {
     }
 }
 
-@Spec("COMMANDS-08")
+@Spec("COMMANDS-08", "CLI-06", "CLI-07")
 class RunParamsCommand : JksSubcommand(name = "params") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
     private val diffOnly by option("--diff", help = "Show only parameters differing from job defaults").flag()
@@ -242,14 +242,24 @@ class RunParamsCommand : JksSubcommand(name = "params") {
                         parameters = params,
                         omittedPasswords = omittedPasswords,
                     )
-                echo(JsonCodec.encode(RunParamsJson.serializer(), payload))
+                echoMachine(JsonCodec.encode(RunParamsJson.serializer(), payload))
             }
 
             yamlFormat -> renderYamlAliasBlock(params)
 
             params.isEmpty() -> if (!ctx.global.quiet) echo("No parameters.")
 
-            else -> params.forEach { (k, v) -> echo("$k=${v ?: ""}") }
+            ctx.global.quiet -> params.forEach { (k, v) -> echoMachine("$k=${v ?: ""}") }
+
+            else -> {
+                val columns =
+                    listOf(
+                        TableColumn("PARAMETER"),
+                        TableColumn("VALUE", truncatable = true),
+                    )
+                val rows = params.entries.map { (k, v) -> listOf(TableCell(k), TableCell(v ?: "")) }
+                echoStyled(ctx.tableFormatter().render(columns, rows))
+            }
         }
     }
 
@@ -260,11 +270,11 @@ class RunParamsCommand : JksSubcommand(name = "params") {
                 aliases = mapOf("from-run" to params.mapValues { (_, v) -> v ?: "" }),
             )
         val encoded = YamlCodec.encode(ParamsYamlAliasExport.serializer(), block)
-        echo(encoded, trailingNewline = false)
+        echoMachine(encoded, trailingNewline = false)
     }
 }
 
-@Spec("IO-02")
+@Spec("IO-02", "CLI-06", "CLI-07")
 class RunArtifactsCommand : JksSubcommand(name = "artifacts") {
     private val runArg by argument(name = "run", help = RUN_ID_ARG_HELP)
 
@@ -294,12 +304,25 @@ class RunArtifactsCommand : JksSubcommand(name = "artifacts") {
                         runId = details.summary.runId,
                         artifacts = details.artifacts,
                     )
-                echo(JsonCodec.encode(RunArtifactsJson.serializer(), payload))
+                echoMachine(JsonCodec.encode(RunArtifactsJson.serializer(), payload))
             }
 
             details.artifacts.isEmpty() -> if (!ctx.global.quiet) echo("No archived artifacts.")
 
-            else -> details.artifacts.forEach { echo(it.relativePath) }
+            ctx.global.quiet -> details.artifacts.forEach { echoMachine(it.relativePath) }
+
+            else -> {
+                val columns =
+                    listOf(
+                        TableColumn("PATH"),
+                        TableColumn("FILE"),
+                    )
+                val rows =
+                    details.artifacts.map { artifact ->
+                        listOf(TableCell(artifact.relativePath), TableCell(artifact.fileName, CellStyle.MUTED))
+                    }
+                echoStyled(ctx.tableFormatter().render(columns, rows))
+            }
         }
     }
 }
@@ -328,20 +351,26 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
             }
         Files.createDirectories(destRoot)
 
-        val (runId, downloaded) =
+        val outcome =
             ctx.openClient(input.profile).use { client ->
                 runBlocking { downloadMatchingArtifacts(client, input, buildNum, destRoot) }
             }
 
-        renderDownloaded(ctx, input.profile.name, runId, downloaded)
+        renderDownloaded(ctx, input.profile.name, outcome)
     }
+
+    private data class DownloadOutcome(
+        val runId: String,
+        val files: List<DownloadedArtifactJson>,
+        val skippedArtifacts: List<String>,
+    )
 
     private suspend fun downloadMatchingArtifacts(
         client: JenkinsClient,
         input: ResolvedRunInput,
         buildNum: Int,
         destRoot: Path,
-    ): Pair<String, List<DownloadedArtifactJson>> {
+    ): DownloadOutcome {
         val details =
             client.getRun(
                 jenkinsJobPath = input.jenkinsJobPath,
@@ -353,55 +382,72 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
         val glob = pattern
         val matching =
             if (glob != null) {
-                details.artifacts.filter { SafetyMerger.matchesGlob(glob, it.relativePath) }
+                details.artifacts.filter { GlobMatcher.matches(glob, it.relativePath) }
             } else {
                 details.artifacts
             }
 
         val effectiveWindowsSafe = windowsSafe || SafePathResolver.isWindowsHost()
-        val results =
-            matching.map { artifact ->
-                val destFile = SafePathResolver.resolveWithin(destRoot, artifact.relativePath, windowsSafe = effectiveWindowsSafe)
-                val bytes =
-                    client.downloadArtifact(
-                        jenkinsJobPath = input.jenkinsJobPath,
-                        child = input.runId.child,
-                        buildNumber = buildNum,
-                        artifactRelativePath = artifact.relativePath,
-                        targetFile = destFile,
-                        replaceExisting = overwrite,
-                    )
+        val results = mutableListOf<DownloadedArtifactJson>()
+        val skipped = mutableListOf<String>()
+        for (artifact in matching) {
+            // IO-02: skip individual unsafe artifact paths with a stderr warning while downloading all other artifacts.
+            val destFile =
+                try {
+                    SafePathResolver.resolveWithin(destRoot, artifact.relativePath, windowsSafe = effectiveWindowsSafe)
+                } catch (e: UsageException) {
+                    val safePath = TerminalSanitizer.sanitizeCell(artifact.relativePath)
+                    val safeMsg = TerminalSanitizer.sanitizeCell(e.message)
+                    echo("Warning: skipping unsafe artifact '$safePath': $safeMsg", err = true)
+                    skipped.add(artifact.relativePath)
+                    continue
+                }
+            val bytes =
+                client.downloadArtifact(
+                    jenkinsJobPath = input.jenkinsJobPath,
+                    child = input.runId.child,
+                    buildNumber = buildNum,
+                    artifactRelativePath = artifact.relativePath,
+                    targetFile = destFile,
+                    replaceExisting = overwrite,
+                )
+            results.add(
                 DownloadedArtifactJson(
                     relativePath = artifact.relativePath,
                     savedTo = destFile.toString(),
                     bytes = bytes,
-                )
-            }
-        return details.summary.runId to results
+                ),
+            )
+        }
+        return DownloadOutcome(runId = details.summary.runId, files = results, skippedArtifacts = skipped)
     }
 
     private fun renderDownloaded(
         ctx: CliContext,
         profileName: String,
-        runId: String,
-        downloaded: List<DownloadedArtifactJson>,
+        outcome: DownloadOutcome,
     ) {
         when {
             ctx.global.json ->
-                echo(
+                echoMachine(
                     JsonCodec.encode(
                         RunDownloadJson.serializer(),
-                        RunDownloadJson(profile = profileName, runId = runId, files = downloaded),
+                        RunDownloadJson(
+                            profile = profileName,
+                            runId = outcome.runId,
+                            files = outcome.files,
+                            skippedArtifacts = outcome.skippedArtifacts,
+                        ),
                     ),
                 )
 
-            ctx.global.quiet -> downloaded.forEach { echo(it.savedTo) }
+            ctx.global.quiet -> outcome.files.forEach { echoMachine(it.savedTo) }
 
-            downloaded.isEmpty() -> echo("No matching artifacts to download.")
+            outcome.files.isEmpty() -> echo("No matching artifacts to download.")
 
             else ->
-                downloaded.forEach { f ->
-                    echo("Downloaded ${f.relativePath} -> ${f.savedTo} (${f.bytes} bytes)")
+                outcome.files.forEach { f ->
+                    echo("Downloaded ${TerminalSanitizer.sanitizeCell(f.relativePath)} -> ${TerminalSanitizer.sanitizeCell(f.savedTo)} (${f.bytes} bytes)")
                 }
         }
     }
@@ -449,16 +495,12 @@ class RunSaveCommand : JksSubcommand(name = "save") {
             }
 
         if (archiveResult.skippedActiveDownstream.isNotEmpty()) {
-            echo(
-                "Note: skipped archiving active downstream run(s): ${archiveResult.skippedActiveDownstream.joinToString(", ")}",
-                err = true,
-            )
+            val safeSkipped = archiveResult.skippedActiveDownstream.joinToString(", ") { TerminalSanitizer.sanitizeCell(it) }
+            echo("Note: skipped archiving active downstream run(s): $safeSkipped", err = true)
         }
         if (archiveResult.skippedArtifacts.isNotEmpty()) {
-            echo(
-                "Warning: skipped unsafe artifact(s): ${archiveResult.skippedArtifacts.joinToString("; ")}",
-                err = true,
-            )
+            val safeArtifacts = archiveResult.skippedArtifacts.joinToString("; ") { TerminalSanitizer.sanitizeCell(it) }
+            echo("Warning: skipped unsafe artifact(s): $safeArtifacts", err = true)
         }
 
         when {
@@ -475,15 +517,15 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         skippedActiveDownstream = archiveResult.skippedActiveDownstream,
                         skippedArtifacts = archiveResult.skippedArtifacts,
                     )
-                echo(JsonCodec.encode(RunSaveJson.serializer(), payload))
+                echoMachine(JsonCodec.encode(RunSaveJson.serializer(), payload))
             }
 
-            ctx.global.quiet -> echo(archiveResult.directory.toString())
+            ctx.global.quiet -> echoMachine(archiveResult.directory.toString())
 
             else ->
                 echo(
-                    "Saved ${archiveResult.metadata.runId} (${archiveResult.metadata.status.wireName}) " +
-                        "to ${archiveResult.directory} " +
+                    "Saved ${TerminalSanitizer.sanitizeCell(archiveResult.metadata.runId)} (${archiveResult.metadata.status.wireName}) " +
+                        "to ${TerminalSanitizer.sanitizeCell(archiveResult.directory.toString())} " +
                         "[artifacts=${archiveResult.artifactCount}, downstream=${archiveResult.downstreamDirectories.size}].",
                 )
         }

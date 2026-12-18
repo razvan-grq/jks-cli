@@ -18,6 +18,7 @@ data class ConfigLoadResult(
 @Spec("CONFIG-01", "CONFIG-02", "CONFIG-03", "CONFIG-05", "AUTH-04")
 object ConfigLoader {
     const val CONFIG_DIR_ENV: String = "JKS_CONFIG_DIR"
+    private const val CONFIG_FILE_NAME = "config.yaml"
     private const val ALIASES_SUFFIX = ".aliases.yaml"
     private const val YAML_SUFFIX = ".yaml"
     private val TOP_LEVEL_DEFAULT_PROFILE_REGEX = Regex("""^(default_profile\s*:\s*)([^#]*?)(#.*)?$""")
@@ -44,7 +45,7 @@ object ConfigLoader {
     ): ResolvedProfileConfig {
         IdentifierRules.validateProfileName(profileName)
         val normalizedDir = configDir.toAbsolutePath().normalize()
-        val globalYaml = loadGlobalConfig(normalizedDir.resolve("config.yaml"))
+        val globalYaml = loadGlobalConfig(normalizedDir.resolve(CONFIG_FILE_NAME))
         val globalProtectedParams =
             globalYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
 
@@ -90,6 +91,16 @@ object ConfigLoader {
     fun loadWithWarnings(configDir: Path = defaultConfigDir()): ConfigLoadResult =
         loadInternal(configDir, skipBrokenProfiles = true)
 
+    /**
+     * Reads `default_profile` from `config.yaml` in isolation without loading profile files (`AUTH-05`, `CONFIG-05`).
+     */
+    fun readDefaultProfile(configDir: Path = defaultConfigDir()): String? {
+        val normalizedDir = configDir.toAbsolutePath().normalize()
+        val raw = loadGlobalConfig(normalizedDir.resolve(CONFIG_FILE_NAME)).defaultProfile?.takeIf { it.isNotBlank() }
+            ?: return null
+        return IdentifierRules.validateProfileName(raw)
+    }
+
     fun setDefaultProfile(
         configDir: Path,
         profileName: String,
@@ -97,7 +108,7 @@ object ConfigLoader {
         // Validate the target profile in isolation so an unrelated broken profile does not block switching.
         loadProfile(configDir, profileName)
 
-        val configFile = configDir.toAbsolutePath().normalize().resolve("config.yaml")
+        val configFile = configDir.toAbsolutePath().normalize().resolve(CONFIG_FILE_NAME)
         val updatedContent =
             if (Files.isRegularFile(configFile)) {
                 updateDefaultProfilePreservingComments(FileIo.readUtf8(configFile), profileName)
@@ -150,62 +161,34 @@ object ConfigLoader {
         return expanded.toAbsolutePath().normalize().toString()
     }
 
+    private sealed interface ProfileLoadOutcome {
+        data class Loaded(
+            val name: String,
+            val config: ResolvedProfileConfig,
+        ) : ProfileLoadOutcome
+
+        data class Skipped(
+            val validProfileName: String?,
+            val warning: String,
+        ) : ProfileLoadOutcome
+    }
+
     private fun loadInternal(
         configDir: Path,
         skipBrokenProfiles: Boolean,
     ): ConfigLoadResult {
         val normalizedDir = configDir.toAbsolutePath().normalize()
-        val globalYaml = loadGlobalConfig(normalizedDir.resolve("config.yaml"))
+        val globalYaml = loadGlobalConfig(normalizedDir.resolve(CONFIG_FILE_NAME))
         val globalProtectedParams =
             globalYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
 
         val profilesDir = normalizedDir.resolve("profiles")
-        val profiles = LinkedHashMap<String, ResolvedProfileConfig>()
-        val warnings = mutableListOf<String>()
-
-        if (Files.isDirectory(profilesDir)) {
-            val yamlFiles =
-                Files.list(profilesDir).use { stream ->
-                    stream
-                        .filter { Files.isRegularFile(it) }
-                        .map { it.fileName.toString() }
-                        .filter { it.endsWith(YAML_SUFFIX) }
-                        .sorted()
-                        .toList()
-                }
-
-            val profileFiles = yamlFiles.filterNot { it.endsWith(ALIASES_SUFFIX) }
-            val aliasFiles = yamlFiles.filter { it.endsWith(ALIASES_SUFFIX) }
-            val profileNames = LinkedHashSet<String>()
-
-            for (fileName in profileFiles) {
-                val profileName = fileName.removeSuffix(YAML_SUFFIX)
-                try {
-                    IdentifierRules.validateProfileName(profileName)
-                    profileNames.add(profileName)
-                    profiles[profileName] =
-                        loadSingleProfile(
-                            configDir = normalizedDir,
-                            profileName = profileName,
-                            profilesDir = profilesDir,
-                            globalYaml = globalYaml,
-                            globalProtectedParams = globalProtectedParams,
-                        )
-                } catch (e: UsageException) {
-                    if (!skipBrokenProfiles) throw e
-                    warnings.add("Warning: skipping malformed profile 'profiles/$fileName': ${e.message}")
-                }
+        val (profiles, warnings) =
+            if (Files.isDirectory(profilesDir)) {
+                loadProfilesDirectory(normalizedDir, profilesDir, globalYaml, globalProtectedParams, skipBrokenProfiles)
+            } else {
+                emptyMap<String, ResolvedProfileConfig>() to emptyList()
             }
-
-            for (aliasFile in aliasFiles) {
-                val targetName = aliasFile.removeSuffix(ALIASES_SUFFIX)
-                if (targetName !in profileNames) {
-                    val msg = "Found aliases file 'profiles/$aliasFile' without a matching 'profiles/$targetName.yaml'"
-                    if (!skipBrokenProfiles) throw UsageException(msg)
-                    warnings.add("Warning: $msg")
-                }
-            }
-        }
 
         if (globalYaml.defaultProfile != null) {
             IdentifierRules.validateProfileName(globalYaml.defaultProfile)
@@ -221,6 +204,87 @@ object ConfigLoader {
             warnings = warnings,
         )
     }
+
+    private fun loadProfilesDirectory(
+        normalizedDir: Path,
+        profilesDir: Path,
+        globalYaml: GlobalConfigYaml,
+        globalProtectedParams: Map<String, Set<String>>,
+        skipBrokenProfiles: Boolean,
+    ): Pair<Map<String, ResolvedProfileConfig>, List<String>> {
+        val yamlFiles = listYamlFilesInDir(profilesDir)
+        val profileFiles = yamlFiles.filterNot { it.endsWith(ALIASES_SUFFIX) }
+        val aliasFiles = yamlFiles.filter { it.endsWith(ALIASES_SUFFIX) }
+
+        val outcomes =
+            profileFiles.map { fileName ->
+                tryLoadProfileEntry(fileName, normalizedDir, profilesDir, globalYaml, globalProtectedParams, skipBrokenProfiles)
+            }
+        val profiles =
+            outcomes.filterIsInstance<ProfileLoadOutcome.Loaded>()
+                .associate { it.name to it.config }
+        val skipped = outcomes.filterIsInstance<ProfileLoadOutcome.Skipped>()
+        val knownProfileNames = profiles.keys + skipped.mapNotNull { it.validProfileName }
+        val profileWarnings = skipped.map { it.warning }
+        val aliasWarnings = collectOrphanAliasWarnings(aliasFiles, knownProfileNames, skipBrokenProfiles)
+        return profiles to (profileWarnings + aliasWarnings)
+    }
+
+    private fun listYamlFilesInDir(profilesDir: Path): List<String> =
+        Files.list(profilesDir).use { stream ->
+            stream
+                .filter { Files.isRegularFile(it) }
+                .map { it.fileName.toString() }
+                .filter { it.endsWith(YAML_SUFFIX) }
+                .sorted()
+                .toList()
+        }
+
+    private fun tryLoadProfileEntry(
+        fileName: String,
+        normalizedDir: Path,
+        profilesDir: Path,
+        globalYaml: GlobalConfigYaml,
+        globalProtectedParams: Map<String, Set<String>>,
+        skipBrokenProfiles: Boolean,
+    ): ProfileLoadOutcome {
+        val profileName = fileName.removeSuffix(YAML_SUFFIX)
+        var validatedName: String? = null
+        return try {
+            validatedName = IdentifierRules.validateProfileName(profileName)
+            val resolved =
+                loadSingleProfile(
+                    configDir = normalizedDir,
+                    profileName = profileName,
+                    profilesDir = profilesDir,
+                    globalYaml = globalYaml,
+                    globalProtectedParams = globalProtectedParams,
+                )
+            ProfileLoadOutcome.Loaded(profileName, resolved)
+        } catch (e: UsageException) {
+            if (!skipBrokenProfiles) throw e
+            ProfileLoadOutcome.Skipped(
+                validProfileName = validatedName,
+                warning = "Warning: skipping malformed profile 'profiles/$fileName': ${e.message}",
+            )
+        }
+    }
+
+    private fun collectOrphanAliasWarnings(
+        aliasFiles: List<String>,
+        validProfileNames: Set<String>,
+        skipBrokenProfiles: Boolean,
+    ): List<String> =
+        aliasFiles.mapNotNull { aliasFile ->
+            val targetName = aliasFile.removeSuffix(ALIASES_SUFFIX)
+            if (targetName in validProfileNames) {
+                null
+            } else {
+                val msg = "Found aliases file 'profiles/$aliasFile' without a matching 'profiles/$targetName.yaml'"
+                if (!skipBrokenProfiles) throw UsageException(msg)
+                "Warning: $msg"
+            }
+        }
 
     private fun updateDefaultProfilePreservingComments(
         existingContent: String,
@@ -259,13 +323,10 @@ object ConfigLoader {
         var idx = 0
         while (idx < lines.size) {
             val trimmed = lines[idx].trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%")) {
-                idx += 1
-            } else if (trimmed == "---" || trimmed.startsWith("--- ")) {
-                idx += 1
-                break
-            } else {
-                break
+            when {
+                trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("%") -> idx += 1
+                trimmed == "---" || trimmed.startsWith("--- ") -> return idx + 1
+                else -> return idx
             }
         }
         return idx
@@ -311,7 +372,7 @@ object ConfigLoader {
             return GlobalConfigYaml()
         }
         val text = FileIo.readUtf8(configFile)
-        if (!hasYamlContent(text)) {
+        if (!YamlCodec.hasContent(text)) {
             return GlobalConfigYaml()
         }
         return YamlCodec.decode(
@@ -324,7 +385,7 @@ object ConfigLoader {
 
     private fun loadAliasesOverlay(overlayPath: Path): AliasesOverlayYaml {
         val text = FileIo.readUtf8(overlayPath)
-        if (!hasYamlContent(text)) {
+        if (!YamlCodec.hasContent(text)) {
             return AliasesOverlayYaml()
         }
         return YamlCodec.decode(
@@ -346,90 +407,31 @@ object ConfigLoader {
     ): ResolvedProfileConfig {
         val normalizedUrl = Origin.normalizeBaseUrl(profileYaml.url)
         val origin = Origin.parse(normalizedUrl)
-        if (profileYaml.user.isBlank()) {
-            throw UsageException("Profile '$profileName' has a blank 'user' field")
-        }
-
-        for ((jobAlias, jobYaml) in profileYaml.jobs) {
-            IdentifierRules.validateJobAlias(jobAlias)
-            if (jobYaml.path.isBlank()) {
-                throw UsageException("Job '$jobAlias' in profile '$profileName' has a blank 'path'")
-            }
-        }
-
-        if (overlayYaml != null) {
-            for (overlayJobAlias in overlayYaml.jobs.keys) {
-                if (overlayJobAlias !in profileYaml.jobs) {
-                    throw UsageException(
-                        "Unknown job alias '$overlayJobAlias' in '$overlayPath': " +
-                            "must already be defined in 'profiles/$profileName.yaml'",
-                    )
-                }
-            }
-        }
+        validateProfileInputs(profileName, profileYaml, overlayYaml, overlayPath)
 
         val profileProtectedBranches =
-            SafetyMerger.mergeProtectedBranches(
-                globalYaml.protectedBranches,
-                profileYaml.protectedBranches,
-            )
-
-        val profileOwnProtectedParams =
-            profileYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
+            SafetyMerger.mergeProtectedBranches(globalYaml.protectedBranches, profileYaml.protectedBranches)
         val profileProtectedParams =
             SafetyMerger.mergeProtectedParams(
                 globalProtectedParams,
-                profileOwnProtectedParams,
+                profileYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() },
             )
-
-        val mergedProfileAliases = LinkedHashMap<String, Map<String, String>>()
-        mergedProfileAliases.putAll(globalYaml.aliases)
-        mergedProfileAliases.putAll(profileYaml.aliases)
-        if (overlayYaml != null) {
-            mergedProfileAliases.putAll(overlayYaml.aliases)
-        }
-
-        val resolvedJobs = LinkedHashMap<String, ResolvedJobConfig>()
-        for ((jobAlias, jobYaml) in profileYaml.jobs) {
-            val jobOverlay = overlayYaml?.jobs?.get(jobAlias)
-            val jobProtectedBranches =
-                SafetyMerger.mergeProtectedBranches(profileProtectedBranches, jobYaml.protectedBranches)
-            val jobOwnProtectedParams =
-                jobYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
-            val jobProtectedParams =
-                SafetyMerger.mergeProtectedParams(profileProtectedParams, jobOwnProtectedParams)
-
-            val mergedParamAliases = LinkedHashMap<String, String>()
-            mergedParamAliases.putAll(jobYaml.paramAliases)
-            if (jobOverlay != null) {
-                mergedParamAliases.putAll(jobOverlay.paramAliases)
-            }
-
-            val mergedJobAliases = LinkedHashMap<String, Map<String, String>>()
-            mergedJobAliases.putAll(jobYaml.aliases)
-            if (jobOverlay != null) {
-                mergedJobAliases.putAll(jobOverlay.aliases)
-            }
-
-            resolvedJobs[jobAlias] =
-                ResolvedJobConfig(
-                    alias = jobAlias,
-                    path = jobYaml.path.trim('/'),
-                    repoMatch = jobYaml.repoMatch?.takeIf { it.isNotBlank() },
-                    triggerable = jobYaml.triggerable,
-                    protectedBranches = jobProtectedBranches,
-                    protectedParams = jobProtectedParams,
-                    paramAliases = mergedParamAliases,
-                    aliases = mergedJobAliases,
+        val (mergedProfileAliases, profileAliasSources) =
+            mergeWithSources(
+                globalYaml.aliases to AliasSource.GLOBAL,
+                profileYaml.aliases to AliasSource.PROFILE,
+                overlayYaml?.aliases.orEmpty() to AliasSource.PROFILE_OVERLAY,
+            )
+        val resolvedJobs =
+            profileYaml.jobs.mapValues { (jobAlias, jobYaml) ->
+                resolveJobConfig(
+                    jobAlias = jobAlias,
+                    jobYaml = jobYaml,
+                    jobOverlay = overlayYaml?.jobs?.get(jobAlias),
+                    profileProtectedBranches = profileProtectedBranches,
+                    profileProtectedParams = profileProtectedParams,
                 )
-        }
-
-        if (profileYaml.requestTimeoutSeconds != null && profileYaml.requestTimeoutSeconds <= 0) {
-            throw UsageException("Profile '$profileName' request_timeout_seconds must be positive")
-        }
-        if (profileYaml.idleTimeoutSeconds != null && profileYaml.idleTimeoutSeconds <= 0) {
-            throw UsageException("Profile '$profileName' idle_timeout_seconds must be positive")
-        }
+            }
 
         return ResolvedProfileConfig(
             name = profileName,
@@ -447,12 +449,96 @@ object ConfigLoader {
             protectedParams = profileProtectedParams,
             aliases = mergedProfileAliases,
             jobs = resolvedJobs,
+            aliasSources = profileAliasSources,
         )
     }
 
-    private fun hasYamlContent(text: String): Boolean =
-        text.lineSequence().any { line ->
-            val trimmed = line.trim()
-            trimmed.isNotEmpty() && !trimmed.startsWith("#")
+    private fun validateProfileInputs(
+        profileName: String,
+        profileYaml: ProfileConfigYaml,
+        overlayYaml: AliasesOverlayYaml?,
+        overlayPath: Path,
+    ) {
+        if (profileYaml.user.isBlank()) {
+            throw UsageException("Profile '$profileName' has a blank 'user' field")
         }
+        if (profileYaml.requestTimeoutSeconds != null && profileYaml.requestTimeoutSeconds <= 0) {
+            throw UsageException("Profile '$profileName' request_timeout_seconds must be positive")
+        }
+        if (profileYaml.idleTimeoutSeconds != null && profileYaml.idleTimeoutSeconds <= 0) {
+            throw UsageException("Profile '$profileName' idle_timeout_seconds must be positive")
+        }
+        for ((jobAlias, jobYaml) in profileYaml.jobs) {
+            IdentifierRules.validateJobAlias(jobAlias)
+            if (jobYaml.path.isBlank()) {
+                throw UsageException("Job '$jobAlias' in profile '$profileName' has a blank 'path'")
+            }
+        }
+        for (overlayJobAlias in overlayYaml?.jobs?.keys.orEmpty()) {
+            if (overlayJobAlias !in profileYaml.jobs) {
+                throw UsageException(
+                    "Unknown job alias '$overlayJobAlias' in '$overlayPath': " +
+                        "must already be defined in 'profiles/$profileName.yaml'",
+                )
+            }
+        }
+    }
+
+    private fun resolveJobConfig(
+        jobAlias: String,
+        jobYaml: JobConfigYaml,
+        jobOverlay: JobAliasesOverlayYaml?,
+        profileProtectedBranches: Set<String>,
+        profileProtectedParams: Map<String, Set<String>>,
+    ): ResolvedJobConfig {
+        val jobProtectedBranches =
+            SafetyMerger.mergeProtectedBranches(profileProtectedBranches, jobYaml.protectedBranches)
+        val jobProtectedParams =
+            SafetyMerger.mergeProtectedParams(
+                profileProtectedParams,
+                jobYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() },
+            )
+        val (mergedParamAliases, paramAliasSources) =
+            mergeWithSources(
+                jobYaml.paramAliases to AliasSource.JOB,
+                jobOverlay?.paramAliases.orEmpty() to AliasSource.JOB_OVERLAY,
+            )
+        val (mergedJobAliases, jobAliasSources) =
+            mergeWithSources(
+                jobYaml.aliases to AliasSource.JOB,
+                jobOverlay?.aliases.orEmpty() to AliasSource.JOB_OVERLAY,
+            )
+        return ResolvedJobConfig(
+            alias = jobAlias,
+            path = jobYaml.path.trim('/'),
+            repoMatch = jobYaml.repoMatch?.takeIf { it.isNotBlank() },
+            triggerable = jobYaml.triggerable,
+            protectedBranches = jobProtectedBranches,
+            protectedParams = jobProtectedParams,
+            paramAliases = mergedParamAliases,
+            aliases = mergedJobAliases,
+            paramAliasSources = paramAliasSources,
+            aliasSources = jobAliasSources,
+        )
+    }
+
+    private fun <V> mergeWithSources(
+        vararg layers: Pair<Map<String, V>, AliasSource>,
+    ): Pair<Map<String, V>, Map<String, AliasSource>> {
+        val values =
+            buildMap {
+                for ((entries, _) in layers) {
+                    putAll(entries)
+                }
+            }
+        val sources =
+            buildMap {
+                for ((entries, source) in layers) {
+                    for (key in entries.keys) {
+                        put(key, source)
+                    }
+                }
+            }
+        return values to sources
+    }
 }

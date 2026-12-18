@@ -31,7 +31,7 @@ class NotFoundException(
     cause: Throwable? = null,
 ) : JksException(ExitCode.NOT_FOUND, message, cause)
 
-class RuntimeJksException(
+open class RuntimeJksException(
     message: String,
     cause: Throwable? = null,
 ) : JksException(ExitCode.RUNTIME_ERROR, message, cause)

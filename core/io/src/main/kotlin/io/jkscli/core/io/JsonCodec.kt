@@ -30,10 +30,26 @@ object JsonCodec {
     ): String {
         val engine = if (pretty) prettyJson else compactJson
         return try {
-            engine.encodeToString(serializer, value)
+            escapeUnicodeLineSeparators(engine.encodeToString(serializer, value))
         } catch (e: SerializationException) {
             throw RuntimeJksException("Failed to encode JSON: ${e.message}", e)
         }
+    }
+
+    // CLI-02: escape U+0085 (NEL), U+2028 (LS), and U+2029 (PS) so no terminal/renderer
+    // (such as Mordant) can rewrite them into unescaped raw newlines inside JSON string literals.
+    private fun escapeUnicodeLineSeparators(raw: String): String {
+        if (raw.none { it == '\u0085' || it == '\u2028' || it == '\u2029' }) return raw
+        val sb = StringBuilder(raw.length + 16)
+        for (ch in raw) {
+            when (ch) {
+                '\u0085' -> sb.append("\\u0085")
+                '\u2028' -> sb.append("\\u2028")
+                '\u2029' -> sb.append("\\u2029")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     fun <T> decode(

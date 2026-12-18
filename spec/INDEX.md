@@ -51,7 +51,7 @@ Every requirement card is cataloged across four independent axes:
 
 ## 6. Verified Technology Stack (Phase 0)
 
-Verified in [spike/stack-gates.md](../spike/stack-gates.md) (macOS arm64 + Linux amd64) and [spike/jenkins-api.md](../spike/jenkins-api.md) (containerized Jenkins `2.580.3` LTS).
+Verified in [spike/stack-gates.md](../spike/stack-gates.md) (macOS arm64; Linux aarch64 in Docker) and [spike/jenkins-api.md](../spike/jenkins-api.md) (containerized Jenkins `2.580.3` LTS). Linux amd64 is verified by CI, not by the spike: the native build-and-verify jobs in `.github/workflows/ci.yml` (`native-linux`) and `.github/workflows/main.yml` (`linux-amd64`).
 
 | Layer | Choice | Notes |
 |---|---|---|

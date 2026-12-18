@@ -4,6 +4,7 @@ import io.jkscli.core.model.ArtifactInfo
 import io.jkscli.core.model.BuildCause
 import io.jkscli.core.model.BuildParameter
 import io.jkscli.core.model.CauseKind
+import io.jkscli.core.model.ChangeRequestInfo
 import io.jkscli.core.model.ParameterDefinition
 import io.jkscli.core.model.QueueItem
 import io.jkscli.core.model.RunId
@@ -116,6 +117,14 @@ internal data class ActionDto(
     val skipCount: Int? = null,
     val totalCount: Int? = null,
     val urlName: String? = null,
+    val objectDisplayName: String? = null,
+    val objectUrl: String? = null,
+)
+
+@Serializable
+internal data class CrumbDto(
+    val crumbRequestField: String = "Jenkins-Crumb",
+    val crumb: String = "",
 )
 
 @Serializable
@@ -157,6 +166,7 @@ internal data class WorkflowRunDto(
         profileName: String,
         jobDisplayName: String,
         child: String? = null,
+        title: String? = null,
     ): RunSummary {
         if (number <= 0) {
             throw io.jkscli.core.model.RuntimeJksException(
@@ -177,6 +187,7 @@ internal data class WorkflowRunDto(
             runId = runId,
             job = jobDisplayName,
             child = child,
+            title = title,
             number = number,
             queueId = queueId,
             status = status,
@@ -366,10 +377,38 @@ internal data class ParameterDefinitionDto(
 }
 
 @Serializable
+internal data class BranchHeadTargetDto(
+    val name: String? = null,
+)
+
+@Serializable
+internal data class BranchHeadOriginDto(
+    @SerialName("_class")
+    val clazz: String? = null,
+)
+
+@Serializable
+internal data class BranchHeadDto(
+    @SerialName("_class")
+    val clazz: String? = null,
+    val id: String? = null,
+    val originName: String? = null,
+    val sourceBranch: String? = null,
+    val target: BranchHeadTargetDto? = null,
+    val origin: BranchHeadOriginDto? = null,
+)
+
+@Serializable
+internal data class BranchDescriptorDto(
+    val head: BranchHeadDto? = null,
+)
+
+@Serializable
 internal data class JobPropertyDto(
     @SerialName("_class")
     val clazz: String? = null,
     val parameterDefinitions: List<ParameterDefinitionDto>? = null,
+    val branch: BranchDescriptorDto? = null,
 )
 
 @Serializable
@@ -381,9 +420,68 @@ internal data class JobDetailsDto(
     val displayName: String? = null,
     val url: String? = null,
     val property: List<JobPropertyDto> = emptyList(),
+    val actions: List<ActionDto> = emptyList(),
     val jobs: List<JobDetailsDto> = emptyList(),
     val builds: List<WorkflowRunDto> = emptyList(),
-)
+) {
+    fun extractChangeRequestInfo(
+        decodedName: String,
+        titleFallback: String?,
+        allowNameFallback: Boolean = true,
+    ): ChangeRequestInfo? {
+        val resolvedTitle =
+            actions.firstNotNullOfOrNull { it.objectDisplayName?.takeIf { s -> s.isNotBlank() } } ?: titleFallback
+        val resolvedUrl = actions.firstNotNullOfOrNull { it.objectUrl?.takeIf { s -> s.isNotBlank() } }
+        val head = property.firstNotNullOfOrNull { it.branch?.head }
+
+        if (head != null) {
+            if (!isChangeRequestHeadClass(head.clazz)) {
+                return null
+            }
+            val source = normalizeBranchRef(head.originName) ?: normalizeBranchRef(head.sourceBranch)
+            val target = normalizeBranchRef(head.target?.name)
+            val crId = head.id?.trim()?.takeIf { it.isNotEmpty() } ?: decodedName
+            // TRIGGER-04: fail closed when origin is absent or unknown; only explicit Default origin is same-repo.
+            val originClass = head.origin?.clazz
+            val isFork =
+                originClass == null ||
+                    originClass.contains("Fork", ignoreCase = true) ||
+                    !originClass.contains("Default", ignoreCase = true)
+            return ChangeRequestInfo(
+                id = crId,
+                sourceBranch = source,
+                targetBranch = target,
+                title = resolvedTitle,
+                url = resolvedUrl,
+                isFork = isFork,
+            )
+        }
+
+        if (allowNameFallback && CHANGE_REQUEST_NAME_REGEX.matches(decodedName)) {
+            return ChangeRequestInfo(
+                id = decodedName,
+                sourceBranch = null,
+                targetBranch = null,
+                title = resolvedTitle,
+                url = resolvedUrl,
+                isFork = false,
+            )
+        }
+        return null
+    }
+}
+
+private val CHANGE_REQUEST_NAME_REGEX = Regex("""^(PR|MR)-\d+$""")
+
+private fun normalizeBranchRef(raw: String?): String? =
+    raw?.trim()?.removePrefix("refs/heads/")?.takeIf { it.isNotEmpty() }
+
+private fun isChangeRequestHeadClass(clazz: String?): Boolean {
+    if (clazz == null) return false
+    return clazz.contains("PullRequestSCMHead", ignoreCase = true) ||
+        clazz.contains("MergeRequestSCMHead", ignoreCase = true) ||
+        clazz.contains("ChangeRequestSCMHead", ignoreCase = true)
+}
 
 private fun JsonElement?.toScalarStringOrNull(): String? =
     when (this) {

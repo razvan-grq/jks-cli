@@ -45,11 +45,22 @@ require_tty_for_protected: true             # default: true; requires TTY for `-
 request_timeout_seconds: 30                 # optional (default: 30s); response header timeout (API-03)
 idle_timeout_seconds: 30                    # optional (default: 30s); per-chunk stream idle timeout (API-03)
 
+protected_branches:                         # optional; union-merged with config.yaml (CONFIG-06)
+  - "staging/*"
+protected_params:                           # optional; union keys, intersected safe_values (CONFIG-06)
+  TARGET_ENV:
+    safe_values: ["NONE", "STAGING"]
+aliases:                                    # optional profile-level parameter bundles
+  quick:
+    RUN_E2E: "false"
+
 jobs:
   service-a:
     path: Platform/CI-Service-A             # required; Jenkins folder/job path (without `/job/` prefixes)
     repo_match: "*/service-a"               # optional; glob matched against normalized git remote URL (CONFIG-04)
     triggerable: true                       # default: true; set false for read/watch-only jobs (TRIGGER-07)
+    protected_branches:                     # optional; union-merged with profile + config.yaml
+      - "prod/*"
     protected_params:
       RELEASE_ARTIFACT:
         safe_values: ["false"]
@@ -86,19 +97,19 @@ jobs:
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** Configuration is split into `config.yaml` (shared defaults), `profiles/<name>.yaml` (instance URL, user, TLS trust, timeouts, jobs, safety rules), and optional `profiles/<name>.aliases.yaml` (agent-editable parameter aliases & bundles). Every YAML file is decoded in strict mode (unknown keys exit `10`). Switching `-P` targets an isolated instance, origin-bound token, aliases, and safety rules.
 - **Done when:** All three documented YAML examples decode strictly without error; multi-profile configs merge global defaults per profile with zero cross-profile leakage; unknown YAML keys exit `10`.
-- **Verified by:** `CoreConfigTest`, `Milestone1CliIntegrationTest`
+- **Verified by:** `CoreConfigTest`, `CliWorkflowIntegrationTest`
 
 ### CONFIG-02 — Profile isolation & warning-skip for malformed unrelated profiles
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
 - **Rule:** Explicit profile selection (`-P <name>`, `<profile>@`, `JKS_PROFILE`) loads only `profiles/<name>.yaml` without reading unrelated profile files. Implicit inference and `profile list` load valid profiles while skipping malformed unrelated profile files with a stderr warning so one broken file never breaks other profiles. Explicitly naming the broken profile (`-P broken`) still fails with exit `10`.
 - **Done when:** With `default_profile: work` and a broken `profiles/broken.yaml`, `profile list` and inferred `run list` warn on stderr and succeed using `work`, while `-P broken` exits `10`.
-- **Verified by:** `CoreConfigTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `CoreConfigTest`, `CliSecurityRegressionTest`
 
 ### CONFIG-03 — Closed schema on `*.aliases.yaml` and `.aliases` profile-name guard
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
 - **Rule:** `profiles/<name>.aliases.yaml` permits only top-level `aliases:` and `jobs:<existing-job-alias>:{ param_aliases, aliases }`. Unknown keys (`url`, `path`, `protected_params`, etc.) or unknown job aliases exit `10`. Profile names ending in `.aliases` (case-insensitive) are rejected everywhere profile names are validated so `auth login -P work.aliases` can never overwrite `work`'s aliases file. Where an alias appears in both `profiles/<name>.yaml` and `<name>.aliases.yaml`, `<name>.aliases.yaml` wins.
 - **Done when:** Invalid keys/jobs in `*.aliases.yaml` exit `10`; `auth login -P work.aliases` exits `10` without touching disk.
-- **Verified by:** `CoreConfigTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `CoreConfigTest`, `CliSecurityRegressionTest`
 
 ### CONFIG-04 — Git repository context inference
 - **Axes:** `contract` | `0.1` | `should` | `verified-test`
@@ -109,13 +120,13 @@ jobs:
   4. **Branch:** explicit target/flag → local branch (`git branch --show-current`; detached `HEAD` fails with exit `10` asking for `-b`). Never auto-follows `@{u}`; prints a one-line stderr warning if `@{u}` differs (`--upstream` opts in).
   Ambiguous `repo_match` (>1 profile or >1 job) or conflicting positional target + `-j`/`-b` exits `10`.
 - **Done when:** Remote normalization, `repo_match` inference, ambiguity exit `10`, detached HEAD exit `10`, and `@{u}` mismatch warning all pass tests.
-- **Verified by:** `GitContextResolverTest`, `CoreConfigTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `GitContextResolverTest`, `CoreConfigTest`, `CliSecurityRegressionTest`
 
 ### CONFIG-05 — `profile list` and safe comment-preserving `profile use`
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** `jks profile list` lists valid profiles, job counts, and active default (skipping broken profiles with warnings per `CONFIG-02`). `jks profile use <name>` validates `<name>` in isolation and edits only a top-level `default_profile:` line in `config.yaml` (never indented nested keys), quotes the value (`"<name>"`) so YAML keywords/symbols like `null` or `-` stay strings, preserves inline comments and CRLF/LF line endings, and inserts new keys below leading `---` markers and directives.
 - **Done when:** `profile use` preserves comments, inline comments, CRLF, nested `default_profile` keys, leading `---` document markers, and special names (`null`, `-`).
-- **Verified by:** `CoreConfigTest`, `Milestone1CliIntegrationTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `CoreConfigTest`, `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`
 
 ### CONFIG-06 — Union-additive & safe-value-intersected safety merging
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`

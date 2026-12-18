@@ -1,4 +1,6 @@
-package io.jkscli.jenkins
+package io.jkscli.jenkins.regression
+
+import io.jkscli.jenkins.*
 
 import io.jkscli.core.io.AtomicFileWriter
 import io.jkscli.core.io.FileIo
@@ -13,6 +15,7 @@ import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.fixtures.givenJenkins
 import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -34,7 +37,7 @@ import kotlin.test.assertTrue
 /**
  * Permanent asserting regression tests for `:jenkins` & `:core:io` security, streaming, and archive invariants.
  */
-class AdversarialJenkinsRegressionTest {
+class JenkinsSecurityRegressionTest {
     @Test
     @Spec("IO-02", "IO-03")
     fun `SafePathResolver enforces dot-git everywhere, allows legal POSIX names on POSIX, and enforces Windows rules when windowsSafe=true`(
@@ -77,7 +80,7 @@ class AdversarialJenkinsRegressionTest {
     @Spec("AUTH-03")
     fun `redirect chain permanently strips Authorization after leaving bound origin and blocks non-read redirects`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ) = runBlocking(Dispatchers.IO) {
         val mock =
             givenJenkins("https://jenkins.example.com") {
                 job("Platform/CI-Service-A") {
@@ -123,7 +126,7 @@ class AdversarialJenkinsRegressionTest {
     @Spec("IO-04")
     fun `archiver skips active detached downstream while preserving parent archive and metadata`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ) = runBlocking(Dispatchers.IO) {
         val mock =
             givenJenkins("https://jenkins.example.com") {
                 job("Platform/CI-Service-A") {
@@ -164,7 +167,7 @@ class AdversarialJenkinsRegressionTest {
     @Spec("IO-04")
     fun `run save refuses non-empty foreign folder, never follows symlinks when cleaning, and clears metadata on failed re-save`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ) = runBlocking(Dispatchers.IO) {
         val mock =
             givenJenkins("https://jenkins.example.com") {
                 job("Platform/CI-Service-A") {
@@ -266,7 +269,7 @@ class AdversarialJenkinsRegressionTest {
     @Spec("IO-02", "IO-04")
     fun `run save skips unsafe artifact paths with metadata record instead of aborting the archive`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ) = runBlocking(Dispatchers.IO) {
         val mock =
             givenJenkins("https://jenkins.example.com") {
                 job("Platform/CI-Service-A") {
@@ -296,7 +299,7 @@ class AdversarialJenkinsRegressionTest {
 
     @Test
     @Spec("API-03")
-    fun `header timeout aborts stalled server while steady streaming beyond requestTimeout succeeds and mid-body stall aborts`() = runBlocking {
+    fun `header timeout aborts stalled server while steady streaming beyond requestTimeout succeeds and mid-body stall aborts`() = runBlocking(Dispatchers.IO) {
         // 1. Stalled server (never sends headers) aborts after requestTimeoutMillis
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val port = server.localPort
@@ -408,7 +411,7 @@ class AdversarialJenkinsRegressionTest {
     @Spec("IO-01")
     fun `RunArchiver preserves non-UTF8 bytes verbatim in console txt`(
         @TempDir tempDir: Path,
-    ) = runBlocking {
+    ) = runBlocking(Dispatchers.IO) {
         val rawConsole = byteArrayOf(0x41, 0x1B, 0x5B, 0x33, 0x31, 0x6D, 0x09, 0xFF.toByte(), 0xFE.toByte(), 0x0A)
         val mock =
             givenJenkins("https://jenkins.example.com") {

@@ -45,7 +45,7 @@ data class Origin(
                 throw UsageException("Unsupported URL scheme '$scheme' in '$rawUrl' (expected https or http)")
             }
             if (!uri.rawUserInfo.isNullOrEmpty()) {
-                throw UsageException("URL '$rawUrl' must not contain embedded credentials")
+                throw UsageException("URL must not contain embedded credentials")
             }
             val host =
                 uri.host?.lowercase()?.takeIf { it.isNotBlank() }

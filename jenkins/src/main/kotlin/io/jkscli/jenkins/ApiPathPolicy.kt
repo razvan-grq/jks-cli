@@ -3,8 +3,9 @@ package io.jkscli.jenkins
 import io.jkscli.core.model.JenkinsPathEncoder
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
+import io.jkscli.core.text.AsciiTables
+import io.jkscli.core.text.PathNormalizer
+import io.jkscli.core.text.PercentCodec
 
 /**
  * Enforces `API-01`, `API-02`, and `AUTH-03` structural whole-path allowlist and configured-job scoping
@@ -20,11 +21,12 @@ import java.nio.charset.StandardCharsets
  *   `/view/<name>/job/...` matching the same strict read-only endpoint grammar.
  *
  * Explicitly rejects `;` matrix parameters (raw or percent-encoded), full URLs, `//`, `\`,
- * `.`/`..` traversal, `/build*`, `/doDelete`, `/disable`, `/stop`, `/polling`, and arbitrary paths.
+ * `.`/`..` traversal (raw, once- or twice-decoded), `%2F` encoded separators, `/build*`, `/doDelete`,
+ * `/disable`, `/stop`, `/polling`, and arbitrary paths. A twice-encoded `%252F` inside a segment is
+ * allowed because it is how Jenkins names multibranch children (`feature%252Fx`, `NAMING-02`).
  */
 @Spec("API-01", "API-02", "AUTH-03")
 object ApiPathPolicy {
-    private val DIGITS_REGEX = Regex("""^[0-9]+$""")
     private val BUILD_PERMALINKS =
         setOf(
             "lastBuild",
@@ -35,24 +37,18 @@ object ApiPathPolicy {
             "lastUnsuccessfulBuild",
         )
 
-    private val SCOPED_ROOT_READ_REGEX =
-        Regex("""^/(?:whoAmI(?:/api/(?:json|xml))?|queue/item/[0-9]+/api/(?:json|xml))$""")
-
-    private val UNRESTRICTED_ROOT_READ_REGEX =
-        Regex("""^/(?:api/(?:json|xml)|queue/api/(?:json|xml))$""")
-
     fun validateAndNormalize(
         rawPath: String,
         configuredJobPaths: Collection<String>,
         allowUnrestrictedApi: Boolean,
     ): String {
-        val normalized = validateRawCharactersAndSegments(rawPath)
+        val (normalized, segments) = validateRawCharactersAndSegments(rawPath)
 
-        if (SCOPED_ROOT_READ_REGEX.matches(normalized)) {
+        if (isScopedRootRead(segments)) {
             return normalized
         }
 
-        if (UNRESTRICTED_ROOT_READ_REGEX.matches(normalized)) {
+        if (isUnrestrictedRootRead(segments)) {
             if (!allowUnrestrictedApi) {
                 throw UsageException(
                     "API path '$normalized' is refused in scoped mode (API-02: root listings can expose unlisted jobs). " +
@@ -62,7 +58,6 @@ object ApiPathPolicy {
             return normalized
         }
 
-        val segments = normalized.split('/').filter { it.isNotEmpty() }
         val jobSegments = parseAndValidateJobReadPath(segments, rawPath, allowUnrestrictedApi)
 
         if (!allowUnrestrictedApi) {
@@ -71,6 +66,30 @@ object ApiPathPolicy {
 
         return normalized
     }
+
+    private fun isScopedRootRead(segments: List<String>): Boolean =
+        when (segments.size) {
+            1 -> segments[0] == "whoAmI"
+            3 -> segments[0] == "whoAmI" && isApiFormat(segments[1], segments[2])
+            5 ->
+                segments[0] == "queue" &&
+                    segments[1] == "item" &&
+                    AsciiTables.isAsciiDigits(segments[2]) &&
+                    isApiFormat(segments[3], segments[4])
+            else -> false
+        }
+
+    private fun isUnrestrictedRootRead(segments: List<String>): Boolean =
+        when (segments.size) {
+            2 -> isApiFormat(segments[0], segments[1])
+            3 -> segments[0] == "queue" && isApiFormat(segments[1], segments[2])
+            else -> false
+        }
+
+    private fun isApiFormat(
+        first: String,
+        second: String,
+    ): Boolean = first == "api" && (second == "json" || second == "xml")
 
     /**
      * Validates a redirect target that lands back on the bound Jenkins origin (`AUTH-03`).
@@ -88,7 +107,7 @@ object ApiPathPolicy {
             false
         }
 
-    private fun validateRawCharactersAndSegments(rawPath: String): String {
+    private fun validateRawCharactersAndSegments(rawPath: String): Pair<String, List<String>> {
         val trimmed = rawPath.trim()
         if (trimmed.isEmpty()) {
             throw UsageException("API path cannot be empty")
@@ -102,32 +121,78 @@ object ApiPathPolicy {
         if ('?' in trimmed || '#' in trimmed) {
             throw UsageException("API path '$rawPath' must not contain '?' or '#'; pass query parameters via --query k=v")
         }
-        if (trimmed.any { it.isWhitespace() || it.code < 0x20 }) {
+        if (hasIllegalWhitespaceOrControl(trimmed)) {
             throw UsageException("API path '$rawPath' contains illegal whitespace or control characters")
         }
 
         val normalized = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
-        val segments = normalized.split('/').filter { it.isNotEmpty() }
+        val segments = ArrayList<String>(8)
+        PathNormalizer.forEachSegment(normalized) { start, end ->
+            val segment = normalized.substring(start, end)
+            validateSegment(segment, rawPath)
+            segments.add(segment)
+        }
         if (segments.isEmpty()) {
             throw UsageException("API path '$rawPath' is not an allowlisted read endpoint")
         }
-
-        for (segment in segments) {
-            val decodedOnce = safeDecode(segment)
-            val decodedTwice = safeDecode(decodedOnce)
-            for (candidate in listOf(segment, decodedOnce, decodedTwice)) {
-                if (candidate == "." || candidate == ".." || '/' in candidate || '\\' in candidate) {
-                    throw UsageException("Refusing path traversal or encoded separator in API path '$rawPath'")
-                }
-                if (';' in candidate) {
-                    throw UsageException(
-                        "Refusing matrix path parameter ';' in API path '$rawPath' (API-01)",
-                    )
-                }
-            }
-        }
-        return normalized
+        return normalized to segments
     }
+
+    private fun hasIllegalWhitespaceOrControl(value: String): Boolean {
+        for (i in 0 until value.length) {
+            val ch = value[i]
+            if (ch.code < 0x20 || ch.isWhitespace()) return true
+        }
+        return false
+    }
+
+    /**
+     * API-01: checks one `/`-delimited segment raw, decoded once, and decoded twice.
+     *
+     * - No form may be `.`/`..` (`%2e%2e`, `%252E%252E`), contain `\`, or contain `;` (matrix parameter).
+     * - Neither the raw nor the once-decoded form may contain `/` (`%2F`, `..%2F..%2Fbuild`).
+     * - A `/` that only appears after the second decode (`%252F`) is how Jenkins names multibranch
+     *   children (`feature%252Fx`, `NAMING-02`) and is allowed, provided no `/`-separated component of
+     *   the twice-decoded form is empty, `.`, or `..` (`x%252F..%252Fbuild` is refused).
+     */
+    private fun validateSegment(
+        segment: String,
+        rawPath: String,
+    ) {
+        val decodedOnce = PercentCodec.decodePreservingPlus(segment)
+        val decodedTwice = PercentCodec.decodePreservingPlus(decodedOnce)
+        when {
+            hasDotOrBackslash(segment) || hasDotOrBackslash(decodedOnce) || hasDotOrBackslash(decodedTwice) ->
+                throw UsageException("Refusing path traversal in API path '$rawPath' (API-01)")
+            ';' in segment || ';' in decodedOnce || ';' in decodedTwice ->
+                throw UsageException("Refusing matrix path parameter ';' in API path '$rawPath' (API-01)")
+            '/' in segment || '/' in decodedOnce ->
+                throw UsageException("Refusing encoded path separator '%2F' in API path '$rawPath' (API-01)")
+            '/' in decodedTwice && hasUnsafeSlashComponent(decodedTwice) ->
+                throw UsageException(
+                    "Refusing path traversal in double-encoded segment '$segment' of API path '$rawPath' (API-01)",
+                )
+        }
+    }
+
+    private fun hasDotOrBackslash(value: String): Boolean = isDotSegment(value) || '\\' in value
+
+    private fun hasUnsafeSlashComponent(value: String): Boolean {
+        var start = 0
+        val len = value.length
+        while (true) {
+            val slash = value.indexOf('/', start)
+            val end = if (slash == -1) len else slash
+            val segLen = end - start
+            if (segLen == 0) return true
+            if (segLen == 1 && value[start] == '.') return true
+            if (segLen == 2 && value[start] == '.' && value[start + 1] == '.') return true
+            if (slash == -1) return false
+            start = slash + 1
+        }
+    }
+
+    private fun isDotSegment(value: String): Boolean = value == "." || value == ".."
 
     /**
      * Parses a strict structural job read path:
@@ -182,7 +247,7 @@ object ApiPathPolicy {
         if (suffix.isEmpty()) return false
 
         // Job-level metadata: `/api/json` or `/api/xml`
-        if (suffix == listOf("api", "json") || suffix == listOf("api", "xml")) {
+        if (suffix.size == 2 && isApiFormat(suffix[0], suffix[1])) {
             return true
         }
 
@@ -195,25 +260,26 @@ object ApiPathPolicy {
     }
 
     private fun isBuildRef(segment: String): Boolean =
-        DIGITS_REGEX.matches(segment) || segment in BUILD_PERMALINKS
+        AsciiTables.isAsciiDigits(segment) || segment in BUILD_PERMALINKS
 
     private fun isValidBuildEndpoint(rest: List<String>): Boolean =
-        when {
-            rest == listOf("api", "json") || rest == listOf("api", "xml") -> true
-            rest == listOf("consoleText") || rest == listOf("timestamps") -> true
-            rest == listOf("wfapi") || rest == listOf("wfapi", "describe") || rest == listOf("wfapi", "artifacts") -> true
-            rest.size == 5 &&
-                rest[0] == "execution" &&
-                rest[1] == "node" &&
-                DIGITS_REGEX.matches(rest[2]) &&
-                rest[3] == "wfapi" &&
-                (rest[4] == "describe" || rest[4] == "log") -> true
-            rest == listOf("logText", "progressiveText") || rest == listOf("logText", "progressiveHtml") -> true
-            rest == listOf("testReport") ||
-                rest == listOf("testReport", "api", "json") ||
-                rest == listOf("testReport", "api", "xml") -> true
-            rest.size >= 2 && rest[0] == "artifact" -> true
-            else -> false
+        when (rest.size) {
+            1 -> rest[0] == "consoleText" || rest[0] == "timestamps" || rest[0] == "wfapi" || rest[0] == "testReport"
+            2 ->
+                isApiFormat(rest[0], rest[1]) ||
+                    (rest[0] == "wfapi" && (rest[1] == "describe" || rest[1] == "artifacts")) ||
+                    (rest[0] == "logText" && (rest[1] == "progressiveText" || rest[1] == "progressiveHtml")) ||
+                    rest[0] == "artifact"
+            3 -> (rest[0] == "testReport" && isApiFormat(rest[1], rest[2])) || rest[0] == "artifact"
+            5 ->
+                (
+                    rest[0] == "execution" &&
+                        rest[1] == "node" &&
+                        AsciiTables.isAsciiDigits(rest[2]) &&
+                        rest[3] == "wfapi" &&
+                        (rest[4] == "describe" || rest[4] == "log")
+                ) || rest[0] == "artifact"
+            else -> rest.size >= 2 && rest[0] == "artifact"
         }
 
     private fun enforceConfiguredJobScope(
@@ -239,11 +305,4 @@ object ApiPathPolicy {
             )
         }
     }
-
-    private fun safeDecode(segment: String): String =
-        try {
-            URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
-            segment
-        }
 }

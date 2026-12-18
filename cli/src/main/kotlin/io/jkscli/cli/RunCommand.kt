@@ -45,11 +45,12 @@ class RunCommand : NoOpCliktCommand(name = "run") {
             RunArtifactsCommand(),
             RunDownloadCommand(),
             RunSaveCommand(),
+            RunStartCommand(),
         )
     }
 }
 
-@Spec("COMMANDS-01", "COMMANDS-07")
+@Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-07", "CLI-06", "CLI-07")
 class RunListCommand : JksSubcommand(name = "list") {
     private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
     private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
@@ -81,7 +82,7 @@ class RunListCommand : JksSubcommand(name = "list") {
                 }
             }
 
-        renderRuns(ctx, profile.name, runs)
+        renderRuns(ctx, profile, runs)
     }
 
     private fun validateFlags() {
@@ -134,8 +135,8 @@ class RunListCommand : JksSubcommand(name = "list") {
         resolvedJob: ResolvedJobTarget?,
         gitContext: GitContext?,
     ): List<RunSummary> {
-        val all =
-            RunDiscovery.collectAllConfiguredRuns(
+        val snapshot =
+            RunDiscovery.collectAllConfiguredSnapshot(
                 client = client,
                 profile = profile,
                 buildsPerJob = limit,
@@ -143,10 +144,11 @@ class RunListCommand : JksSubcommand(name = "list") {
             )
         val inferredBranch = branchFlag ?: gitContext?.localBranch
         return RunDiscovery.filterMine(
-            allRuns = all,
+            allRuns = snapshot.runs,
             profile = profile,
             targetJobDisplayName = resolvedJob?.displayName,
             targetBranch = inferredBranch,
+            changeRequestChildrenByJobAndBranch = snapshot.changeRequestChildrenByJobAndBranch,
         )
     }
 
@@ -189,32 +191,71 @@ class RunListCommand : JksSubcommand(name = "list") {
 
     private fun renderRuns(
         ctx: CliContext,
-        profileName: String,
+        profile: ResolvedProfileConfig,
         runs: List<RunSummary>,
     ) {
         when {
             ctx.global.json ->
-                echo(JsonCodec.encode(RunListJson.serializer(), RunListJson(profile = profileName, runs = runs)))
+                echoMachine(JsonCodec.encode(RunListJson.serializer(), RunListJson(profile = profile.name, runs = runs)))
 
-            ctx.global.quiet -> runs.forEach { echo(it.runId) }
+            ctx.global.quiet -> runs.forEach { echoMachine(it.runId) }
 
-            runs.isEmpty() -> echo("No runs found.")
+            runs.isEmpty() -> {
+                // COMMANDS-02: bare `run list` on a profile with no configured `jobs:` prints an actionable hint.
+                if (profile.jobs.isEmpty() && jobFlag == null) {
+                    echo(
+                        "No runs found. Profile '${profile.name}' has no configured jobs — " +
+                            "try '-j <jenkins-path> --all', run 'jks job list', or configure 'jobs:' in profiles/${profile.name}.yaml.",
+                    )
+                } else {
+                    echo("No runs found.")
+                }
+            }
 
-            else -> runs.forEach { echo(formatRunRow(it)) }
+            else -> renderHumanTable(ctx, runs)
         }
     }
 
-    private fun formatRunRow(run: RunSummary): String {
-        val dur = DurationParser.formatMillis(run.durationMillis)
-        val cause = formatShortCause(run)
-        val ds =
-            if (run.downstream.isNotEmpty()) {
-                "  downstream=[${run.downstream.joinToString(", ") { "${it.runId}:${it.status.wireName}" }}]"
-            } else {
-                ""
+    private fun renderHumanTable(
+        ctx: CliContext,
+        runs: List<RunSummary>,
+    ) {
+        val hasTitle = runs.any { !it.title.isNullOrBlank() }
+        val hasDownstream = runs.any { it.downstream.isNotEmpty() }
+        val columns =
+            buildList {
+                add(TableColumn("RUN"))
+                add(TableColumn("STATUS"))
+                add(TableColumn("DURATION"))
+                add(TableColumn("CAUSE", truncatable = !hasTitle))
+                if (hasTitle) add(TableColumn("TITLE", truncatable = true))
+                if (hasDownstream) add(TableColumn("DOWNSTREAM"))
             }
-        return "${run.runId}\t${run.status.wireName}\t$dur\t$cause$ds"
+        val rows = runs.map { toRunRow(it, hasTitle, hasDownstream) }
+        echoStyled(ctx.tableFormatter().render(columns, rows))
     }
+
+    private fun toRunRow(
+        run: RunSummary,
+        hasTitle: Boolean,
+        hasDownstream: Boolean,
+    ): List<TableCell> =
+        buildList {
+            add(TableCell(run.runId))
+            add(TableCell(run.status.wireName, CellStyle.forRunStatus(run.status)))
+            add(TableCell(DurationParser.formatMillis(run.durationMillis)))
+            add(TableCell(formatShortCause(run)))
+            if (hasTitle) add(TableCell(run.title ?: "-"))
+            if (hasDownstream) {
+                val ds =
+                    if (run.downstream.isNotEmpty()) {
+                        run.downstream.joinToString(", ") { "${it.runId}:${it.status.wireName}" }
+                    } else {
+                        "-"
+                    }
+                add(TableCell(ds, CellStyle.MUTED))
+            }
+        }
 
     private fun formatShortCause(run: RunSummary): String {
         val first = run.causes.firstOrNull() ?: return "-"
@@ -226,7 +267,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 }
 
-@Spec("COMMANDS-04", "COMMANDS-03", "COMMANDS-05", "COMMANDS-07")
+@Spec("COMMANDS-04", "COMMANDS-03", "COMMANDS-05", "COMMANDS-07", "CLI-06")
 class RunViewCommand : JksSubcommand(name = "view") {
     private val runArg by argument(name = "run", help = "$RUN_ID_ARG_HELP (e.g. service-a:main#14 or service-a#q7)")
 
@@ -351,21 +392,22 @@ class RunViewCommand : JksSubcommand(name = "view") {
         view: RunViewJson,
     ) {
         when {
-            ctx.global.json -> echo(JsonCodec.encode(RunViewJson.serializer(), view))
-            ctx.global.quiet -> echo("${view.runId} ${view.status.wireName}")
+            ctx.global.json -> echoMachine(JsonCodec.encode(RunViewJson.serializer(), view))
+            ctx.global.quiet -> echoMachine("${view.runId} ${view.status.wireName}")
             else -> renderHumanView(view)
         }
     }
 
     private fun renderHumanView(view: RunViewJson) {
-        echo("Run:      ${view.runId} (profile: ${view.profile})")
+        val clean = TerminalSanitizer::sanitizeCell
+        echo("Run:      ${clean(view.runId)} (profile: ${clean(view.profile)})")
         echo("Status:   ${view.status.wireName}")
-        view.url?.let { echo("URL:      $it") }
+        view.url?.let { echo("URL:      ${clean(it)}") }
         view.durationMillis?.let { echo("Duration: ${DurationParser.formatMillis(it)}") }
         view.totalNodeWaitMillis?.let { echo("NodeWait: ${DurationParser.formatMillis(it)}") }
 
         view.queueItem?.let { q ->
-            q.why?.let { echo("QueueWhy: $it") }
+            q.why?.let { echo("QueueWhy: ${clean(it)}") }
             q.executableNumber?.let { echo("Assigned: #$it") }
             if (q.cancelled) echo("Cancelled: true")
         }
@@ -374,7 +416,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
             echo("Stages:")
             view.stages.forEach { st ->
                 val waitText = st.nodeWaitMillis?.let { " (wait ${DurationParser.formatMillis(it)})" } ?: ""
-                echo("  - ${st.name}: ${st.status} (${DurationParser.formatMillis(st.durationMillis)})$waitText")
+                echo("  - ${clean(st.name)}: ${clean(st.status)} (${DurationParser.formatMillis(st.durationMillis)})$waitText")
             }
         }
 
@@ -384,7 +426,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
 
         if (view.downstream.isNotEmpty()) {
             echo("Downstream:")
-            view.downstream.forEach { ds -> echo("  - ${ds.runId}: ${ds.status.wireName}") }
+            view.downstream.forEach { ds -> echo("  - ${clean(ds.runId)}: ${ds.status.wireName}") }
         }
     }
 }

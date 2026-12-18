@@ -90,9 +90,9 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         // AUTH-05: persist newly created profile + default only AFTER authentication succeeds.
         if (pendingProfileYaml != null) {
             ConfigLoader.saveProfile(configDir, profileName, pendingProfileYaml)
-            if (existingProfileNames.isEmpty()) {
-                ConfigLoader.setDefaultProfile(configDir, profileName)
-            }
+        }
+        if (ConfigLoader.readDefaultProfile(configDir) == null) {
+            ConfigLoader.setDefaultProfile(configDir, profileName)
         }
         store.save(profileName, Credential(origin = resolvedProfile.origin, token = token))
 
@@ -106,10 +106,10 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
                         resolvedUser = whoAmI.name,
                         authenticated = true,
                     )
-                echo(JsonCodec.encode(AuthStatusJson.serializer(), payload))
+                echoMachine(JsonCodec.encode(AuthStatusJson.serializer(), payload))
             }
 
-            ctx.global.quiet -> echo(profileName)
+            ctx.global.quiet -> echoMachine(profileName)
 
             else -> {
                 echo("Logged in as '${whoAmI.name}' on profile '$profileName' (${resolvedProfile.url}).")
@@ -162,7 +162,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
                 allowUnlistedJobs = false,
                 allowUnrestrictedApi = false,
                 allowInsecureLocalhost = false,
-                requireTtyForProtected = false,
+                requireTtyForProtected = true,
                 protectedBranches = emptySet(),
                 protectedParams = emptyMap(),
                 aliases = emptyMap(),
@@ -197,10 +197,10 @@ class AuthStatusCommand : JksSubcommand(name = "status") {
                         resolvedUser = whoAmI.name,
                         authenticated = whoAmI.authenticated,
                     )
-                echo(JsonCodec.encode(AuthStatusJson.serializer(), payload))
+                echoMachine(JsonCodec.encode(AuthStatusJson.serializer(), payload))
             }
 
-            ctx.global.quiet -> echo("${profile.name} ${whoAmI.name}")
+            ctx.global.quiet -> echoMachine("${profile.name} ${whoAmI.name}")
 
             else -> {
                 echo("Profile:       ${profile.name}")
@@ -224,9 +224,9 @@ class AuthLogoutCommand : JksSubcommand(name = "logout") {
 
         when {
             ctx.global.json ->
-                echo(JsonCodec.encode(AuthLogoutJson.serializer(), AuthLogoutJson(profile = profileName, removed = removed)))
+                echoMachine(JsonCodec.encode(AuthLogoutJson.serializer(), AuthLogoutJson(profile = profileName, removed = removed)))
 
-            ctx.global.quiet -> echo(profileName)
+            ctx.global.quiet -> echoMachine(profileName)
 
             removed -> echo("Removed stored token for profile '$profileName'.")
 

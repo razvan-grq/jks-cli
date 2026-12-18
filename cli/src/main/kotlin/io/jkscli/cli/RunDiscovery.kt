@@ -12,54 +12,76 @@ import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.text.PercentCodec
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
+import io.jkscli.jenkins.JobChildSummary
+import io.jkscli.jenkins.JobTreeItem
 import java.net.URI
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 
 internal data class DiscoveredDownstream(
     val ref: DownstreamRunRef,
     val archiveTarget: ArchiveTarget,
 )
 
+internal data class ConfiguredRunsSnapshot(
+    val runs: List<RunSummary>,
+    val changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
+)
+
 /**
- * Shared discovery engine for `run list`, `run view`, `run watch`, `run log --downstream`, and `run save`:
+ * Shared discovery engine for `run list`, `run view`, `run watch`, `run log --downstream`, `run save`, and `run start`:
  * - Collects builds + queued items across configured jobs using batched `tree=` calls (`API-03`).
- * - Implements the `--mine` union (`COMMANDS-01`: `UserIdCause` ∪ target branch ∪ upstream-linked downstream).
+ * - Implements the `--mine` union (`COMMANDS-01`, `COMMANDS-02`: `UserIdCause` ∪ target branch ∪ associated MR/PR ∪ downstream).
  * - Links downstream runs across standalone and multibranch upstream projects.
  */
-@Spec("COMMANDS-01", "COMMANDS-03", "COMMANDS-07", "API-03")
+@Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-03", "COMMANDS-07", "API-03", "TRIGGER-04")
 internal object RunDiscovery {
+    suspend fun collectAllConfiguredSnapshot(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        buildsPerJob: Int = 10,
+        includeQueue: Boolean = true,
+        onWarning: ((String) -> Unit)? = null,
+    ): ConfiguredRunsSnapshot {
+        val byId = LinkedHashMap<String, RunSummary>()
+        val crIndex = LinkedHashMap<Pair<String, String>, MutableSet<String>>()
+        for (job in profile.jobs.values) {
+            val tree =
+                fetchTreeOrNull(
+                    client = client,
+                    jenkinsPath = job.path,
+                    buildsPerJob = buildsPerJob,
+                    profile = profile,
+                    jobAliasResolver = profile::aliasForJobPath,
+                    allowNotFound = true,
+                    onNotFoundWarning = {
+                        onWarning?.invoke(
+                            "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
+                                "verify 'path' in profile '${profile.name}'.",
+                        )
+                    },
+                ) ?: continue
+            (tree.builds + tree.children.flatMap { it.builds }).forEach { byId.putIfAbsent(it.runId, it) }
+            indexChangeRequests(tree, job.alias, crIndex)
+        }
+        if (includeQueue) {
+            collectActiveQueueRuns(client, profile).forEach { byId.putIfAbsent(it.runId, it) }
+        }
+        return ConfiguredRunsSnapshot(
+            runs = attachDownstreamRefs(byId.values.toList(), profile),
+            changeRequestChildrenByJobAndBranch = crIndex,
+        )
+    }
+
     suspend fun collectAllConfiguredRuns(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         buildsPerJob: Int = 10,
         includeQueue: Boolean = true,
         onWarning: ((String) -> Unit)? = null,
-    ): List<RunSummary> {
-        val byId = LinkedHashMap<String, RunSummary>()
-        for (job in profile.jobs.values) {
-            fetchTreeBuildsOrEmpty(
-                client = client,
-                jenkinsPath = job.path,
-                buildsPerJob = buildsPerJob,
-                profile = profile,
-                jobAliasResolver = profile::aliasForJobPath,
-                allowNotFound = true,
-                onNotFoundWarning = {
-                    onWarning?.invoke(
-                        "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
-                            "verify 'path' in profile '${profile.name}'.",
-                    )
-                },
-            ).forEach { byId.putIfAbsent(it.runId, it) }
-        }
-        if (includeQueue) {
-            collectActiveQueueRuns(client, profile).forEach { byId.putIfAbsent(it.runId, it) }
-        }
-        return attachDownstreamRefs(byId.values.toList(), profile)
-    }
+    ): List<RunSummary> =
+        collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, onWarning).runs
 
     suspend fun collectRunsForJob(
         client: JenkinsClient,
@@ -71,8 +93,8 @@ internal object RunDiscovery {
         includeQueue: Boolean = true,
         allowNotFound: Boolean = false,
     ): List<RunSummary> {
-        val runs =
-            fetchJobOrBranchBuilds(
+        val (fetchedRuns, matchedChildren) =
+            fetchJobOrBranchBuildsWithChangeRequests(
                 client = client,
                 profile = profile,
                 jenkinsJobPath = jenkinsJobPath,
@@ -80,13 +102,14 @@ internal object RunDiscovery {
                 branch = branch,
                 limit = limit,
                 allowNotFound = allowNotFound,
-            ).toMutableList()
+            )
+        val runs = fetchedRuns.toMutableList()
 
         if (includeQueue) {
             collectActiveQueueRuns(client, profile)
                 .filter { q ->
                     (q.job == jobDisplayName || q.job == jenkinsJobPath) &&
-                        (branch == null || q.child == branch)
+                        (branch == null || q.child in matchedChildren)
                 }
                 .forEach { runs.add(it) }
         }
@@ -99,17 +122,44 @@ internal object RunDiscovery {
         profile: ResolvedProfileConfig,
         targetJobDisplayName: String? = null,
         targetBranch: String? = null,
+        changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
     ): List<RunSummary> {
+        val associatedCrChildren =
+            if (targetJobDisplayName != null && targetBranch != null) {
+                changeRequestChildrenByJobAndBranch[targetJobDisplayName to targetBranch].orEmpty()
+            } else {
+                emptySet()
+            }
         val selectedIds =
             allRuns
-                .filter { isDirectMineRun(it, profile, targetJobDisplayName, targetBranch) }
+                .filter { isDirectMineRun(it, profile, targetJobDisplayName, targetBranch, associatedCrChildren) }
                 .mapTo(LinkedHashSet()) { it.runId }
 
         expandDownstreamClosure(allRuns, selectedIds, profile)
         return allRuns.filter { it.runId in selectedIds }
     }
 
-    private suspend fun fetchTreeBuildsOrEmpty(
+    fun findChangeRequestForBranch(
+        children: List<JobChildSummary>,
+        branch: String,
+    ): JobChildSummary? =
+        children.firstOrNull { child ->
+            val cr = child.changeRequest
+            cr != null && !cr.isFork && cr.sourceBranch == branch
+        }
+
+    private fun indexChangeRequests(
+        tree: JobTreeItem,
+        jobDisplayName: String,
+        target: MutableMap<Pair<String, String>, MutableSet<String>>,
+    ) {
+        for (child in tree.children) {
+            val sourceBranch = child.changeRequest?.sourceBranch ?: continue
+            target.getOrPut(jobDisplayName to sourceBranch) { LinkedHashSet() }.add(child.decodedName)
+        }
+    }
+
+    private suspend fun fetchTreeOrNull(
         client: JenkinsClient,
         jenkinsPath: String,
         buildsPerJob: Int,
@@ -117,26 +167,24 @@ internal object RunDiscovery {
         jobAliasResolver: (String) -> String,
         allowNotFound: Boolean = true,
         onNotFoundWarning: (() -> Unit)? = null,
-    ): List<RunSummary> {
-        val tree =
-            try {
-                client.getJobTree(
-                    jenkinsPath = jenkinsPath,
-                    buildsPerJob = buildsPerJob,
-                    profileName = profile.name,
-                    jobAliasResolver = jobAliasResolver,
-                )
-            } catch (e: NotFoundException) {
-                if (allowNotFound) {
-                    onNotFoundWarning?.invoke()
-                    return emptyList()
-                }
+    ): JobTreeItem? =
+        try {
+            client.getJobTree(
+                jenkinsPath = jenkinsPath,
+                buildsPerJob = buildsPerJob,
+                profileName = profile.name,
+                jobAliasResolver = jobAliasResolver,
+            )
+        } catch (e: NotFoundException) {
+            if (allowNotFound) {
+                onNotFoundWarning?.invoke()
+                null
+            } else {
                 throw e
             }
-        return tree.builds + tree.children.flatMap { it.builds }
-    }
+        }
 
-    private suspend fun fetchJobOrBranchBuilds(
+    private suspend fun fetchJobOrBranchBuildsWithChangeRequests(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         jenkinsJobPath: String,
@@ -144,28 +192,60 @@ internal object RunDiscovery {
         branch: String?,
         limit: Int,
         allowNotFound: Boolean,
-    ): List<RunSummary> {
+    ): Pair<List<RunSummary>, Set<String>> {
+        val aliasResolver: (String) -> String = { path ->
+            if (path == jenkinsJobPath) jobDisplayName else profile.aliasForJobPath(path)
+        }
         if (branch == null) {
-            return fetchTreeBuildsOrEmpty(
+            val tree =
+                fetchTreeOrNull(
+                    client = client,
+                    jenkinsPath = jenkinsJobPath,
+                    buildsPerJob = limit,
+                    profile = profile,
+                    jobAliasResolver = aliasResolver,
+                    allowNotFound = allowNotFound,
+                )
+            val all = if (tree != null) tree.builds + tree.children.flatMap { it.builds } else emptyList()
+            return all to emptySet()
+        }
+
+        // COMMANDS-02: inspect multibranch tree so branch listings include both the branch child
+        // and any associated GitLab/GitHub MR/PR child whose sourceBranch matches `branch`.
+        val tree =
+            fetchTreeOrNull(
                 client = client,
                 jenkinsPath = jenkinsJobPath,
                 buildsPerJob = limit,
                 profile = profile,
-                jobAliasResolver = { path -> if (path == jenkinsJobPath) jobDisplayName else profile.aliasForJobPath(path) },
-                allowNotFound = allowNotFound,
+                jobAliasResolver = aliasResolver,
+                allowNotFound = true,
             )
+        if (tree != null && tree.children.isNotEmpty()) {
+            val matchingChildren =
+                tree.children.filter { child ->
+                    child.decodedName == branch || child.changeRequest?.sourceBranch == branch
+                }
+            if (matchingChildren.isNotEmpty()) {
+                val childNames = matchingChildren.mapTo(LinkedHashSet()) { it.decodedName }
+                childNames.add(branch)
+                return matchingChildren.flatMap { it.builds } to childNames
+            }
         }
-        return try {
-            client.listJobRuns(
-                jenkinsJobPath = jenkinsJobPath,
-                child = branch,
-                limit = limit,
-                profileName = profile.name,
-                jobDisplayName = jobDisplayName,
-            )
-        } catch (e: NotFoundException) {
-            if (allowNotFound) emptyList() else throw e
-        }
+
+        val fallback =
+            try {
+                client.listJobRuns(
+                    jenkinsJobPath = jenkinsJobPath,
+                    child = branch,
+                    limit = limit,
+                    profileName = profile.name,
+                    jobDisplayName = jobDisplayName,
+                )
+            } catch (e: NotFoundException) {
+                if (allowNotFound) emptyList() else throw e
+            }
+        return fallback to setOf(branch)
     }
 
     private suspend fun collectActiveQueueRuns(
@@ -189,6 +269,7 @@ internal object RunDiscovery {
         profile: ResolvedProfileConfig,
         targetJobDisplayName: String?,
         targetBranch: String?,
+        associatedCrChildren: Set<String> = emptySet(),
     ): Boolean {
         val startedByMe =
             run.causes.any { it.kind == CauseKind.USER && it.userId.equals(profile.user, ignoreCase = true) }
@@ -196,7 +277,7 @@ internal object RunDiscovery {
             targetJobDisplayName != null &&
                 targetBranch != null &&
                 run.job == targetJobDisplayName &&
-                run.child == targetBranch
+                (run.child == targetBranch || run.child in associatedCrChildren)
         return startedByMe || onTargetBranch
     }
 
@@ -419,8 +500,8 @@ internal object RunDiscovery {
     }
 
     private fun decodeBranchSegment(rawChild: String): String {
-        val once = safeDecode(rawChild)
-        return safeDecode(once)
+        val once = PercentCodec.decodePreservingPlus(rawChild)
+        return PercentCodec.decodePreservingPlus(once)
     }
 
     private fun isTriggeredBy(
@@ -456,12 +537,5 @@ internal object RunDiscovery {
     }
 
     private fun normalizeUpstreamProject(raw: String): String =
-        safeDecode(raw.trim('/'))
-
-    private fun safeDecode(raw: String): String =
-        try {
-            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
-            raw
-        }
+        PercentCodec.decodePreservingPlus(raw.trim('/'))
 }

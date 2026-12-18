@@ -7,11 +7,11 @@ Jenkins `/checkJobName` (verified on Jenkins `2.580.3` LTS) forbids `:`, `@`, `#
 ### NAMING-01 — Canonical run ID & target grammar
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
 - **Rule:** Profile names and job aliases match `[a-zA-Z0-9._-]+` (excluding `*.aliases` per `CONFIG-03`).
-  - **Target syntax** (`run start`, `job params`): `<job>:<child>`, `<job>`, or `:<child>`. Never splits on `#`; splits on the **first `:`** only.
+  - **Target syntax** (`run start`, `job params`): `[<profile>@]<job>:<child>`, `[<profile>@]<job>`, or `:<child>`. Never splits on `#`; splits on the **first `:`** only, then `@` for optional profile prefix.
   - **Run ID syntax** (`run view/watch/log/params/artifacts/download/save`): `[<profile>@]<job>[:<child>]#<number|q<id>>`. **Strict parse order:** split on **last `#`** first (`<left>` + ref), then **first `:`** (`<profile-and-job>` + decoded `<child>`), then `@` for optional profile prefix.
   - Every run ID printed by `run list` or `run start` (using configured job alias when present) is accepted unchanged by every run command.
 - **Done when:** Round-tripping `service-a:feature/x#14`, `service-a:fix#12#1`, `service-a:rel/1.0+b#1`, `service-a:team/@scope/pkg#1`, `work@service-a#q7` parses unambiguously and fails malformed inputs with exit `10`.
-- **Verified by:** `IdentifiersTest`, `Milestone1CliIntegrationTest`, `spike/jenkins-api.md`
+- **Verified by:** `IdentifiersTest`, `CliWorkflowIntegrationTest`, `spike/jenkins-api.md`
 
 ### NAMING-02 — Multibranch `NameEncoder` encoding & URL decoding
 - **Axes:** `compat` | `0.1` | `must` | `verified-live`

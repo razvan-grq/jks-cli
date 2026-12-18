@@ -16,7 +16,7 @@ class ProfileCommand : NoOpCliktCommand(name = "profile") {
     }
 }
 
-@Spec("CONFIG-05", "CONFIG-02")
+@Spec("CONFIG-05", "CONFIG-02", "CLI-06", "CLI-07")
 class ProfileListCommand : JksSubcommand(name = "list") {
     override fun run() {
         val ctx = effectiveContext()
@@ -34,25 +34,38 @@ class ProfileListCommand : JksSubcommand(name = "list") {
                     )
                 }
 
-        if (ctx.global.json) {
-            val payload = ProfileListJson(defaultProfile = config.defaultProfile, profiles = entries)
-            echo(JsonCodec.encode(ProfileListJson.serializer(), payload))
-            return
-        }
+        when {
+            ctx.global.json -> {
+                val payload = ProfileListJson(defaultProfile = config.defaultProfile, profiles = entries)
+                echoMachine(JsonCodec.encode(ProfileListJson.serializer(), payload))
+            }
 
-        if (ctx.global.quiet) {
-            entries.forEach { echo(it.name) }
-            return
-        }
+            ctx.global.quiet -> entries.forEach { echoMachine(it.name) }
 
-        if (entries.isEmpty()) {
-            echo("No profiles configured in '${config.configDir}'. Run 'jks auth login' to create one.")
-            return
-        }
+            entries.isEmpty() ->
+                echo("No profiles configured in '${config.configDir}'. Run 'jks auth login' to create one.")
 
-        for (entry in entries) {
-            val marker = if (entry.isDefault) "*" else " "
-            echo("$marker ${entry.name}\t${entry.user}\t${entry.url} (${entry.jobCount} jobs)")
+            else -> {
+                val columns =
+                    listOf(
+                        TableColumn("DEFAULT"),
+                        TableColumn("PROFILE"),
+                        TableColumn("USER"),
+                        TableColumn("URL", truncatable = true),
+                        TableColumn("JOBS"),
+                    )
+                val rows =
+                    entries.map { entry ->
+                        listOf(
+                            TableCell(if (entry.isDefault) "*" else "", if (entry.isDefault) CellStyle.SUCCESS else CellStyle.PLAIN),
+                            TableCell(entry.name),
+                            TableCell(entry.user),
+                            TableCell(entry.url),
+                            TableCell(entry.jobCount.toString()),
+                        )
+                    }
+                echoStyled(ctx.tableFormatter().render(columns, rows))
+            }
         }
     }
 }
@@ -67,9 +80,9 @@ class ProfileUseCommand : JksSubcommand(name = "use") {
 
         when {
             ctx.global.json ->
-                echo(JsonCodec.encode(ProfileUseJson.serializer(), ProfileUseJson(defaultProfile = name)))
+                echoMachine(JsonCodec.encode(ProfileUseJson.serializer(), ProfileUseJson(defaultProfile = name)))
 
-            ctx.global.quiet -> echo(name)
+            ctx.global.quiet -> echoMachine(name)
 
             else -> echo("Default profile set to '$name'.")
         }

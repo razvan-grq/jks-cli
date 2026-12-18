@@ -18,25 +18,25 @@
   - `--all`: all branches of the target job, newest first.
   `--mine` and `--all` are mutually exclusive (exit `10`). `--limit` defaults to `20` and is bounded to `1..500` (exit `10` outside range).
 - **Done when:** `--mine` inside a mapped repo includes webhook-triggered branch runs + linked downstream runs; `--limit 100000` exits `10`; live multibranch `--all` and `-b` return exact runs across all 8 branches.
-- **Verified by:** `Milestone1CliIntegrationTest`, `AdversarialCliRegressionTest`, `spike/jenkins-api.md`
+- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `spike/jenkins-api.md`
 
-### COMMANDS-02 — Change-request / MR / PR job inclusion in branch runs
+### COMMANDS-02 — Change-request / MR / PR job inclusion & `name` vs `displayName`
 - **Axes:** `contract` | `0.2` | `must` | `planned`
-- **Rule:** Branch runs (`run list` default and `--mine`) include associated change-request / MR / PR job runs when present in the multibranch project (GitLab Branch Source and GitHub Branch Source). Moves alongside `TRIGGER-04` into `0.2`, gated on real GitLab/GitHub Branch Source metadata verification.
-- **Done when:** Listing runs for a branch with an active MR/PR job shows runs from both the branch job and the MR/PR job.
+- **Rule:** Branch runs (`run list` default and `--mine`) include associated change-request / MR / PR job runs when present in the multibranch project (GitLab Branch Source and GitHub Branch Source). For multibranch child jobs, canonical `runId` uses `decodePathSegment(name)` (e.g. `PR-403` / `MR-403`, or decoded branch name) rather than `displayName` — because Jenkins Branch Source sets `displayName` to the PR/MR title (which often contains `:` and `#` and breaks `runId` round-tripping). When `displayName` differs from decoded `name`, it is carried separately as an optional `title` field/column. Bare `run list` on a profile with no configured `jobs:` prints an actionable hint (`-j <path> --all`, `jks job list`, or profile `jobs:` config).
+- **Done when:** Listing runs for a branch with an active MR/PR job shows runs from both the branch job and the MR/PR job; PR/MR `runId`s round-trip cleanly into `run view`/`run log` while showing PR/MR titles separately; empty-`jobs:` profiles emit a helpful hint.
 - **Verified by:** *(planned for `0.2`)*
 
 ### COMMANDS-03 — Queued run tracking (`#q<id>`) & job-ownership verification
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** Active queued items appear as `queued` (`#q<id>`) and are never confused with the previous completed build. Queue item attribution strips a matching `baseUrl` path prefix when present, or otherwise anchors at the first `/job/` segment — supporting reverse-proxy path prefixes (`/ci/job/...`) while preventing nested folders (`/job/Folder/job/Service`) from matching a shorter root job (`/job/Service`). `run view` and `run watch` verify that the fetched queue item's `task.url` matches the `<job>[:<child>]` named in the run ID (exiting `10` on mismatch). Expired/forgotten queue items (HTTP `404`) exit `14` with a hint to run `jks run list`.
 - **Done when:** Mismatched queue IDs exit `10`; nested-folder queue items do not misattribute; alternate proxy path prefixes match cleanly; expired queue items exit `14` with hint.
-- **Verified by:** `JenkinsClientAndArchiverTest`, `AdversarialCliRegressionTest`, `MultibranchGoldenFixtureTest`
+- **Verified by:** `JenkinsClientAndArchiverTest`, `CliSecurityRegressionTest`, `MultibranchGoldenFixtureTest`
 
 ### COMMANDS-04 — `run view` summary with graceful plugin degradation
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
 - **Rule:** `jks run view <run>` displays status, timestamps, duration, causes, stage summary (`wfapi/describe`), node-wait breakdown (`COMMANDS-05`), test report counts (`testReport/api/json`), and linked downstream runs. Missing optional plugins (`wfapi`, `testReport`, `timestamps` returning HTTP `404`) degrade gracefully (with a stderr warning for missing `wfapi`) without crashing.
 - **Done when:** Installed plugins populate stages/tests/downstream; HTTP `404` on optional plugins degrades cleanly; non-404 errors propagate.
-- **Verified by:** `Milestone1CliIntegrationTest`, `JenkinsClientAndArchiverTest`, `spike/jenkins-api.md`
+- **Verified by:** `CliWorkflowIntegrationTest`, `JenkinsClientAndArchiverTest`, `spike/jenkins-api.md`
 
 ### COMMANDS-05 — Stage node-wait parsing from Timestamper logs
 - **Axes:** `compat` | `0.1` | `should` | `verified-test`
@@ -48,19 +48,19 @@
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** `jks run watch [run] [--save <dir>] [--interval 20s] [--timeout <dur>]` watches one explicit run or (with no arg) all active (`queued`/`running`) runs in `--mine` in a single shared poll loop. There is **no default timeout** (interactive users wait until completion; `SKILL.md` instructs AI agents to pass `--timeout`). Upon completion, `run watch` reports discovered downstream runs and their results (detached fire-and-forget downstream runs are reported as discovered and never awaited forever), and saves immediately if `--save` is passed. Exits `6` if nothing is active; exits `7` on `--timeout`. Each sleep is clamped to remaining time before deadline (`minOf(interval, remaining)`). Duration parsing uses exact arithmetic (overflows exit `10`) and deadline addition saturates at `Long.MAX_VALUE`.
 - **Done when:** Distinct exit codes `0`–`7` and `10`–`15` match `CLI-01`; `--timeout 1s --interval 10m` sleeps at most `1s`; huge durations exit `10`; downstream runs are reported on completion.
-- **Verified by:** `Milestone1CliIntegrationTest`, `AdversarialCliRegressionTest`, `DurationParserTest`
+- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `DurationParserTest`
 
 ### COMMANDS-07 — Strict error propagation, per-run watch isolation & terminal status safety
 - **Axes:** `ops` | `0.1` | `must` | `verified-test`
 - **Rule:** Only the three documented optional-plugin `404`s (`wfapi`, `testReport`, `timestamps`) are silently degraded; explicit `-j`/`-b` `404` exits `14`; a configured profile job returning `404` during `--mine`/`watch` scans emits a stderr warning; and queue/console auth/server errors (`401`/`403`/`5xx`) always propagate. In multi-run `run watch`, transient `RuntimeJksException` errors retry up to 2 times per run; exhausted or non-retryable per-run errors record a failed `WatchResultEntryJson` (with `exitCode` + `error`), remove that target, let healthy runs finish, and exit with `CLI-01` highest-severity precedence. `RunStatus.fromJenkins` rejects `building == false && result == null` and unrecognized result strings with `RuntimeJksException` (exit `15` — naturally retried twice in `run watch` if Jenkins is mid-finalization, rather than fabricating `NOT_BUILT`).
 - **Done when:** Explicit missing job exits `14`; missing configured job warns on stderr; queue `401` exits `11`; one `404` run during multi-run watch does not drop healthy runs; `building=false, result=null` throws exit `15`.
-- **Verified by:** `AdversarialJenkinsRegressionTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `JenkinsSecurityRegressionTest`, `CliSecurityRegressionTest`
 
 ### COMMANDS-08 — `run params` with safe YAML export & password omission
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** `jks run params <run> [--diff] [--yaml]` reads actual run parameters from `ParametersAction`, omits `PasswordParameterValue` (recording omitted names in JSON `omitted_passwords`), and always warns on stderr to review string parameters for secrets before sharing. `--yaml` serializes via `YamlCodec.encode` (`kaml`) so special keys/values (`:`, `#`, control chars) produce valid `*.aliases.yaml` YAML. `--json` and `--yaml` cannot be combined (exit `10`).
 - **Done when:** Password params never appear in output; `--yaml` output with `NOTE: x`, `#HASH`, and ESC control chars round-trips cleanly via `YamlCodec.decode(AliasesOverlayYaml.serializer(), ...)`.
-- **Verified by:** `Milestone1CliIntegrationTest`, `AdversarialCliRegressionTest`
+- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`
 
 ### COMMANDS-09 — `run abort`, `run replay`, and `run compare`
 - **Axes:** `contract` | `0.4` | `later` | `planned`

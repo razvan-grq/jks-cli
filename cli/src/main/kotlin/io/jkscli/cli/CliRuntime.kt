@@ -10,7 +10,6 @@ import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunId
-import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.JenkinsConnectionConfig
@@ -20,6 +19,7 @@ import io.jkscli.os.JvmProcessRunner
 import kotlinx.coroutines.delay
 import java.io.OutputStream
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.milliseconds
 
 data class GlobalOptions(
     val profile: String? = null,
@@ -56,11 +56,12 @@ class CliDependencies(
             readlnOrNull()
         }
     },
-    val sleepMillis: suspend (Long) -> Unit = { ms -> delay(ms) },
+    val sleepMillis: suspend (Long) -> Unit = { ms -> delay(ms.milliseconds) },
     val nowMillis: () -> Long = { System.currentTimeMillis() },
     val minPollIntervalMillis: Long = 5_000L,
     val rawOut: OutputStream = System.out,
     val isStdoutTty: () -> Boolean = { System.console() != null },
+    val terminalWidth: () -> Int? = { null },
 )
 
 data class ResolvedRunInput(
@@ -75,6 +76,7 @@ class CliContext(
     val deps: CliDependencies,
     val global: GlobalOptions,
     private val warningSink: (String) -> Unit = { System.err.println(it) },
+    private val detectedTerminalWidth: Int? = null,
 ) {
     private var cachedGitContext: GitContext? = null
     private var gitContextLoaded: Boolean = false
@@ -105,7 +107,23 @@ class CliContext(
         warningSink(message)
     }
 
-    fun loadAllConfig(): ResolvedConfig = ConfigLoader.load(configDir())
+    internal fun useColor(): Boolean = deps.isStdoutTty() && !global.noColor
+
+    internal fun tableFormatter(): AlignedTableFormatter =
+        AlignedTableFormatter(
+            color = useColor(),
+            maxWidth = if (deps.isStdoutTty()) resolveEffectiveTerminalWidth() else null,
+        )
+
+    private fun resolveEffectiveTerminalWidth(): Int =
+        deps.terminalWidth()?.takeIf { it > 0 }
+            ?: env()["COLUMNS"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+            ?: detectedTerminalWidth?.takeIf { it > 0 }
+            ?: DEFAULT_TERMINAL_WIDTH
+
+    private companion object {
+        const val DEFAULT_TERMINAL_WIDTH = 120
+    }
 
     fun loadAllConfigWithWarnings(): ResolvedConfig {
         val loaded = ConfigLoader.loadWithWarnings(configDir())

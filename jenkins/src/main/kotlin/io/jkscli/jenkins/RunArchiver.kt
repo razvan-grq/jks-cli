@@ -5,14 +5,29 @@ import io.jkscli.core.io.FileIo
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.io.SafePathResolver
 import io.jkscli.core.model.ArtifactInfo
+import io.jkscli.core.model.JSON_SCHEMA_VERSION
 import io.jkscli.core.model.NodeWaitAnalysis
+import io.jkscli.core.model.RunId
+import io.jkscli.core.model.RunRef
+import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.TimestampWaitParser
 import io.jkscli.core.model.UsageException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 data class ArchiveTarget(
@@ -40,7 +55,15 @@ data class ArchiveResult(
 @Spec("IO-04", "IO-01", "IO-02", "IO-03", "IO-05", "NAMING-03")
 class RunArchiver(
     private val client: JenkinsClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    /**
+     * Saves [target] (and [downstreamTargets]) into [targetDir].
+     *
+     * Throws [UsageException] (exit `10`) when the target is refused (symlink, not a directory, foreign
+     * non-empty folder, active run without [partial]) and [RuntimeJksException] (exit `15`) for HTTP and
+     * filesystem failures; raw [IOException]s never escape.
+     */
     suspend fun save(
         target: ArchiveTarget,
         targetDir: Path,
@@ -48,15 +71,19 @@ class RunArchiver(
         downstreamTargets: List<ArchiveTarget> = emptyList(),
         windowsSafe: Boolean = SafePathResolver.isWindowsHost(),
     ): ArchiveResult {
+        val normalizedDir = targetDir.toAbsolutePath().normalize()
         val visited = LinkedHashSet<Triple<String, String?, Int>>()
-        return saveInternal(
-            target = target,
-            targetDir = targetDir.toAbsolutePath().normalize(),
-            partial = partial,
-            downstreamTargets = downstreamTargets,
-            windowsSafe = windowsSafe,
-            visited = visited,
-        )
+        // IO-04: filesystem errors (permission denied, disk full, ...) surface as exit-15 errors naming the path.
+        return withFilesystemErrorsWrapped(normalizedDir) {
+            saveInternal(
+                target = target,
+                targetDir = normalizedDir,
+                partial = partial,
+                downstreamTargets = downstreamTargets,
+                windowsSafe = windowsSafe,
+                visited = visited,
+            )
+        }
     }
 
     private suspend fun saveInternal(
@@ -85,8 +112,8 @@ class RunArchiver(
             )
         }
 
-        // IO-04: refuse non-empty foreign directories, never follow symlinks, and remove any prior
-        // `metadata.json` FIRST on re-save so a failed second save never looks complete.
+        // IO-04: refuse foreign targets, write the in-progress marker FIRST, then remove any prior
+        // `metadata.json` on re-save so a failed save never looks complete but stays resumable.
         prepareArchiveDirectory(targetDir, runDetails.summary.runId)
 
         // IO-01: stream raw consoleText bytes directly to disk (byte-for-byte, constant memory).
@@ -141,9 +168,13 @@ class RunArchiver(
 
         val metadata = buildMetadata(target, runDetails, partial, downstreamRunIds, skippedArtifacts)
         AtomicFileWriter.writeUtf8(
-            targetDir.resolve("metadata.json"),
+            targetDir.resolve(METADATA_FILE),
             JsonCodec.encode(SavedRunMetadata.serializer(), metadata, pretty = true),
         )
+        // IO-04: the archive is committed; only now drop the in-progress marker.
+        withContext(ioDispatcher) {
+            Files.deleteIfExists(targetDir.resolve(IN_PROGRESS_MARKER))
+        }
 
         return ArchiveResult(
             directory = targetDir,
@@ -194,7 +225,9 @@ class RunArchiver(
                     continue
                 }
             if (downloaded == 0) {
-                Files.createDirectories(artifactsDir)
+                withContext(ioDispatcher) {
+                    Files.createDirectories(artifactsDir)
+                }
             }
             client.downloadArtifact(
                 jenkinsJobPath = target.jenkinsJobPath,
@@ -315,50 +348,21 @@ class RunArchiver(
         targetDir: Path,
         expectedRunId: String,
     ) {
-        if (Files.isSymbolicLink(targetDir)) {
-            throw UsageException("Refusing symbolic link target directory '$targetDir' (IO-04)")
-        }
-        if (!Files.exists(targetDir)) {
+        // IO-04: same refusal rules as `checkSaveTarget` (symlink, non-directory, foreign non-empty folder).
+        if (inspectSaveTarget(targetDir, expectedRunId) == TargetState.ABSENT) {
             Files.createDirectories(targetDir)
-            return
         }
-        if (!Files.isDirectory(targetDir)) {
-            throw UsageException("Target path '$targetDir' exists and is not a directory (IO-04)")
-        }
-
-        val existingMetaFile = targetDir.resolve("metadata.json")
-        if (Files.isSymbolicLink(existingMetaFile)) {
-            throw UsageException("Refusing symbolic link 'metadata.json' in '$targetDir' (IO-04)")
-        }
-
-        if (!Files.exists(existingMetaFile)) {
-            val isNonEmpty = Files.list(targetDir).use { it.findFirst().isPresent }
-            if (isNonEmpty) {
-                throw UsageException(
-                    "Target directory '$targetDir' is not empty and does not hold a jks archive for '$expectedRunId'. " +
-                        "Choose a fresh or empty directory (IO-04).",
-                )
-            }
-            return
-        }
-
-        val existing =
-            try {
-                JsonCodec.decode(SavedRunMetadata.serializer(), FileIo.readUtf8(existingMetaFile))
-            } catch (_: Exception) {
-                throw UsageException(
-                    "Target directory '$targetDir' contains an unreadable 'metadata.json'. Choose a fresh directory (IO-04).",
-                )
-            }
-        if (existing.runId != expectedRunId) {
-            throw UsageException(
-                "Target directory '$targetDir' already holds saved run '${existing.runId}'; " +
-                    "refusing to mix with '$expectedRunId'. Choose a different target directory (IO-04).",
-            )
-        }
-
-        // IO-04: remove previous completion marker FIRST so a failed re-save never appears complete.
-        Files.deleteIfExists(existingMetaFile)
+        // IO-04: in-progress marker FIRST, so a retry of the same run recognises an interrupted archive.
+        AtomicFileWriter.writeUtf8(
+            targetDir.resolve(IN_PROGRESS_MARKER),
+            JsonCodec.encode(
+                ArchiveInProgressMarker.serializer(),
+                ArchiveInProgressMarker(schemaVersion = JSON_SCHEMA_VERSION, runId = expectedRunId),
+                pretty = true,
+            ),
+        )
+        // IO-04: remove previous completion marker before cleaning so a failed re-save never appears complete.
+        Files.deleteIfExists(targetDir.resolve(METADATA_FILE))
         cleanStaleOptionalFilesNoFollow(targetDir)
     }
 
@@ -381,4 +385,169 @@ class RunArchiver(
         }
         Files.deleteIfExists(path)
     }
+
+    companion object {
+        /** IO-04: in-progress marker written first by every save and removed after `metadata.json`. */
+        const val IN_PROGRESS_MARKER: String = ".jks-incomplete.json"
+
+        private const val METADATA_FILE = "metadata.json"
+
+        /**
+         * Read-only `IO-04` pre-check of a save target; creates and deletes nothing.
+         *
+         * [expectedRunId] is the canonical run ID the archive will carry (see [expectedRunId]); `null` means a run
+         * that has not been triggered yet, so the target must be absent or empty.
+         *
+         * @throws UsageException (exit `10`) when the target or its nearest existing ancestor is not a directory,
+         *   the target is a symlink, or the target is a non-empty folder without a `metadata.json` or
+         *   in-progress marker for [expectedRunId].
+         * @throws RuntimeJksException (exit `15`) when the filesystem cannot be inspected (e.g. permission denied).
+         */
+        @Spec("IO-04")
+        fun checkSaveTarget(
+            targetDir: Path,
+            expectedRunId: String?,
+        ) {
+            val normalizedDir = targetDir.toAbsolutePath().normalize()
+            withFilesystemErrorsWrapped(normalizedDir) { inspectSaveTarget(normalizedDir, expectedRunId) }
+        }
+
+        /** Canonical run ID that [RunArchiver.save] records in `metadata.json` and the marker for [target]. */
+        @Spec("IO-04")
+        fun expectedRunId(target: ArchiveTarget): String =
+            RunId(job = target.jobDisplayName, child = target.child, ref = RunRef.BuildNumber(target.buildNumber))
+                .canonical()
+
+        private fun inspectSaveTarget(
+            dir: Path,
+            expectedRunId: String?,
+        ): TargetState =
+            when {
+                Files.isSymbolicLink(dir) ->
+                    throw UsageException("Refusing symbolic link target directory '$dir' (IO-04)")
+                !Files.exists(dir, LinkOption.NOFOLLOW_LINKS) -> {
+                    requireDirectoryAncestor(dir)
+                    TargetState.ABSENT
+                }
+                !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) ->
+                    throw UsageException("Target path '$dir' exists and is not a directory (IO-04)")
+                isEmptyDirectory(dir) -> TargetState.EMPTY
+                expectedRunId == null ->
+                    throw UsageException(
+                        "Target directory '$dir' is not empty. Choose a fresh or empty directory for a new run (IO-04).",
+                    )
+                else -> {
+                    requireOwnArchive(dir, expectedRunId)
+                    TargetState.OWN_ARCHIVE
+                }
+            }
+
+        private fun requireDirectoryAncestor(dir: Path) {
+            var ancestor = dir.parent
+            while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+                ancestor = ancestor.parent
+            }
+            // Ancestors may be symlinks to directories (e.g. macOS `/var`); only the target itself must not be.
+            if (ancestor != null && !Files.isDirectory(ancestor)) {
+                throw UsageException(
+                    "Cannot create target directory '$dir': '$ancestor' exists and is not a directory (IO-04)",
+                )
+            }
+        }
+
+        private fun isEmptyDirectory(dir: Path): Boolean = Files.list(dir).use { !it.findFirst().isPresent }
+
+        private fun requireOwnArchive(
+            dir: Path,
+            expectedRunId: String,
+        ) {
+            val savedRunId = readOwnerRunId(dir, METADATA_FILE) { JsonCodec.decode(SavedRunMetadata.serializer(), it).runId }
+            val markerRunId = readOwnerRunId(dir, IN_PROGRESS_MARKER, ::decodeMarkerRunId)
+            when {
+                savedRunId != null && savedRunId != expectedRunId ->
+                    throw UsageException(
+                        "Target directory '$dir' already holds saved run '$savedRunId'; " +
+                            "refusing to mix with '$expectedRunId'. Choose a different target directory (IO-04).",
+                    )
+                markerRunId != null && markerRunId != expectedRunId ->
+                    throw UsageException(
+                        "Target directory '$dir' holds an interrupted save of run '$markerRunId'; " +
+                            "refusing to mix with '$expectedRunId'. Choose a different target directory (IO-04).",
+                    )
+                savedRunId == null && markerRunId == null ->
+                    throw UsageException(
+                        "Target directory '$dir' is not empty and does not hold a jks archive for '$expectedRunId'. " +
+                            "Choose a fresh or empty directory (IO-04).",
+                    )
+            }
+        }
+
+        /** Returns the `run_id` recorded in [fileName], `null` when absent; symlinked or unreadable files are foreign. */
+        private fun readOwnerRunId(
+            dir: Path,
+            fileName: String,
+            decodeRunId: (String) -> String,
+        ): String? {
+            val file = dir.resolve(fileName)
+            return when {
+                Files.isSymbolicLink(file) ->
+                    throw UsageException("Refusing symbolic link '$fileName' in '$dir' (IO-04)")
+                !Files.exists(file, LinkOption.NOFOLLOW_LINKS) -> null
+                else ->
+                    try {
+                        require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                        decodeRunId(FileIo.readUtf8(file))
+                    } catch (_: Exception) {
+                        throw UsageException(
+                            "Target directory '$dir' contains an unreadable '$fileName'. Choose a fresh directory (IO-04).",
+                        )
+                    }
+            }
+        }
+
+        private fun decodeMarkerRunId(content: String): String {
+            val marker = JsonCodec.decode(ArchiveInProgressMarker.serializer(), content)
+            require(marker.schemaVersion == JSON_SCHEMA_VERSION) { "unsupported schema_version ${marker.schemaVersion}" }
+            return marker.runId
+        }
+
+        private inline fun <T> withFilesystemErrorsWrapped(
+            targetDir: Path,
+            block: () -> T,
+        ): T =
+            try {
+                block()
+            } catch (e: IOException) {
+                throw filesystemFailure(targetDir, e)
+            } catch (e: UncheckedIOException) {
+                throw filesystemFailure(targetDir, e.cause ?: IOException(e.message))
+            }
+
+        private fun filesystemFailure(
+            targetDir: Path,
+            e: IOException,
+        ): RuntimeJksException {
+            val failedPath = (e as? FileSystemException)?.file
+            val location = if (failedPath == null || failedPath == targetDir.toString()) "" else " at '$failedPath'"
+            val reason =
+                when (e) {
+                    is AccessDeniedException -> "permission denied"
+                    is NoSuchFileException -> "no such file or directory"
+                    is FileSystemException -> e.reason ?: e.javaClass.simpleName
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+            return RuntimeJksException("Failed to save run archive to '$targetDir'$location: $reason (IO-04)", e)
+        }
+    }
+
+    private enum class TargetState { ABSENT, EMPTY, OWN_ARCHIVE }
 }
+
+/** `IO-04` in-progress marker (`.jks-incomplete.json`) payload; `schema_version` is required. */
+@Serializable
+private data class ArchiveInProgressMarker(
+    @SerialName("schema_version")
+    val schemaVersion: Int,
+    @SerialName("run_id")
+    val runId: String,
+)

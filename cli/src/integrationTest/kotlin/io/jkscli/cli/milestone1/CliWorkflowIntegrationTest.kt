@@ -1,4 +1,6 @@
-package io.jkscli.cli
+package io.jkscli.cli.milestone1
+
+import io.jkscli.cli.*
 
 import com.github.ajalt.clikt.testing.test
 import io.jkscli.core.config.AliasesOverlayYaml
@@ -35,7 +37,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-class Milestone1CliIntegrationTest {
+class CliWorkflowIntegrationTest {
     private val nonGitRunner =
         object : ProcessRunner {
             override fun run(
@@ -174,6 +176,7 @@ class Milestone1CliIntegrationTest {
         val mock =
             givenJenkins("https://jenkins.example.com") {
                 whoAmI("jdoe")
+                rawEndpoint("/job/Platform/job/CI-Service-A/job/feature%252Fx/1/api/json", """{"number":1}""")
             }
         seedWorkProfile(homeDir)
         val rawOut = ByteArrayOutputStream()
@@ -193,6 +196,26 @@ class Milestone1CliIntegrationTest {
             ExitCode.USAGE_OR_VALIDATION.code,
             executeWithExitTrap(JksCommand(deps), arrayOf("api", "/job/Other/job/Secret/api/json")),
         )
+
+        // API-02: a multibranch child of a configured job (`feature/x` -> `feature%252Fx`, NAMING-02) is allowed in scoped mode
+        rawOut.reset()
+        val childRes = JksCommand(deps).test(listOf("api", "/job/Platform/job/CI-Service-A/job/feature%252Fx/1/api/json"))
+        assertEquals(0, childRes.statusCode, childRes.stderr)
+        assertEquals("""{"number":1}""", rawOut.toString(StandardCharsets.UTF_8))
+
+        // API-01: encoded separators and double-encoded traversal -> exit 10
+        for (bad in listOf(
+            "/job/Platform/job/CI-Service-A/14/artifact/..%2F..%2Fbuild",
+            "/job/Platform/job/CI-Service-A/job/a%2Fb/1/api/json",
+            "/job/Platform/job/CI-Service-A/job/%252E%252E/1/api/json",
+            "/job/Platform/job/CI-Service-A/job/x%252F..%252Fbuild/1/api/json",
+        )) {
+            assertEquals(
+                ExitCode.USAGE_OR_VALIDATION.code,
+                executeWithExitTrap(JksCommand(deps), arrayOf("api", bad)),
+                "Expected exit 10 for '$bad'",
+            )
+        }
     }
 
     @Test

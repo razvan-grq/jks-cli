@@ -57,4 +57,11 @@ object YamlCodec {
         } catch (e: SerializationException) {
             throw RuntimeJksException("Failed to encode YAML: ${e.message}", e)
         }
+
+    /** Returns true iff [raw] contains at least one non-blank, non-comment YAML line. */
+    fun hasContent(raw: String): Boolean =
+        raw.lineSequence().any { line ->
+            val trimmed = line.trim()
+            trimmed.isNotEmpty() && !trimmed.startsWith("#")
+        }
 }

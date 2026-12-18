@@ -5,6 +5,7 @@ import io.jkscli.core.model.ArtifactInfo
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.BuildParameter
 import io.jkscli.core.model.CauseKind
+import io.jkscli.core.model.ChangeRequestInfo
 import io.jkscli.core.model.DownstreamRunRef
 import io.jkscli.core.model.ForbiddenException
 import io.jkscli.core.model.JenkinsPathEncoder
@@ -18,37 +19,48 @@ import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.StageSummary
 import io.jkscli.core.model.TestReportSummary
+import io.jkscli.core.model.TriggerResult
 import io.jkscli.core.model.UsageException
 import io.jkscli.core.model.WhoAmI
+import io.jkscli.core.text.AsciiTables
+import io.jkscli.core.text.PathNormalizer
+import io.jkscli.core.text.PercentCodec
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.java.Java
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerializationException
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 data class JenkinsConnectionConfig(
     val baseUrl: String,
@@ -97,6 +109,44 @@ data class JobTreeItem(
     val url: String?,
     val builds: List<RunSummary>,
     val children: List<JobTreeItem> = emptyList(),
+    val clazz: String? = null,
+    val decodedName: String = name,
+    val title: String? = null,
+    val changeRequest: ChangeRequestInfo? = null,
+)
+
+data class JobChildSummary(
+    val name: String,
+    val decodedName: String,
+    val displayName: String?,
+    val title: String?,
+    val url: String?,
+    val changeRequest: ChangeRequestInfo? = null,
+)
+
+/**
+ * Thrown when Jenkins accepted a build trigger (HTTP 201 or 303) but its `Location` header
+ * was missing or failed bound-origin / anchored-path validation (`TRIGGER-05`).
+ * The `Location` URL is NEVER followed or requested.
+ */
+@Spec("TRIGGER-05")
+class TriggerAcceptedLocationException(
+    message: String,
+    val extractedQueueId: Long? = null,
+    cause: Throwable? = null,
+) : RuntimeJksException(message, cause)
+
+data class JobInspection(
+    val fullName: String,
+    val name: String,
+    val displayName: String?,
+    val url: String?,
+    val isMultibranch: Boolean,
+    val isFolder: Boolean = false,
+    val hasBranchProperty: Boolean = false,
+    val parameterDefinitions: List<ParameterDefinition> = emptyList(),
+    val children: List<JobChildSummary> = emptyList(),
+    val changeRequest: ChangeRequestInfo? = null,
 )
 
 data class RawApiResponse(
@@ -109,7 +159,22 @@ data class RawApiBytesResponse(
     val statusCode: Int,
     val contentType: String?,
     val bytes: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RawApiBytesResponse) return false
+        return statusCode == other.statusCode &&
+            contentType == other.contentType &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = statusCode
+        result = 31 * result + (contentType?.hashCode() ?: 0)
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+}
 
 data class RawApiStreamResult(
     val statusCode: Int,
@@ -125,20 +190,29 @@ data class RawApiStreamResult(
  * - Total per-request timeout so stalled servers never hang `run watch` indefinitely (`API-03`).
  * - Raw byte endpoints for byte-for-byte fidelity (`consoleText`, `jks api`, `IO-01`).
  */
-@Spec("AUTH-02", "AUTH-03", "API-01", "API-03", "IO-01", "NAMING-02")
+@Spec("AUTH-02", "AUTH-03", "API-01", "API-03", "IO-01", "NAMING-02", "COMMANDS-02", "TRIGGER-01", "TRIGGER-03", "TRIGGER-04", "TRIGGER-05")
 class JenkinsClient private constructor(
     val config: JenkinsConnectionConfig,
     private val hostResolver: HostResolver,
     private val httpClient: HttpClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AutoCloseable by httpClient {
+    constructor(config: JenkinsConnectionConfig) : this(
+        config = config,
+        hostResolver = SystemHostResolver,
+        httpClient = createHttpClient(config, null),
+    )
+
     constructor(
         config: JenkinsConnectionConfig,
         engine: HttpClientEngine? = null,
         hostResolver: HostResolver = SystemHostResolver,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         config = config,
         hostResolver = hostResolver,
         httpClient = createHttpClient(config, engine),
+        ioDispatcher = ioDispatcher,
     )
 
     private val basicAuthHeader: String =
@@ -203,11 +277,97 @@ class JenkinsClient private constructor(
         val path = "/${JenkinsPathEncoder.jobPath(jenkinsJobPath, child)}/api/json"
         val query =
             mapOf(
-                "tree" to "name,fullName,property[parameterDefinitions[name,type,description,choices,defaultParameterValue[value]]]",
+                "tree" to "name,fullName,property[parameterDefinitions[_class,name,type,description,choices,defaultParameterValue[_class,value]]]",
             )
         val raw = getText(path, query)
         val dto = decodeJson<JobDetailsDto>(raw, path)
         return dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map { it.toDomain() }
+    }
+
+    /**
+     * Inspects a Jenkins job (or multibranch child) including `parameterDefinitions` and Branch Source
+     * MR/PR metadata (`TRIGGER-01`, `TRIGGER-03`, `TRIGGER-04`, `COMMANDS-02`).
+     */
+    suspend fun getJobDetails(
+        jenkinsJobPath: String,
+        child: String? = null,
+    ): JobInspection {
+        val path = "/${JenkinsPathEncoder.jobPath(jenkinsJobPath, child)}/api/json"
+        val headFields = "_class,id,originName,sourceBranch,target[name],origin[_class]"
+        val paramFields = "_class,name,type,description,choices,defaultParameterValue[_class,value]"
+        val branchMeta = "property[_class,parameterDefinitions[$paramFields],branch[head[$headFields]]],actions[_class,objectDisplayName,objectUrl]"
+        val childTree = "jobs[name,fullName,displayName,url,property[_class,branch[head[$headFields]]],actions[_class,objectDisplayName,objectUrl]]"
+        val query = mapOf("tree" to "_class,name,fullName,displayName,url,$branchMeta,$childTree")
+        val raw = getText(path, query)
+        val dto = decodeJson<JobDetailsDto>(raw, path)
+        val decodedSelf = PercentCodec.decodePreservingPlus(dto.name)
+        val selfTitle = dto.displayName?.takeIf { it.isNotBlank() && it != decodedSelf }
+        val isMultibranch = dto.clazz?.contains("MultiBranch", ignoreCase = true) == true
+        val isFolder = !isMultibranch && dto.clazz?.contains("Folder", ignoreCase = true) == true
+        val hasBranchProperty =
+            dto.property.any {
+                it.branch != null || it.clazz?.contains("BranchJobProperty", ignoreCase = true) == true
+            }
+        val children =
+            dto.jobs.map { childDto ->
+                val decoded = PercentCodec.decodePreservingPlus(childDto.name)
+                val title = childDto.displayName?.takeIf { it.isNotBlank() && it != decoded }
+                JobChildSummary(
+                    name = childDto.name,
+                    decodedName = decoded,
+                    displayName = childDto.displayName,
+                    title = title,
+                    url = childDto.url,
+                    changeRequest = childDto.extractChangeRequestInfo(decoded, title, allowNameFallback = isMultibranch),
+                )
+            }
+        return JobInspection(
+            fullName = dto.fullName ?: jenkinsJobPath,
+            name = dto.name,
+            displayName = dto.displayName,
+            url = dto.url,
+            isMultibranch = isMultibranch,
+            isFolder = isFolder,
+            hasBranchProperty = hasBranchProperty,
+            parameterDefinitions = dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map { it.toDomain() },
+            children = children,
+            changeRequest = dto.extractChangeRequestInfo(decodedSelf, selfTitle, allowNameFallback = child != null || hasBranchProperty),
+        )
+    }
+
+    /**
+     * Triggers a Jenkins build (`TRIGGER-03`, `TRIGGER-05`):
+     * - Uses `POST /buildWithParameters` when [hasParameterDefinitions] is true and `POST /build` when false.
+     * - Enforces `AUTH-02` transport policy and NEVER follows HTTP redirects on `POST`.
+     * - Retries once with a validated CSRF crumb (`/crumbIssuer/api/json` on bound origin only) if Jenkins returns HTTP 403 mentioning crumb.
+     */
+    suspend fun triggerBuild(
+        jenkinsJobPath: String,
+        child: String? = null,
+        params: Map<String, String> = emptyMap(),
+        hasParameterDefinitions: Boolean,
+    ): TriggerResult {
+        if (!hasParameterDefinitions && params.isNotEmpty()) {
+            throw UsageException("Cannot pass build parameters to an unparameterized job '$jenkinsJobPath'")
+        }
+        val endpoint = if (hasParameterDefinitions) "buildWithParameters" else "build"
+        val path = "/${JenkinsPathEncoder.jobPath(jenkinsJobPath, child)}/$endpoint"
+        val url = buildUrl(path, emptyMap())
+        val formBody =
+            if (hasParameterDefinitions && params.isNotEmpty()) {
+                encodeFormParams(params)
+            } else {
+                ""
+            }
+
+        var response = executePostSingleHop(url, formBody, crumb = null)
+        if (response.statusCode == 403 && response.body.contains("crumb", ignoreCase = true)) {
+            val crumb = fetchCrumbOrNull()
+            if (crumb != null) {
+                response = executePostSingleHop(url, formBody, crumb = crumb)
+            }
+        }
+        return parseTriggerResponse(response, url)
     }
 
     suspend fun listJobRuns(
@@ -243,7 +403,11 @@ class JenkinsClient private constructor(
                 "actions[causes[userId,userName,shortDescription,upstreamProject,upstreamBuild,upstreamUrl]]]{0,$safeLimit}"
         val query =
             mapOf(
-                "tree" to "name,fullName,displayName,url,$buildTree,jobs[name,fullName,displayName,url,$buildTree]",
+                "tree" to
+                    "_class,name,fullName,displayName,url,$buildTree," +
+                    "jobs[_class,name,fullName,displayName,url," +
+                    "property[branch[head[_class,id,originName,sourceBranch,target[name],origin[_class]]]]," +
+                    "actions[_class,objectDisplayName,objectUrl],$buildTree]",
             )
         val raw = getText(path, query)
         val dto = decodeJson<JobDetailsDto>(raw, path)
@@ -359,10 +523,12 @@ class JenkinsClient private constructor(
         replaceExisting: Boolean = true,
     ): Long {
         val encodedRelPath =
-            artifactRelativePath
-                .split('/')
-                .filter { it.isNotEmpty() }
-                .joinToString("/") { JenkinsPathEncoder.encodePathSegment(it) }
+            buildString(artifactRelativePath.length + 16) {
+                PathNormalizer.forEachSegment(artifactRelativePath) { start, end ->
+                    if (isNotEmpty()) append('/')
+                    append(JenkinsPathEncoder.encodePathSegment(artifactRelativePath.substring(start, end)))
+                }
+            }
         val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/artifact/$encodedRelPath"
         val url = buildUrl(path, emptyMap())
         return executeGetStreaming(
@@ -472,6 +638,7 @@ class JenkinsClient private constructor(
         initialUrl: String,
         redirectScopeJobs: Collection<String> = emptyList(),
         redirectAllowUnrestricted: Boolean = true,
+        allowCrossOriginRedirects: Boolean = true,
         headerTimeoutMillis: Long = config.requestTimeoutMillis,
         consumer: suspend (HttpResponse) -> T,
     ): T {
@@ -488,6 +655,11 @@ class JenkinsClient private constructor(
 
             val isBoundOrigin = hopOrigin == config.origin
             if (!isBoundOrigin) {
+                if (!allowCrossOriginRedirects) {
+                    throw RuntimeJksException(
+                        "Refusing cross-origin redirect to '$hopOrigin' for '${sanitizeUrlForError(initialUrl)}' (AUTH-03)",
+                    )
+                }
                 leftBoundOrigin = true
             }
             if (hop > 0 && isBoundOrigin) {
@@ -522,31 +694,38 @@ class JenkinsClient private constructor(
         attachAuth: Boolean,
         headerTimeoutMillis: Long,
         consumer: suspend (HttpResponse) -> T,
-    ): HopResult<T> {
+    ): HopResult<T> =
+        executeWithHeaderTimeout(url, "HTTP request", headerTimeoutMillis) { markHeadersReceived ->
+            var outcome: HopResult<T>? = null
+            httpClient.prepareGet(url) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                if (attachAuth) {
+                    header(HttpHeaders.Authorization, basicAuthHeader)
+                } else {
+                    headers.remove(HttpHeaders.Authorization)
+                    headers.remove(HttpHeaders.Cookie)
+                }
+            }.execute { response ->
+                markHeadersReceived()
+                outcome = handleHopResponse(url, response, consumer)
+            }
+            outcome ?: throw RuntimeJksException("Empty HTTP response from '${sanitizeUrlForError(url)}'")
+        }
+
+    private suspend fun <T> executeWithHeaderTimeout(
+        url: String,
+        opLabel: String,
+        headerTimeoutMillis: Long,
+        block: suspend (markHeadersReceived: () -> Unit) -> T,
+    ): T {
         val headersReceived = AtomicBoolean(false)
         val headerTimedOut = AtomicBoolean(false)
         return try {
             coroutineScope {
-                val requestJob =
-                    async {
-                        var outcome: HopResult<T>? = null
-                        httpClient.prepareGet(url) {
-                            header(HttpHeaders.UserAgent, USER_AGENT)
-                            if (attachAuth) {
-                                header(HttpHeaders.Authorization, basicAuthHeader)
-                            } else {
-                                headers.remove(HttpHeaders.Authorization)
-                                headers.remove(HttpHeaders.Cookie)
-                            }
-                        }.execute { response ->
-                            headersReceived.set(true)
-                            outcome = handleHopResponse(url, response, consumer)
-                        }
-                        outcome ?: throw RuntimeJksException("Empty HTTP response from '${sanitizeUrlForError(url)}'")
-                    }
+                val requestJob = async { block { headersReceived.set(true) } }
                 val watchdog =
                     launch {
-                        delay(headerTimeoutMillis)
+                        delay(headerTimeoutMillis.milliseconds)
                         if (!headersReceived.get()) {
                             headerTimedOut.set(true)
                             requestJob.cancel()
@@ -561,7 +740,7 @@ class JenkinsClient private constructor(
         } catch (e: CancellationException) {
             if (headerTimedOut.get()) {
                 throw RuntimeJksException(
-                    "HTTP request timed out waiting for headers after ${headerTimeoutMillis}ms for '${sanitizeUrlForError(url)}'",
+                    "$opLabel timed out waiting for headers after ${headerTimeoutMillis}ms for '${sanitizeUrlForError(url)}'",
                     e,
                 )
             }
@@ -569,10 +748,7 @@ class JenkinsClient private constructor(
         } catch (e: JksException) {
             throw e
         } catch (e: Exception) {
-            throw RuntimeJksException(
-                "HTTP request failed for '${sanitizeUrlForError(url)}': ${e.message}",
-                e,
-            )
+            throw RuntimeJksException("$opLabel failed for '${sanitizeUrlForError(url)}': ${e.message}", e)
         }
     }
 
@@ -606,7 +782,7 @@ class JenkinsClient private constructor(
         while (!channel.isClosedForRead) {
             val read =
                 try {
-                    withTimeout(idleTimeoutMillis) {
+                    withTimeout(idleTimeoutMillis.milliseconds) {
                         channel.readAvailable(buffer, 0, buffer.size)
                     }
                 } catch (e: TimeoutCancellationException) {
@@ -617,11 +793,15 @@ class JenkinsClient private constructor(
                 }
             if (read < 0) break
             if (read > 0) {
-                output.write(buffer, 0, read)
+                withContext(ioDispatcher) {
+                    output.write(buffer, 0, read)
+                }
                 total += read
             }
         }
-        output.flush()
+        withContext(ioDispatcher) {
+            output.flush()
+        }
         return total
     }
 
@@ -652,11 +832,10 @@ class JenkinsClient private constructor(
 
         val prefix = config.contextPathPrefix
         val relativePath =
-            if (prefix.isNotEmpty() && rawPath.startsWith(prefix)) {
-                rawPath.removePrefix(prefix).ifEmpty { "/" }
-            } else {
-                rawPath.ifEmpty { "/" }
-            }
+            PathNormalizer.stripContextPathPrefix(rawPath, prefix, allowExactMatch = true)?.ifEmpty { "/" }
+                ?: throw RuntimeJksException(
+                    "Refusing redirect to path '$rawPath' outside configured context path '$prefix' (AUTH-03)",
+                )
 
         if (!ApiPathPolicy.isAllowedReadPathOnBoundOrigin(relativePath, scopeJobs, allowUnrestricted)) {
             throw RuntimeJksException(
@@ -715,6 +894,217 @@ class JenkinsClient private constructor(
             throw RuntimeJksException("Failed to decode Jenkins JSON from '$endpoint': ${e.message}", e)
         }
 
+    private data class PostOutcome(
+        val statusCode: Int,
+        val location: String?,
+        val body: String,
+    )
+
+    private suspend fun fetchCrumbOrNull(): Pair<String, String>? {
+        val url = buildUrl("/crumbIssuer/api/json", emptyMap())
+        val raw =
+            try {
+                executeGetStreaming(
+                    initialUrl = url,
+                    allowCrossOriginRedirects = false,
+                ) { response ->
+                    copyChannelCapped(response.bodyAsChannel(), config.idleTimeoutMillis, MAX_POST_BODY_BYTES, url)
+                }
+            } catch (_: NotFoundException) {
+                return null
+            }
+        val dto = decodeJson<CrumbDto>(raw, "/crumbIssuer/api/json")
+        return validateCrumb(dto)
+    }
+
+    private fun validateCrumb(dto: CrumbDto): Pair<String, String>? {
+        val field = dto.crumbRequestField.trim()
+        val value = dto.crumb
+        if (value.isBlank()) return null
+        // AUTH-02/AUTH-03: reject invalid or sensitive header names and control chars in crumb values.
+        if (!RFC9110_HEADER_TOKEN_REGEX.matches(field) || field.lowercase() in FORBIDDEN_CRUMB_HEADERS) {
+            throw RuntimeJksException("Jenkins crumbIssuer returned disallowed header name '$field'")
+        }
+        if (AsciiTables.hasControlChars(value, includeDel = true)) {
+            throw RuntimeJksException("Jenkins crumbIssuer returned control characters in crumb value")
+        }
+        return field to value
+    }
+
+    private suspend fun executePostSingleHop(
+        url: String,
+        formBody: String,
+        crumb: Pair<String, String>?,
+    ): PostOutcome {
+        val targetOrigin = parseHopOrigin(url, isRedirect = false)
+        LoopbackGuard.requireAllowedTransport(
+            origin = targetOrigin,
+            allowInsecureLocalhost = config.allowInsecureLocalhost,
+            hostResolver = hostResolver,
+        )
+        if (targetOrigin != config.origin) {
+            throw AuthException("Refusing POST to unbound origin '$targetOrigin' (expected '${config.origin}')")
+        }
+
+        return executeWithHeaderTimeout(url, "HTTP POST", config.requestTimeoutMillis) { markHeadersReceived ->
+            var outcome: PostOutcome? = null
+            httpClient.preparePost(url) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.Authorization, basicAuthHeader)
+                if (crumb != null) {
+                    header(crumb.first, crumb.second)
+                }
+                if (formBody.isNotEmpty()) {
+                    setBody(TextContent(formBody, ContentType.Application.FormUrlEncoded))
+                }
+            }.execute { response ->
+                markHeadersReceived()
+                val body = copyChannelCapped(response.bodyAsChannel(), config.idleTimeoutMillis, MAX_POST_BODY_BYTES, url)
+                outcome =
+                    PostOutcome(
+                        statusCode = response.status.value,
+                        location = response.headers[HttpHeaders.Location],
+                        body = body,
+                    )
+            }
+            outcome ?: throw RuntimeJksException("Empty HTTP response from '${sanitizeUrlForError(url)}'")
+        }
+    }
+
+    private suspend fun copyChannelCapped(
+        channel: ByteReadChannel,
+        idleTimeoutMillis: Long,
+        maxBytes: Int,
+        urlForError: String,
+    ): String {
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (!channel.isClosedForRead && total < maxBytes) {
+            val toRead = minOf(buffer.size, maxBytes - total)
+            val read =
+                try {
+                    withTimeout(idleTimeoutMillis.milliseconds) {
+                        channel.readAvailable(buffer, 0, toRead)
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    throw RuntimeJksException(
+                        "HTTP stream stalled (no data received for ${idleTimeoutMillis}ms) for '${sanitizeUrlForError(urlForError)}'",
+                        e,
+                    )
+                }
+            if (read < 0) break
+            if (read > 0) {
+                out.write(buffer, 0, read)
+                total += read
+            }
+        }
+        return out.toByteArray().toString(StandardCharsets.UTF_8)
+    }
+
+    private fun parseTriggerResponse(
+        outcome: PostOutcome,
+        url: String,
+    ): TriggerResult {
+        // TRIGGER-05: live Jenkins 2.580.3 returns 201 Created for a new queue item and 303 See Other
+        // pointing at the existing `/queue/item/<id>/` when an identical trigger is already queued.
+        // Never follow any redirect on POST; validate Location strictly on the bound origin.
+        val isAcceptedTrigger =
+            outcome.statusCode == HttpStatusCode.Created.value ||
+                outcome.statusCode == HttpStatusCode.SeeOther.value
+        if (outcome.statusCode in REDIRECT_STATUS_CODES && outcome.statusCode != HttpStatusCode.SeeOther.value) {
+            throw RuntimeJksException(
+                "Refusing HTTP ${outcome.statusCode} redirect on POST to '${sanitizeUrlForError(url)}' (AUTH-03)",
+            )
+        }
+        if (!isAcceptedTrigger) {
+            ensureSuccessStatus(HttpStatusCode.fromValue(outcome.statusCode), url)
+            throw RuntimeJksException(
+                "Expected HTTP 201 Created (or 303 See Other) from build trigger '${sanitizeUrlForError(url)}', got HTTP ${outcome.statusCode}",
+            )
+        }
+        val rawLocation =
+            outcome.location?.takeIf { it.isNotBlank() }
+                ?: throw TriggerAcceptedLocationException(
+                    "Jenkins accepted build trigger (HTTP ${outcome.statusCode}) for '${sanitizeUrlForError(url)}' " +
+                        "but omitted the queue Location header.",
+                )
+        return parseBoundQueueLocation(url, rawLocation)
+    }
+
+    private fun parseBoundQueueLocation(
+        requestUrl: String,
+        rawLocation: String,
+    ): TriggerResult {
+        val resolvedUrl =
+            try {
+                resolveRedirectUrl(requestUrl, rawLocation)
+            } catch (e: RuntimeJksException) {
+                throw TriggerAcceptedLocationException(e.message, extractedQueueId = null, cause = e)
+            }
+        val safeResolvedUrl = sanitizeUrlForError(resolvedUrl)
+        val uri =
+            try {
+                URI(resolvedUrl)
+            } catch (e: Exception) {
+                throw TriggerAcceptedLocationException("Invalid queue Location URI '$safeResolvedUrl'", null, e)
+            }
+        val fallbackQueueId = extractSafeQueueIdFromPath(uri)
+
+        val locationOrigin =
+            try {
+                parseHopOrigin(resolvedUrl, isRedirect = true)
+            } catch (e: RuntimeJksException) {
+                throw TriggerAcceptedLocationException(e.message, extractedQueueId = fallbackQueueId, cause = e)
+            }
+        if (locationOrigin != config.origin) {
+            throw TriggerAcceptedLocationException(
+                "Jenkins returned queue Location '$safeResolvedUrl' on unbound origin '$locationOrigin' (expected '${config.origin}')",
+                extractedQueueId = fallbackQueueId,
+            )
+        }
+        if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) {
+            throw TriggerAcceptedLocationException(
+                "Unexpected query/fragment in queue Location header '$safeResolvedUrl'",
+                extractedQueueId = null,
+            )
+        }
+        val rawPath = uri.rawPath.orEmpty()
+        val prefix = config.contextPathPrefix
+        val relativePath =
+            PathNormalizer.stripContextPathPrefix(rawPath, prefix, allowExactMatch = false)
+                ?: throw TriggerAcceptedLocationException(
+                    "Queue Location path '$rawPath' is outside configured context path '$prefix'",
+                    extractedQueueId = fallbackQueueId,
+                )
+        val match =
+            QUEUE_LOCATION_PATH_REGEX.matchEntire(relativePath)
+                ?: throw TriggerAcceptedLocationException(
+                    "Jenkins returned unexpected queue Location path '$relativePath' for '${sanitizeUrlForError(requestUrl)}'",
+                    extractedQueueId = null,
+                )
+        val queueId =
+            match.groupValues[1].toLongOrNull()?.takeIf { it > 0L }
+                ?: throw TriggerAcceptedLocationException(
+                    "Invalid non-positive queue item ID in Location header '$resolvedUrl'",
+                    extractedQueueId = null,
+                )
+        return TriggerResult(queueId = queueId, queueUrl = resolvedUrl)
+    }
+
+    private fun extractSafeQueueIdFromPath(uri: URI): Long? {
+        if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) return null
+        val rawPath = uri.rawPath.orEmpty()
+        if (".." in rawPath) return null
+        val match = FALLBACK_QUEUE_PATH_REGEX.matchEntire(rawPath) ?: return null
+        return match.groupValues[1].toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun encodeFormParams(params: Map<String, String>): String =
+        params.entries.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, StandardCharsets.UTF_8)}=${URLEncoder.encode(v, StandardCharsets.UTF_8)}"
+        }
+
     private fun mapJobTreeItem(
         dto: JobDetailsDto,
         parentPath: String?,
@@ -724,30 +1114,31 @@ class JenkinsClient private constructor(
     ): JobTreeItem {
         val fullName = dto.fullName ?: if (parentPath != null) "$parentPath/${dto.name}" else dto.name
         val selfIsMultibranch = dto.clazz?.contains("MultiBranch", ignoreCase = true) == true
-        val displayJob =
-            if (parentIsMultibranch && parentPath != null) {
-                jobAliasResolver(parentPath)
-            } else {
-                jobAliasResolver(fullName)
-            }
-        val childName =
-            if (parentIsMultibranch && parentPath != null) {
-                dto.displayName ?: decodePathSegment(dto.name)
-            } else {
-                null
-            }
+        val decodedName = PercentCodec.decodePreservingPlus(dto.name)
+        val isMultibranchChild = parentIsMultibranch && parentPath != null
+        val displayJob = jobAliasResolver(if (isMultibranchChild) parentPath else fullName)
+        // COMMANDS-02: canonical child uses PercentCodec.decodePreservingPlus(name), never displayName;
+        // when displayName differs (e.g. PR/MR titles), carry it separately as `title`.
+        val childName = if (isMultibranchChild) decodedName else null
+        val title = if (isMultibranchChild) dto.displayName?.takeIf { it.isNotBlank() && it != decodedName } else null
+        val changeRequest = if (isMultibranchChild) dto.extractChangeRequestInfo(decodedName, title, allowNameFallback = true) else null
 
         return JobTreeItem(
             fullName = fullName,
             name = dto.name,
             displayName = dto.displayName,
             url = dto.url,
+            clazz = dto.clazz,
+            decodedName = decodedName,
+            title = title,
+            changeRequest = changeRequest,
             builds =
                 dto.builds.map {
                     it.toRunSummary(
                         profileName = profileName,
                         jobDisplayName = displayJob,
                         child = childName,
+                        title = title,
                     )
                 },
             children =
@@ -763,16 +1154,6 @@ class JenkinsClient private constructor(
         )
     }
 
-    /**
-     * Decodes a Jenkins percent-encoded path segment without turning literal `+` into space (`NAMING-02`).
-     */
-    private fun decodePathSegment(raw: String): String =
-        try {
-            URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
-            raw
-        }
-
     private fun sanitizeUrlForError(url: String): String =
         try {
             val uri = URI(url)
@@ -781,14 +1162,32 @@ class JenkinsClient private constructor(
             "$origin$path"
         } catch (_: Exception) {
             url.substringBefore('?')
+                .substringBefore('#')
+                .replace(URL_USERINFO_REGEX, "$1<redacted>@")
         }
 
     companion object {
         const val MAX_REDIRECT_HOPS: Int = 5
         private const val CONNECT_TIMEOUT_SECONDS: Long = 15L
         private const val STREAM_BUFFER_BYTES: Int = 16 * 1024
-        private const val USER_AGENT: String = "jkscli/0.1"
+        private const val MAX_POST_BODY_BYTES: Int = 64 * 1024
+        private const val USER_AGENT: String = "jkscli/0.2"
         private val REDIRECT_STATUS_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
+        private val QUEUE_LOCATION_PATH_REGEX: Regex = Regex("""^/queue/item/([0-9]+)/?$""")
+        private val FALLBACK_QUEUE_PATH_REGEX: Regex = Regex("""^(?:/[^/?#]+)*/queue/item/([0-9]+)/?$""")
+        private val URL_USERINFO_REGEX: Regex = Regex("""^([A-Za-z][A-Za-z0-9+.\-]*://)[^/@]+@""")
+        private val RFC9110_HEADER_TOKEN_REGEX: Regex = Regex("""^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$""")
+        private val FORBIDDEN_CRUMB_HEADERS: Set<String> =
+            setOf(
+                "authorization",
+                "cookie",
+                "host",
+                "content-length",
+                "content-type",
+                "transfer-encoding",
+                "connection",
+                "user-agent",
+            )
 
         private fun createHttpClient(
             config: JenkinsConnectionConfig,

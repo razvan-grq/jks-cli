@@ -164,6 +164,8 @@ data class RunDownloadJson(
     @SerialName("run_id")
     val runId: String,
     val files: List<DownloadedArtifactJson>,
+    @SerialName("skipped_artifacts")
+    val skippedArtifacts: List<String> = emptyList(),
 )
 
 @Serializable

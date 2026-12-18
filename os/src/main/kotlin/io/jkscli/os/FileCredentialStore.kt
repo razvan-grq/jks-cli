@@ -249,12 +249,7 @@ class FileCredentialStore(
 
     private fun readCredentialsFile(): CredentialsFileYaml {
         val text = FileIo.readUtf8(credentialsPath)
-        val hasContent =
-            text.lineSequence().any { line ->
-                val trimmed = line.trim()
-                trimmed.isNotEmpty() && !trimmed.startsWith("#")
-            }
-        if (!hasContent) {
+        if (!YamlCodec.hasContent(text)) {
             return CredentialsFileYaml()
         }
         return try {

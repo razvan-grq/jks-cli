@@ -1,5 +1,6 @@
 package io.jkscli.core.model
 
+import io.jkscli.core.text.AsciiTables
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -15,42 +16,31 @@ import java.security.MessageDigest
 object Slugger {
     const val MAX_SEGMENT_LENGTH: Int = 64
 
-    private val UNSAFE_CHAR_REGEX = Regex("[^a-zA-Z0-9._-]")
-    private val WINDOWS_RESERVED_NAMES =
-        setOf(
-            "CON",
-            "PRN",
-            "AUX",
-            "NUL",
-            "COM0",
-            "COM1",
-            "COM2",
-            "COM3",
-            "COM4",
-            "COM5",
-            "COM6",
-            "COM7",
-            "COM8",
-            "COM9",
-            "LPT0",
-            "LPT1",
-            "LPT2",
-            "LPT3",
-            "LPT4",
-            "LPT5",
-            "LPT6",
-            "LPT7",
-            "LPT8",
-            "LPT9",
-        )
-
     fun isWindowsReservedName(segment: String): Boolean {
-        val base = segment.trimEnd('.', ' ').substringBefore('.').uppercase()
-        return base in WINDOWS_RESERVED_NAMES
+        var end = segment.length
+        while (end > 0 && (segment[end - 1] == '.' || segment[end - 1] == ' ')) {
+            end--
+        }
+        val dot = segment.indexOf('.')
+        val stemEnd = if (dot in 0 until end) dot else end
+        return when (stemEnd) {
+            3 ->
+                segment.regionMatches(0, "CON", 0, 3, ignoreCase = true) ||
+                    segment.regionMatches(0, "PRN", 0, 3, ignoreCase = true) ||
+                    segment.regionMatches(0, "AUX", 0, 3, ignoreCase = true) ||
+                    segment.regionMatches(0, "NUL", 0, 3, ignoreCase = true)
+            4 ->
+                segment[3] in '0'..'9' &&
+                    (
+                        segment.regionMatches(0, "COM", 0, 3, ignoreCase = true) ||
+                            segment.regionMatches(0, "LPT", 0, 3, ignoreCase = true)
+                    )
+            else -> false
+        }
     }
 
     fun slug(raw: String): String {
-        var sanitized = UNSAFE_CHAR_REGEX.replace(raw, "_")
+        var sanitized = replaceUnsafeChars(raw, lowercase = false)
 
         if (sanitized.isEmpty() || sanitized == "." || sanitized == "..") {
             sanitized = "_"
@@ -72,7 +62,7 @@ object Slugger {
         return if (sanitized == raw) {
             sanitized
         } else {
-            val truncatedBase = if (sanitized.length > maxBase) sanitized.take(maxBase).trimEnd('.') else sanitized
+            val truncatedBase = if (sanitized.length > maxBase) sanitized.take(maxBase).trimEnd('.').ifEmpty { "_" } else sanitized
             "$truncatedBase-${shortSha256(raw)}"
         }
     }
@@ -89,8 +79,8 @@ object Slugger {
         child: String?,
         number: Int,
     ): String {
-        val jobPart = cleanReadablePart(jobAliasOrPath, maxLen = 40)
-        val childPart = child?.let { cleanReadablePart(it, maxLen = 40) }
+        val jobPart = cleanReadablePart(jobAliasOrPath)
+        val childPart = child?.let { cleanReadablePart(it) }
         val tupleCanonical = "$jobAliasOrPath\u0000${child ?: ""}\u0000${if (child != null) "1" else "0"}\u0000$number"
         val tupleHash = shortSha256(tupleCanonical, hexChars = 8)
 
@@ -111,20 +101,17 @@ object Slugger {
             var i = 0
             while (length < hexChars && i < bytes.size) {
                 val b = bytes[i].toInt() and 0xFF
-                append(HEX_CHARS[b ushr 4])
+                append(AsciiTables.HEX_LOWER[b ushr 4])
                 if (length < hexChars) {
-                    append(HEX_CHARS[b and 0x0F])
+                    append(AsciiTables.HEX_LOWER[b and 0x0F])
                 }
                 i++
             }
         }
     }
 
-    private fun cleanReadablePart(
-        raw: String,
-        maxLen: Int,
-    ): String {
-        var cleaned = UNSAFE_CHAR_REGEX.replace(raw, "_").lowercase()
+    private fun cleanReadablePart(raw: String): String {
+        var cleaned = replaceUnsafeChars(raw, lowercase = true)
         if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") {
             cleaned = "_"
         }
@@ -134,8 +121,33 @@ object Slugger {
         if (isWindowsReservedName(cleaned)) {
             cleaned = "_$cleaned"
         }
-        return cleaned.take(maxLen).trimEnd('.').ifEmpty { "_" }
+        return cleaned.take(READABLE_PART_MAX_LEN).trimEnd('.').ifEmpty { "_" }
     }
 
-    private const val HEX_CHARS = "0123456789abcdef"
+    private const val READABLE_PART_MAX_LEN: Int = 40
+
+    private fun replaceUnsafeChars(
+        raw: String,
+        lowercase: Boolean,
+    ): String {
+        var needsCopy = false
+        for (i in 0 until raw.length) {
+            val ch = raw[i]
+            if (!AsciiTables.isIdChar(ch) || (lowercase && ch in 'A'..'Z')) {
+                needsCopy = true
+                break
+            }
+        }
+        if (!needsCopy) return raw
+        val sb = StringBuilder(raw.length)
+        for (i in 0 until raw.length) {
+            val ch = raw[i]
+            when {
+                !AsciiTables.isIdChar(ch) -> sb.append('_')
+                lowercase && ch in 'A'..'Z' -> sb.append((ch.code or 0x20).toChar())
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 }

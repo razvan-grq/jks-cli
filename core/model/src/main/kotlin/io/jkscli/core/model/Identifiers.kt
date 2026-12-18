@@ -1,13 +1,12 @@
 package io.jkscli.core.model
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
+import io.jkscli.core.text.AsciiTables
+import io.jkscli.core.text.PathNormalizer
+import io.jkscli.core.text.PercentCodec
 
 @Spec("CONFIG-03", "NAMING-01")
 object IdentifierRules {
-    private val IDENTIFIER_REGEX = Regex("^[a-zA-Z0-9._-]+$")
-
-    fun isValidName(name: String): Boolean = IDENTIFIER_REGEX.matches(name)
+    fun isValidName(name: String): Boolean = AsciiTables.isIdentifier(name)
 
     fun validateProfileName(name: String): String {
         if (!isValidName(name)) {
@@ -34,21 +33,28 @@ object IdentifierRules {
 }
 
 /**
- * Target syntax used by `run start` and `job params` (`NAMING-01`):
- * - `<job>:<child>` (multibranch)
- * - `<job>` (non-multibranch or job-only with branch inferred)
+ * Target syntax used by `run start` and `job params` (`NAMING-01`, `CONFIG-02`):
+ * - `[<profile>@]<job>:<child>` (multibranch)
+ * - `[<profile>@]<job>` (non-multibranch or job-only with branch inferred)
  * - `:<child>` (branch-only with job inferred)
  *
  * Target commands NEVER split on `#`; they split on the FIRST `:` only.
  */
-@Spec("NAMING-01")
+@Spec("NAMING-01", "CONFIG-02")
 data class Target(
     val job: String?,
     val child: String?,
+    val profile: String? = null,
 ) {
     init {
         if (job == null && child == null) {
             throw UsageException("Target must specify a job, a child branch, or both")
+        }
+        if (profile != null) {
+            IdentifierRules.validateProfileName(profile)
+            if (job == null) {
+                throw UsageException("Target with profile prefix '$profile@' must specify a job")
+            }
         }
         if (job != null && job.isBlank()) {
             throw UsageException("Target job cannot be blank")
@@ -58,12 +64,14 @@ data class Target(
         }
     }
 
-    fun format(): String =
-        when {
-            job != null && child != null -> "$job:$child"
-            job != null -> job
+    fun format(): String {
+        val prefix = if (profile != null) "$profile@" else ""
+        return when {
+            job != null && child != null -> "$prefix$job:$child"
+            job != null -> "$prefix$job"
             else -> ":$child"
         }
+    }
 
     override fun toString(): String = format()
 
@@ -75,19 +83,37 @@ data class Target(
             }
 
             val colonIdx = trimmed.indexOf(':')
+            val rawJobPart: String
+            val childPart: String?
             if (colonIdx == -1) {
-                return Target(job = trimmed, child = null)
+                rawJobPart = trimmed
+                childPart = null
+            } else {
+                rawJobPart = trimmed.substring(0, colonIdx)
+                childPart = trimmed.substring(colonIdx + 1)
+                if (childPart.isEmpty()) {
+                    throw UsageException("Invalid target '$raw': missing child name after ':'")
+                }
             }
 
-            val jobPart = trimmed.substring(0, colonIdx)
-            val childPart = trimmed.substring(colonIdx + 1)
-            if (childPart.isEmpty()) {
-                throw UsageException("Invalid target '$raw': missing child name after ':'")
+            val atIdx = rawJobPart.indexOf('@')
+            if (atIdx >= 0) {
+                val profilePart = rawJobPart.substring(0, atIdx)
+                val jobPart = rawJobPart.substring(atIdx + 1)
+                if (profilePart.isEmpty() || jobPart.isEmpty()) {
+                    throw UsageException("Invalid target '$raw': expected [<profile>@]<job>[:<child>]")
+                }
+                return Target(
+                    job = jobPart,
+                    child = childPart,
+                    profile = IdentifierRules.validateProfileName(profilePart),
+                )
             }
 
             return Target(
-                job = jobPart.ifEmpty { null },
+                job = rawJobPart.ifEmpty { null },
                 child = childPart,
+                profile = null,
             )
         }
     }
@@ -259,11 +285,7 @@ data class RunId(
  */
 @Spec("NAMING-02")
 object JenkinsPathEncoder {
-    private val NAME_ENCODER_UNSAFE = setOf('#', '%', '/', '?', '[', ']', '\\')
-
-    fun encodePathSegment(segment: String): String =
-        URLEncoder.encode(segment, StandardCharsets.UTF_8)
-            .replace("+", "%20")
+    fun encodePathSegment(segment: String): String = PercentCodec.encodePathSegment(segment)
 
     /**
      * Exact match for Jenkins `branch-api`'s `jenkins.branch.NameEncoder.encode(String)`:
@@ -271,23 +293,7 @@ object JenkinsPathEncoder {
      * `[`, `]`, and `\` in uppercase hex, leaving all other characters (`(`, `@`, `=`, `,`, `+`,
      * spaces, non-ASCII UTF-8) unencoded in the child job's `name`.
      */
-    fun encodeBranchJobName(branch: String): String =
-        when (branch) {
-            "" -> ""
-            "." -> "%2E"
-            ".." -> "%2E%2E"
-            else ->
-                buildString(branch.length) {
-                    for (ch in branch) {
-                        if (ch in NAME_ENCODER_UNSAFE) {
-                            append('%')
-                            append(ch.code.toString(16).uppercase().padStart(2, '0'))
-                        } else {
-                            append(ch)
-                        }
-                    }
-                }
-        }
+    fun encodeBranchJobName(branch: String): String = PercentCodec.encodeJenkinsBranchName(branch)
 
     /**
      * Encodes a multibranch child branch name into its Jenkins HTTP `/job/<segment>` path segment:
@@ -301,20 +307,20 @@ object JenkinsPathEncoder {
         jenkinsJobPath: String,
         child: String? = null,
     ): String {
-        val segments =
-            jenkinsJobPath.split('/')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-        if (segments.isEmpty()) {
+        val sb = StringBuilder(jenkinsJobPath.length + 32)
+        PathNormalizer.forEachSegment(jenkinsJobPath, trimSegments = true) { start, end ->
+            if (sb.isNotEmpty()) sb.append('/')
+            sb.append("job/")
+            sb.append(encodePathSegment(jenkinsJobPath.substring(start, end)))
+        }
+        if (sb.isEmpty()) {
             throw UsageException("Jenkins job path cannot be empty")
         }
-
-        val encoded = segments.joinToString("/") { "job/${encodePathSegment(it)}" }
-        return if (child != null) {
-            "$encoded/job/${encodeMultibranchChild(child)}"
-        } else {
-            encoded
+        if (child != null) {
+            sb.append("/job/")
+            sb.append(encodeMultibranchChild(child))
         }
+        return sb.toString()
     }
 
     fun buildPath(

@@ -35,9 +35,6 @@ enum class RunStatus(
     val isActive: Boolean
         get() = this == QUEUED || this == RUNNING
 
-    val isTerminal: Boolean
-        get() = !isActive
-
     companion object {
         fun parse(raw: String): RunStatus {
             val normalized = raw.trim().lowercase()
@@ -194,12 +191,36 @@ data class DownstreamRunRef(
 )
 
 @Serializable
+@Spec("COMMANDS-02", "TRIGGER-04", "TRIGGER-06")
+data class ChangeRequestInfo(
+    val id: String,
+    @SerialName("source_branch")
+    val sourceBranch: String? = null,
+    @SerialName("target_branch")
+    val targetBranch: String? = null,
+    val title: String? = null,
+    val url: String? = null,
+    @SerialName("is_fork")
+    val isFork: Boolean = false,
+)
+
+@Serializable
+@Spec("TRIGGER-05")
+data class TriggerResult(
+    @SerialName("queue_id")
+    val queueId: Long,
+    @SerialName("queue_url")
+    val queueUrl: String,
+)
+
+@Serializable
 data class RunSummary(
     val profile: String,
     @SerialName("run_id")
     val runId: String,
     val job: String,
     val child: String? = null,
+    val title: String? = null,
     val number: Int? = null,
     @SerialName("queue_id")
     val queueId: Long? = null,

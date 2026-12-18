@@ -8,44 +8,88 @@ import io.jkscli.core.model.UsageException
  */
 @Spec("COMMANDS-06")
 object DurationParser {
-    private val TOKEN_REGEX = Regex("""(\d+)(ms|s|m|h)""")
-
     fun parseMillis(raw: String): Long {
-        val trimmed = raw.trim().lowercase()
-        if (trimmed.isEmpty()) {
-            throw UsageException("Duration cannot be empty")
-        }
-        val matches = TOKEN_REGEX.findAll(trimmed).toList()
-        if (matches.isEmpty() || matches.joinToString("") { it.value } != trimmed) {
-            throw UsageException(
-                "Invalid duration '$raw': expected combinations like '20s', '5m', '1m30s', or '1h'",
-            )
-        }
-        var total = 0L
-        for (m in matches) {
-            val amount =
-                m.groupValues[1].toLongOrNull()
-                    ?: throw UsageException("Duration '$raw' is out of range")
-            val multiplier =
-                when (m.groupValues[2]) {
-                    "ms" -> 1L
-                    "s" -> 1_000L
-                    "m" -> 60_000L
-                    "h" -> 3_600_000L
-                    else -> throw UsageException("Invalid duration unit in '$raw'")
-                }
-            total =
-                try {
-                    Math.addExact(total, Math.multiplyExact(amount, multiplier))
-                } catch (e: ArithmeticException) {
-                    throw UsageException("Duration '$raw' is out of range", e)
-                }
-        }
+        val total = parseNonNegativeMillis(raw)
         if (total <= 0L) {
             throw UsageException("Duration must be greater than zero, got '$raw'")
         }
         return total
     }
+
+    fun parseNonNegativeMillis(raw: String): Long {
+        var start = 0
+        var end = raw.length
+        while (start < end && raw[start].isWhitespace()) start++
+        while (end > start && raw[end - 1].isWhitespace()) end--
+        if (start == end) {
+            throw UsageException("Duration cannot be empty")
+        }
+
+        var i = start
+        var total = 0L
+        while (i < end) {
+            val (amount, afterDigits) = parseAmount(raw, i, end)
+            val (multiplier, afterUnit) = parseUnit(raw, afterDigits, end)
+            total = addScaled(total, amount, multiplier, raw)
+            i = afterUnit
+        }
+        return total
+    }
+
+    private fun parseAmount(
+        raw: String,
+        start: Int,
+        end: Int,
+    ): Pair<Long, Int> {
+        var i = start
+        var amount = 0L
+        while (i < end && raw[i] in '0'..'9') {
+            val digit = (raw[i] - '0').toLong()
+            amount =
+                try {
+                    Math.addExact(Math.multiplyExact(amount, 10L), digit)
+                } catch (e: ArithmeticException) {
+                    throw UsageException("Duration '$raw' is out of range", e)
+                }
+            i++
+        }
+        if (i == start || i == end) {
+            throw invalidDuration(raw)
+        }
+        return amount to i
+    }
+
+    private fun parseUnit(
+        raw: String,
+        start: Int,
+        end: Int,
+    ): Pair<Long, Int> {
+        val c1 = raw[start].lowercaseChar()
+        return when {
+            c1 == 'm' && start + 1 < end && raw[start + 1].lowercaseChar() == 's' -> 1L to (start + 2)
+            c1 == 'm' -> 60_000L to (start + 1)
+            c1 == 's' -> 1_000L to (start + 1)
+            c1 == 'h' -> 3_600_000L to (start + 1)
+            else -> throw invalidDuration(raw)
+        }
+    }
+
+    private fun addScaled(
+        total: Long,
+        amount: Long,
+        multiplier: Long,
+        raw: String,
+    ): Long =
+        try {
+            Math.addExact(total, Math.multiplyExact(amount, multiplier))
+        } catch (e: ArithmeticException) {
+            throw UsageException("Duration '$raw' is out of range", e)
+        }
+
+    private fun invalidDuration(raw: String): UsageException =
+        UsageException(
+            "Invalid duration '$raw': expected combinations like '20s', '5m', '1m30s', or '1h'",
+        )
 
     /**
      * Computes `nowMillis + timeoutMillis` with saturation at [Long.MAX_VALUE] so very large timeouts

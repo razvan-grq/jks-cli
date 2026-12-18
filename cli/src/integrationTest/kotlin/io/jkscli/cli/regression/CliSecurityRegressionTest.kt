@@ -1,4 +1,6 @@
-package io.jkscli.cli
+package io.jkscli.cli.regression
+
+import io.jkscli.cli.*
 
 import com.github.ajalt.clikt.testing.test
 import io.jkscli.core.config.AliasesOverlayYaml
@@ -36,7 +38,7 @@ import kotlin.test.assertTrue
  * Permanent end-to-end asserting regression tests for Milestone 1 adversarial review findings in `:cli`:
  * CR-01, CR-04, CR-05, CR-08, CR-09, CR-10, CR-11, CR-14, CR-15, CR-16, CR-17, CR-18, CR-20, CR-22, CR-23, CR-25, CR-32.
  */
-class AdversarialCliRegressionTest {
+class CliSecurityRegressionTest {
     private val nonGitRunner =
         object : ProcessRunner {
             override fun run(
@@ -46,10 +48,7 @@ class AdversarialCliRegressionTest {
             ): ProcessResult = ProcessResult(exitCode = 128, stdout = "", stderr = "not a git repo")
         }
 
-    private fun gitRepoRunner(
-        remoteUrl: String,
-        branch: String,
-    ): ProcessRunner =
+    private fun gitRepoRunner(): ProcessRunner =
         object : ProcessRunner {
             override fun run(
                 command: List<String>,
@@ -59,8 +58,8 @@ class AdversarialCliRegressionTest {
                 when {
                     command == listOf("git", "rev-parse", "--is-inside-work-tree") -> ProcessResult(0, "true\n", "")
                     command == listOf("git", "remote") -> ProcessResult(0, "origin\n", "")
-                    command == listOf("git", "remote", "get-url", "origin") -> ProcessResult(0, "$remoteUrl\n", "")
-                    command == listOf("git", "branch", "--show-current") -> ProcessResult(0, "$branch\n", "")
+                    command == listOf("git", "remote", "get-url", "origin") -> ProcessResult(0, "git@github.com:org/service-a.git\n", "")
+                    command == listOf("git", "branch", "--show-current") -> ProcessResult(0, "feature/x\n", "")
                     else -> ProcessResult(128, "", "no upstream")
                 }
         }
@@ -165,13 +164,15 @@ class AdversarialCliRegressionTest {
         assertEquals(0, overwriteRes.statusCode)
         assertEquals("from-jenkins\n", FileIo.readUtf8(existingMakefile))
 
-        // Artifact targeting .git/config MUST be rejected with exit 10
-        val gitAttackRc =
-            executeWithExitTrap(
-                JksCommand(deps),
-                arrayOf("run", "download", "service-a#15", "-o", repoDir.toString(), "--overwrite"),
+        // IO-02 / CR-36: artifact targeting .git/config is skipped with warning + skipped_artifacts and never written
+        val gitAttackRes =
+            JksCommand(deps).test(
+                listOf("run", "download", "service-a#15", "-o", repoDir.toString(), "--overwrite", "--json"),
             )
-        assertEquals(ExitCode.USAGE_OR_VALIDATION.code, gitAttackRc)
+        assertEquals(0, gitAttackRes.statusCode)
+        val gitAttackJson = JsonCodec.decode(RunDownloadJson.serializer(), gitAttackRes.stdout)
+        assertEquals(listOf(".git/config"), gitAttackJson.skippedArtifacts)
+        assertTrue(gitAttackRes.stderr.contains(".git/config"))
         assertFalse(Files.exists(repoDir.resolve(".git/config")))
     }
 
@@ -272,7 +273,7 @@ class AdversarialCliRegressionTest {
             buildDeps(
                 homeDir = homeDir,
                 mock = mock,
-                processRunner = gitRepoRunner("git@github.com:org/service-a.git", "feature/x"),
+                processRunner = gitRepoRunner(),
             )
 
         val listRes = JksCommand(deps).test(listOf("run", "list", "--mine", "--json"))
@@ -476,13 +477,30 @@ class AdversarialCliRegressionTest {
         AtomicFileWriter.writeUtf8(foreignDir.resolve("existing.txt"), "keep")
 
         val deps = buildDeps(homeDir, mock)
-        val res = JksCommand(deps).test(listOf("run", "watch", "service-a#14", "--save", foreignDir.toString(), "--json"))
-        assertEquals(ExitCode.RUNTIME_ERROR.code, res.statusCode)
-        val json = JsonCodec.decode(RunWatchJson.serializer(), res.stdout)
-        val entry = json.results.single()
-        assertEquals(RunStatus.SUCCESS, entry.status, "Run's real terminal status must be preserved")
-        assertTrue(entry.saveError != null)
+        // IO-04: foreign non-empty directory is refused up-front with exit 10 and files remain untouched
+        val foreignRc =
+            executeWithExitTrap(
+                JksCommand(deps),
+                arrayOf("run", "watch", "service-a#14", "--save", foreignDir.toString(), "--json"),
+            )
+        assertEquals(ExitCode.USAGE_OR_VALIDATION.code, foreignRc)
         assertEquals("keep", FileIo.readUtf8(foreignDir.resolve("existing.txt")))
+
+        // IO-04 / R1: an unwritable save directory fails during save, prints JSON with real status + save_error, and exits 15
+        val readOnlyDir = Files.createDirectories(homeDir.resolve("readonly-save"))
+        readOnlyDir.toFile().setWritable(false)
+        try {
+            if (!Files.isWritable(readOnlyDir)) {
+                val res = JksCommand(deps).test(listOf("run", "watch", "service-a#14", "--save", readOnlyDir.toString(), "--json"))
+                assertEquals(ExitCode.RUNTIME_ERROR.code, res.statusCode)
+                val json = JsonCodec.decode(RunWatchJson.serializer(), res.stdout)
+                val entry = json.results.single()
+                assertEquals(RunStatus.SUCCESS, entry.status, "Run's real terminal status must be preserved")
+                assertTrue(entry.saveError != null)
+            }
+        } finally {
+            readOnlyDir.toFile().setWritable(true)
+        }
     }
 
     @Test

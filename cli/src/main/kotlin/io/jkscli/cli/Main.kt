@@ -5,7 +5,6 @@ import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.core.findOrSetObject
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
@@ -32,6 +31,8 @@ class JksCommand(
         subcommands(
             AuthCommand(),
             ProfileCommand(),
+            JobCommand(),
+            AliasCommand(),
             CompletionCommand(),
             ApiCommand(),
             RunCommand(),
@@ -40,7 +41,7 @@ class JksCommand(
 
     override fun run() {
         val env = deps.envProvider()
-        val effectiveNoColor = noColor || env.containsKey("NO_COLOR")
+        val effectiveNoColor = noColor || env["NO_COLOR"]?.isNotEmpty() == true
         val global =
             GlobalOptions(
                 profile = profile,

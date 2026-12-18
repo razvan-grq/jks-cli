@@ -25,31 +25,31 @@ profiles:
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
 - **Rule:** Tokens are sent only over HTTPS. Plain HTTP is refused with exit `11` unless `allow_insecure_localhost: true` is set in the profile **and** the target host is literally `127.0.0.1`, `::1`, `[::1]`, or `localhost` (and resolves exclusively to loopback addresses). Arbitrary DNS hostnames are rejected even if they resolve to `127.0.0.1` (prevents DNS-rebinding TOCTOU).
 - **Done when:** `http://127.0.0.1` without the flag exits `11`; `http://rebind.evil.test` resolving to `127.0.0.1` with the flag exits `11`; `http://127.0.0.1` and `http://localhost` with the flag succeed.
-- **Verified by:** `LoopbackGuardAndTlsTest`, `AdversarialJenkinsRegressionTest`
+- **Verified by:** `LoopbackGuardAndTlsTest`, `JenkinsSecurityRegressionTest`
 
 ### AUTH-03 — Manual redirects with permanent auth stripping & bound-origin path guard
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
 - **Rule:** HTTP redirects are followed manually up to 5 hops (`> 5` hops exits `15`). Once any redirect hop leaves the bound `config.origin`, `Authorization` and `Cookie` headers are stripped permanently for that hop and **never** re-attached even if a subsequent hop redirects back to `config.origin`. HTTPS→HTTP downgrades fail with exit `11`. Any redirect landing on `config.origin` must satisfy `API-01` (blocking redirects to `/build*`, `/doDelete`, etc. with exit `15`).
 - **Done when:** Cross-origin artifact download strips auth on external host; `jenkins → external → jenkins` sends no auth on hop 3; same-origin redirect to `/build` is refused without executing; HTTP downgrade exits `11`.
-- **Verified by:** `JenkinsClientAndArchiverTest`, `AdversarialJenkinsRegressionTest`
+- **Verified by:** `JenkinsClientAndArchiverTest`, `JenkinsSecurityRegressionTest`
 
 ### AUTH-04 — Private-CA TLS via PEM `SSLContext` (`tls_trust`)
 - **Axes:** `compat` | `0.1` | `must` | `verified-live`
 - **Rule:** Uses bundled JDK `cacerts` by default (macOS `KeychainStore` JNI throws `UnsatisfiedLinkError` under GraalVM CE 25). Private corporate CAs are configured via `tls_trust: <path-to-pem>` (`TLSv1.3` `SSLContext` with full hostname verification). Relative `tls_trust` paths resolve strictly against `configDir` (never CWD); leading `~/` expands against `user.home`; `~otheruser` is rejected with exit `10`.
 - **Done when:** Untrusted CA exits `15`; matching cert with `tls_trust` exits `0` on native binary; relative `tls_trust` never loads a CWD file.
-- **Verified by:** `LoopbackGuardAndTlsTest`, `AdversarialCliRegressionTest`, `.github/scripts/verify-native.sh`, `spike/stack-gates.md`
+- **Verified by:** `LoopbackGuardAndTlsTest`, `CliSecurityRegressionTest`, `.github/scripts/verify-native.sh`, `spike/stack-gates.md`
 
 ### AUTH-05 — Interactive `auth login` with verified-before-write semantics
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
 - **Rule:** `jks auth login [-P <name>]` guards credential path safety first, prints `<url>/me/security/` (never `/me/configure`, which returns `404` on Jenkins `2.580.3` LTS), reads the hidden API token via JDK `System.console().readPassword()` (avoiding Mordant PTY echo under native-image), and verifies `/whoAmI/api/json` **before** persisting `profiles/<name>.yaml`, `config.yaml`, or `credentials.yaml`. A rejected token leaves zero files behind.
 - **Done when:** Real PTY login hides the secret (`secret_echoed=False`), writes `0600` credentials, and succeeds on `auth status`; wrong token exits `11` and creates no profile/config/credentials files.
-- **Verified by:** `Milestone1CliIntegrationTest`, `AdversarialCliRegressionTest`, `.github/scripts/verify-native.sh`
+- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `.github/scripts/verify-native.sh`
 
 ### AUTH-06 — `auth status` and `auth logout`
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
 - **Rule:** `jks auth status [-P <name>]` performs a read-only `GET /whoAmI/api/json` check and reports profile, URL, configured user, and resolved Jenkins user. `jks auth logout [-P <name>]` removes the stored token; explicit `-P <name>` removes orphaned tokens even if `profiles/<name>.yaml` was already deleted.
 - **Done when:** `auth status` returns `0` when valid and `11` after `auth logout`; `auth logout -P deleted` cleans up orphaned entries cleanly.
-- **Verified by:** `Milestone1CliIntegrationTest`, `.github/scripts/verify-native.sh`, `spike/jenkins-api.md`
+- **Verified by:** `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.sh`, `spike/jenkins-api.md`
 
 ### AUTH-07 — Concurrency-safe credential updates
 - **Axes:** `ops` | `0.1` | `must` | `verified-test`

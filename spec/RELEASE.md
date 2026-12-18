@@ -15,7 +15,7 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Axes:** `ops` | `0.1` | `should` | `verified-test`
 - **Rule:** Provide an internal-only fluent Kotlin DSL (`givenJenkins { ... }` in `0.1`, plus internal trigger builders in `0.2`; no public API stability promise) built on `ktor-client-mock` and backed by sanitized golden fixtures captured from real containerized Jenkins LTS (`spike/jenkins/docker-compose.yml`).
 - **Done when:** Offline tests cover standalone and multibranch scenarios using `givenJenkins` + contract tests over all 14 golden fixtures.
-- **Verified by:** `GoldenFixturesContractTest`, `MultibranchGoldenFixtureTest`, `JenkinsClientAndArchiverTest`, `Milestone1CliIntegrationTest`
+- **Verified by:** `GoldenFixturesContractTest`, `MultibranchGoldenFixtureTest`, `JenkinsClientAndArchiverTest`, `CliWorkflowIntegrationTest`
 
 ### RELEASE-03 — Release pipeline hardening (SHA-pinned actions, dynamic `--version`, checksums)
 - **Axes:** `ops` | `0.1` | `must` | `verified-test`

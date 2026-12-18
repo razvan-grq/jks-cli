@@ -8,7 +8,9 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +30,7 @@ data class RecordedRequest(
     val method: String,
     val url: String,
     val headers: Map<String, String>,
+    val body: String? = null,
 )
 
 @Spec("RELEASE-02")
@@ -56,8 +59,11 @@ class JenkinsServerBuilder internal constructor(
     private var whoAmIUser: String = "jdoe"
     private var whoAmIAuthenticated: Boolean = true
     private var requiredBasicAuth: String? = null
+    private var requiredCrumb: Pair<String, String>? = null
     private val jobs = LinkedHashMap<String, JobSpec>()
     private val queueItems = LinkedHashMap<Long, QueueItemSpec>()
+    private val triggerQueueIds = LinkedHashMap<String, Long>()
+    private var nextAutoQueueId: Long = 100L
     private val customRoutes = LinkedHashMap<String, MockRoute>()
     private val externalRoutes = LinkedHashMap<String, MockRoute>()
 
@@ -77,6 +83,22 @@ class JenkinsServerBuilder internal constructor(
             java.util.Base64.getEncoder()
                 .encodeToString("$user:$token".toByteArray(Charsets.UTF_8))
         requiredBasicAuth = "Basic $encoded"
+    }
+
+    fun requireCrumb(
+        headerName: String = "Jenkins-Crumb",
+        crumbValue: String = "mock-crumb-123",
+    ) {
+        requiredCrumb = headerName to crumbValue
+    }
+
+    fun triggerReturnsQueueId(
+        jobPath: String,
+        queueId: Long,
+        child: String? = null,
+    ) {
+        val key = "${jobPath.trim('/')}${if (child != null) ":$child" else ""}"
+        triggerQueueIds[key] = queueId
     }
 
     fun job(
@@ -177,11 +199,13 @@ class JenkinsServerBuilder internal constructor(
                 val headerMap =
                     request.headers.entries().associate { (k, v) -> k to v.joinToString(", ") }
 
+                val bodyText = (request.body as? TextContent)?.text
                 recorded.add(
                     RecordedRequest(
                         method = request.method.value,
                         url = fullUrl,
                         headers = headerMap,
+                        body = bodyText,
                     ),
                 )
 
@@ -198,7 +222,27 @@ class JenkinsServerBuilder internal constructor(
                     }
                 }
 
-                val matched = routes[fullUrl] ?: routes[pathWithoutQuery]
+                val expectedCrumb = requiredCrumb
+                if (request.method == HttpMethod.Post && expectedCrumb != null && reqOrigin == boundOrigin) {
+                    if (request.headers[expectedCrumb.first] != expectedCrumb.second) {
+                        return@MockEngine respond(
+                            content = "No valid crumb was included in the request",
+                            status = HttpStatusCode.Forbidden,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Plain.toString()),
+                        )
+                    }
+                }
+
+                val methodKey = "${request.method.value} $pathWithoutQuery"
+                val matched =
+                    customRoutes[methodKey]
+                        ?: customRoutes[fullUrl]
+                        ?: customRoutes[pathWithoutQuery]
+                        ?: externalRoutes[fullUrl]
+                        ?: externalRoutes[pathWithoutQuery]
+                        ?: routes[methodKey]
+                        ?: routes[fullUrl]
+                        ?: routes[pathWithoutQuery]
                 if (matched == null) {
                     respond(
                         content = "Not Found: $pathWithoutQuery",
@@ -235,6 +279,18 @@ class JenkinsServerBuilder internal constructor(
     }
 
     private fun registerDefaultRoutes(routes: MutableMap<String, MockRoute>) {
+        // /crumbIssuer/api/json (when requireCrumb is configured)
+        val crumbSpec = requiredCrumb
+        if (crumbSpec != null) {
+            val crumbJson =
+                buildJsonObject {
+                    put("_class", "hudson.security.csrf.DefaultCrumbIssuer")
+                    put("crumbRequestField", crumbSpec.first)
+                    put("crumb", crumbSpec.second)
+                }.toString()
+            routes["$baseUrl/crumbIssuer/api/json"] = MockRoute(200, crumbJson, ContentType.Application.Json.toString())
+        }
+
         // /whoAmI/api/json
         val whoAmIJson =
             buildJsonObject {
@@ -282,7 +338,7 @@ class JenkinsServerBuilder internal constructor(
                         "jobs",
                         buildJsonArray {
                             for (childJob in childJobs) {
-                                add(renderJobJson(childJob, child = null))
+                                add(renderJobJson(childJob))
                             }
                         },
                     )
@@ -294,7 +350,8 @@ class JenkinsServerBuilder internal constructor(
         for (job in jobs.values) {
             val jobUrl = "$baseUrl/${JenkinsPathEncoder.jobPath(job.path)}"
             routes["$jobUrl/api/json"] =
-                MockRoute(200, renderJobJson(job, child = null).toString(), ContentType.Application.Json.toString())
+                MockRoute(200, renderJobJson(job).toString(), ContentType.Application.Json.toString())
+            registerTriggerRoutes(routes, jobUrl, job.path, child = null, hasParams = job.params.isNotEmpty())
 
             for (run in job.runs.values) {
                 registerRunRoutes(routes, job.path, child = null, run = run)
@@ -308,6 +365,7 @@ class JenkinsServerBuilder internal constructor(
                         renderChildJobJson(job, childSpec).toString(),
                         ContentType.Application.Json.toString(),
                     )
+                registerTriggerRoutes(routes, childUrl, job.path, child = childSpec.name, hasParams = childSpec.params.isNotEmpty())
                 for (run in childSpec.runs.values) {
                     registerRunRoutes(routes, job.path, child = childSpec.name, run = run)
                 }
@@ -368,15 +426,12 @@ class JenkinsServerBuilder internal constructor(
         }
     }
 
-    private fun renderJobJson(
-        job: JobSpec,
-        child: String?,
-    ): JsonObject =
+    private fun renderJobJson(job: JobSpec): JsonObject =
         buildJsonObject {
             put("_class", if (job.children.isNotEmpty()) "org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject" else "org.jenkinsci.plugins.workflow.job.WorkflowJob")
             put("name", job.path.substringAfterLast('/'))
             put("fullName", job.path)
-            put("url", "$baseUrl/${JenkinsPathEncoder.jobPath(job.path, child)}/")
+            put("url", "$baseUrl/${JenkinsPathEncoder.jobPath(job.path, child = null)}/")
             put("property", renderParamProperties(job.params))
             put(
                 "builds",
@@ -398,6 +453,37 @@ class JenkinsServerBuilder internal constructor(
             }
         }
 
+    private fun registerTriggerRoutes(
+        routes: MutableMap<String, MockRoute>,
+        jobUrl: String,
+        jobPath: String,
+        child: String?,
+        hasParams: Boolean,
+    ) {
+        val key = "$jobPath${if (child != null) ":$child" else ""}"
+        val queueId = triggerQueueIds[key] ?: nextAutoQueueId++
+        val location = "$baseUrl/queue/item/$queueId/"
+        val created =
+            MockRoute(
+                status = 201,
+                body = "",
+                contentType = ContentType.Text.Plain.toString(),
+                extraHeaders = mapOf(HttpHeaders.Location to location),
+            )
+        if (hasParams) {
+            routes["POST $jobUrl/build"] =
+                MockRoute(
+                    status = 400,
+                    body = "Nothing is submitted (parameterized job requires /buildWithParameters)",
+                    contentType = ContentType.Text.Plain.toString(),
+                )
+            routes["POST $jobUrl/buildWithParameters"] = created
+        } else {
+            routes["POST $jobUrl/build"] = created
+            routes["POST $jobUrl/buildWithParameters"] = created
+        }
+    }
+
     private fun renderChildJobJson(
         job: JobSpec,
         childSpec: ChildJobSpec,
@@ -407,9 +493,24 @@ class JenkinsServerBuilder internal constructor(
             put("_class", "org.jenkinsci.plugins.workflow.job.WorkflowJob")
             put("name", encodedName)
             put("fullName", "${job.path}/$encodedName")
-            put("displayName", childSpec.name)
+            put("displayName", childSpec.displayNameOverride ?: childSpec.name)
             put("url", "$baseUrl/${JenkinsPathEncoder.jobPath(job.path, childSpec.name)}/")
-            put("property", renderParamProperties(childSpec.params))
+            put("property", renderChildProperties(childSpec))
+            val cr = childSpec.changeRequest
+            if (cr != null && (cr.title != null || cr.url != null)) {
+                put(
+                    "actions",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("_class", "jenkins.scm.api.metadata.ObjectMetadataAction")
+                                if (cr.title != null) put("objectDisplayName", cr.title)
+                                if (cr.url != null) put("objectUrl", cr.url)
+                            },
+                        )
+                    },
+                )
+            }
             put(
                 "builds",
                 buildJsonArray {
@@ -419,6 +520,61 @@ class JenkinsServerBuilder internal constructor(
                 },
             )
         }
+
+    private fun renderChildProperties(childSpec: ChildJobSpec): JsonArray {
+        val base = renderParamProperties(childSpec.params)
+        val cr = childSpec.changeRequest
+        val nonCrHead = childSpec.branchHeadClass
+        if (cr == null && nonCrHead == null) return base
+        if (cr != null && cr.provider == "unknown") return base
+        return buildJsonArray {
+            base.forEach { add(it) }
+            add(
+                buildJsonObject {
+                    put("_class", "org.jenkinsci.plugins.workflow.multibranch.BranchJobProperty")
+                    put(
+                        "branch",
+                        buildJsonObject {
+                            put("name", childSpec.name)
+                            put(
+                                "head",
+                                if (cr != null) {
+                                    val headClass =
+                                        when (cr.provider) {
+                                            "gitlab" -> "io.jenkins.plugins.gitlabbranchsource.MergeRequestSCMHead"
+                                            else -> "org.jenkinsci.plugins.github_branch_source.PullRequestSCMHead"
+                                        }
+                                    buildJsonObject {
+                                        put("_class", headClass)
+                                        put("id", cr.id)
+                                        put("name", childSpec.name)
+                                        if (cr.sourceBranch != null) {
+                                            if (cr.provider == "gitlab") {
+                                                put("originName", cr.sourceBranch)
+                                            } else {
+                                                put("sourceBranch", cr.sourceBranch)
+                                            }
+                                        }
+                                        if (cr.targetBranch != null) {
+                                            put("target", buildJsonObject { put("name", cr.targetBranch) })
+                                        }
+                                        if (cr.originClass != null) {
+                                            put("origin", buildJsonObject { put("_class", cr.originClass) })
+                                        }
+                                    }
+                                } else {
+                                    buildJsonObject {
+                                        put("_class", nonCrHead!!)
+                                        put("name", childSpec.name)
+                                    }
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
 
     private fun renderParamProperties(params: List<ParamDefSpec>): JsonArray =
         if (params.isEmpty()) {
@@ -449,7 +605,7 @@ class JenkinsServerBuilder internal constructor(
                                                             "_class",
                                                             if (p.isPassword) "hudson.model.PasswordParameterValue" else "hudson.model.StringParameterValue",
                                                         )
-                                                        if (!p.isPassword && p.default != null) {
+                                                        if (!p.isPassword) {
                                                             put("value", p.default)
                                                         }
                                                     },
@@ -790,6 +946,29 @@ class ChildJobBuilder internal constructor(
     private val spec: ChildJobSpec,
     private val server: JenkinsServerBuilder,
 ) {
+    fun displayName(name: String) {
+        spec.displayNameOverride = name
+    }
+
+    fun branchHead(clazz: String = "jenkins.plugins.git.GitBranchSCMHead") {
+        spec.branchHeadClass = clazz
+    }
+
+    fun changeRequest(
+        id: String,
+        sourceBranch: String? = null,
+        targetBranch: String? = "main",
+        title: String? = null,
+        url: String? = null,
+        provider: String = "github",
+        originClass: String? = "jenkins.scm.api.SCMHeadOrigin\$Default",
+    ) {
+        spec.changeRequest = ChangeRequestSpec(id, sourceBranch, targetBranch, title, url, provider, originClass)
+        if (title != null && spec.displayNameOverride == null) {
+            spec.displayNameOverride = title
+        }
+    }
+
     fun param(
         name: String,
         choices: List<String> = emptyList(),
@@ -860,10 +1039,6 @@ class RunBuilder internal constructor(
 
     fun consoleText(text: String) {
         spec.consoleTextOverride = text
-    }
-
-    fun timestampedConsole(text: String) {
-        spec.timestampedConsoleOverride = text
     }
 
     fun disableWfApi() {
@@ -953,11 +1128,24 @@ internal class JobSpec(
     val children = LinkedHashMap<String, ChildJobSpec>()
 }
 
+internal data class ChangeRequestSpec(
+    val id: String,
+    val sourceBranch: String?,
+    val targetBranch: String?,
+    val title: String?,
+    val url: String?,
+    val provider: String,
+    val originClass: String? = "jenkins.scm.api.SCMHeadOrigin\$Default",
+)
+
 internal class ChildJobSpec(
     val name: String,
 ) {
     val params = mutableListOf<ParamDefSpec>()
     val runs = LinkedHashMap<Int, RunSpec>()
+    var displayNameOverride: String? = null
+    var changeRequest: ChangeRequestSpec? = null
+    var branchHeadClass: String? = null
 }
 
 internal data class ParamDefSpec(
