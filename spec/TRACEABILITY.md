@@ -11,7 +11,7 @@
 | [API-02](API.md) | `invariant` | `0.1` | `must` | `verified-test` | `ApiCommand.kt`, `ApiPathPolicy.kt` | `CliWorkflowIntegrationTest.kt`, `CliSecurityRegressionTest.kt`, `ApiPathPolicyTest.kt` |
 | [API-03](API.md) | `ops` | `0.1` | `must` | `verified-test` | `RunCollector.kt`, `RunDiscovery.kt`, `RunWatchCommand.kt`, `JenkinsClient.kt`, `JenkinsHttpTransport.kt` | `CliWorkflowIntegrationTest.kt`, `JenkinsSecurityRegressionTest.kt` |
 | [API-04](API.md) | `compat` | `0.2` | `should` | `verified-live` | `EnvProxySelector.kt` | `EnvProxySelectorTest.kt` |
-| [AUTH-01](AUTH.md) | `invariant` | `0.1` | `must` | `verified-live` | `AuthCommands.kt`, `PosixFileSecurity.kt`, `Contracts.kt`, `Origin.kt`, `FileCredentialStore.kt` | `OriginAndSluggerTest.kt` |
+| [AUTH-01](AUTH.md) | `invariant` | `0.1` | `must` | `verified-live` | `AuthCommands.kt`, `PosixFileSecurity.kt`, `WindowsAclSecurity.kt`, `Contracts.kt`, `Origin.kt`, `FileCredentialStore.kt` | `WindowsAclSecurityTest.kt`, `OriginAndSluggerTest.kt` |
 | [AUTH-02](AUTH.md) | `invariant` | `0.1` | `must` | `verified-test` | `JenkinsClient.kt`, `JenkinsHttpSecurity.kt`, `JenkinsHttpTransport.kt`, `JenkinsTriggerService.kt`, `LoopbackGuard.kt` | `TriggerAndChangeRequestTest.kt`, `JenkinsSecurityRegressionTest.kt` |
 | [AUTH-03](AUTH.md) | `invariant` | `0.1` | `must` | `verified-test` | `Origin.kt`, `ApiPathPolicy.kt`, `JenkinsClient.kt`, `JenkinsHttpSecurity.kt`, `JenkinsHttpTransport.kt`, `JenkinsTriggerService.kt` | `TriggerContractVerificationTest.kt`, `TriggerAndChangeRequestTest.kt`, `JenkinsSecurityRegressionTest.kt` |
 | [AUTH-04](AUTH.md) | `compat` | `0.1` | `must` | `verified-live` | `ConfigLoader.kt`, `ConfigPaths.kt`, `TlsContextFactory.kt` | `CliSecurityRegressionTest.kt` |
@@ -22,7 +22,7 @@
 | [CLI-01](CLI.md) | `contract` | `0.1` | `must` | `verified-live` | `Main.kt`, `ExitCode.kt` | `CliWorkflowIntegrationTest.kt`, `TriggerAndAliasIntegrationTest.kt`, `TriggerContractVerificationTest.kt`, `TriggerGuardRegressionTest.kt`, `JksCommandTest.kt` |
 | [CLI-02](CLI.md) | `contract` | `0.1` | `must` | `verified-live` | `CliJsonModels.kt`, `TriggerJsonModels.kt`, `JsonCodec.kt` | `CliWorkflowIntegrationTest.kt`, `TriggerAndAliasIntegrationTest.kt`, `TriggerGuardRegressionTest.kt`, `TriggerSafetyEdgeCaseTest.kt` |
 | [CLI-03](CLI.md) | `contract` | `0.1` | `must` | `verified-live` | `JksSubcommand.kt`, `Main.kt` | `CliWorkflowIntegrationTest.kt` |
-| [CLI-04](CLI.md) | `contract` | `0.1` | `must` | `verified-test` | `CompletionCommand.kt` | `CliWorkflowIntegrationTest.kt` |
+| [CLI-04](CLI.md) | `contract` | `0.1` | `must` | `verified-test` | `CompletionCommand.kt`, `PowerShellCompletionGenerator.kt` | `CliWorkflowIntegrationTest.kt`, `JksCommandTest.kt` |
 | [CLI-05](CLI.md) | `contract` | `0.2` | `should` | `verified-test` | — | `JksCommandTest.kt` |
 | [CLI-06](CLI.md) | `invariant` | `0.1` | `should` | `verified-test` | `AliasCommands.kt`, `ArchiveOutcomeReporter.kt`, `JobCommands.kt`, `ProfileCommands.kt`, `RunArtifactsCommand.kt`, `RunListCommand.kt`, `RunParamsCommand.kt`, `RunPoller.kt`, `RunStartCommand.kt`, `RunViewCommand.kt`, `TerminalSanitizer.kt`, `TriggerOutcomeRenderer.kt`, `TtySanitizingOutputStream.kt`, `WatchEntryFormatter.kt` | `TriggerAndAliasIntegrationTest.kt`, `CliSecurityRegressionTest.kt`, `TerminalSanitizerAndTableTest.kt` |
 | [CLI-07](CLI.md) | `contract` | `0.2` | `should` | `verified-live` | `AliasCommands.kt`, `AlignedTableFormatter.kt`, `JobCommands.kt`, `ProfileCommands.kt`, `RunArtifactsCommand.kt`, `RunListCommand.kt`, `RunParamsCommand.kt` | `TriggerAndAliasIntegrationTest.kt`, `TerminalSanitizerAndTableTest.kt` |
@@ -52,7 +52,7 @@
 | [RELEASE-01](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | — | — |
 | [RELEASE-02](RELEASE.md) | `ops` | `0.1` | `should` | `verified-test` | `GivenJenkinsDsl.kt` | `MultibranchGoldenFixtureTest.kt` |
 | [RELEASE-03](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | `Main.kt`, `ReadOnlyMain.kt` | `JksCommandTest.kt` |
-| [RELEASE-04](RELEASE.md) | `compat` | `0.3` | `must` | `planned` | — | — |
+| [RELEASE-04](RELEASE.md) | `compat` | `0.3` | `must` | `verified-test` | `CompletionCommand.kt`, `PowerShellCompletionGenerator.kt`, `PosixFileSecurity.kt`, `WindowsAclSecurity.kt` | `JksCommandTest.kt`, `WindowsAclSecurityTest.kt` |
 | [TRIGGER-01](TRIGGER.md) | `contract` | `0.2` | `must` | `verified-live` | `JobCommands.kt`, `TriggerJsonModels.kt`, `JenkinsApiPorts.kt`, `JenkinsClient.kt`, `JenkinsQueryService.kt` | `TriggerAndAliasIntegrationTest.kt`, `TriggerAndChangeRequestTest.kt` |
 | [TRIGGER-02](TRIGGER.md) | `contract` | `0.2` | `must` | `verified-live` | `AliasCommands.kt`, `RunStartCommand.kt`, `TriggerCoordinator.kt`, `TriggerJsonModels.kt`, `AliasExpander.kt` | `TriggerAndAliasIntegrationTest.kt`, `TriggerEngineTest.kt` |
 | [TRIGGER-03](TRIGGER.md) | `invariant` | `0.2` | `must` | `verified-live` | `RunStartCommand.kt`, `TriggerCoordinator.kt`, `TriggerParameterValidator.kt`, `TriggerSafetyEvaluator.kt`, `JenkinsApiPorts.kt`, `JenkinsClient.kt`, `JenkinsTriggerService.kt` | `TriggerAndAliasIntegrationTest.kt`, `TriggerEngineTest.kt`, `TriggerAndChangeRequestTest.kt` |

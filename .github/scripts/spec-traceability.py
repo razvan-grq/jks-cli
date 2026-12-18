@@ -27,19 +27,22 @@ import argparse
 import pathlib
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC_DIR = ROOT / "spec"
 SOURCE_ROOTS = ("core", "os", "jenkins", "cli")
 
-SPEC_HEADING_RE = re.compile(r"^###\s+([A-Z]+-\d{2})\s+[—–-]\s+(.+)$")
-AXES_RE = re.compile(r"^- \*\*Axes:\*\*\s*(.+)$")
-VERIFIED_BY_RE = re.compile(r"^- \*\*Verified by:\*\*\s*(.+)$")
+AXES_PREFIX = "- **Axes:**"
+VERIFIED_BY_PREFIX = "- **Verified by:**"
+EXCLUDED_REF_PREFIXES = ("cross-agent/", "memory/")
+
+SPEC_HEADING_RE = re.compile(r"^###[ \t]+([A-Z]+-\d{2})[ \t]+[—–-][ \t]+(\S.*)$")
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 SPEC_ANNOTATION_RE = re.compile(r"@Spec\(([^)]+)\)", re.DOTALL)
 QUOTED_ID_RE = re.compile(r'"([A-Z]+-\d{2})"')
-LEADING_COMMENT_RE = re.compile(r"^\s*//\s*([A-Z]+-\d{2})\s*:")
+LEADING_COMMENT_ID_RE = re.compile(r"([A-Z]+-\d{2})[ \t]*:")
 
 # Non-Kotlin CI/script-verified specs that do not require a Kotlin @Spec annotation in src/main or src/test
 NON_KOTLIN_IMPL_SPECS = {"RELEASE-01"}
@@ -60,128 +63,209 @@ class SpecItem:
     test_refs: set[str] = field(default_factory=set)
 
 
+def _apply_metadata_line(line: str, current: SpecItem) -> None:
+    if line.startswith(AXES_PREFIX):
+        axes_text = line.removeprefix(AXES_PREFIX).strip()
+        parts = [p.strip().strip("`") for p in axes_text.split("|")]
+        if len(parts) >= 4:
+            current.kind, current.target, current.priority, current.evidence = parts[:4]
+        return
+    if line.startswith(VERIFIED_BY_PREFIX):
+        verified_text = line.removeprefix(VERIFIED_BY_PREFIX).strip()
+        current.verified_by_refs = BACKTICK_RE.findall(verified_text)
+
+
+def _parse_spec_file(md_path: pathlib.Path, items: dict[str, SpecItem]) -> None:
+    current: SpecItem | None = None
+    for line in md_path.read_text(encoding="utf-8").splitlines():
+        heading_match = SPEC_HEADING_RE.match(line)
+        if heading_match:
+            spec_id, title = heading_match.group(1), heading_match.group(2).strip()
+            current = SpecItem(spec_id=spec_id, title=title, spec_file=f"spec/{md_path.name}")
+            items[spec_id] = current
+        elif current is not None:
+            _apply_metadata_line(line, current)
+
+
 def parse_specs() -> dict[str, SpecItem]:
     items: dict[str, SpecItem] = {}
     for md in sorted(SPEC_DIR.glob("*.md")):
-        if md.name in ("INDEX.md", "TRACEABILITY.md"):
-            continue
-        current: SpecItem | None = None
-        for line in md.read_text(encoding="utf-8").splitlines():
-            m = SPEC_HEADING_RE.match(line)
-            if m:
-                spec_id, title = m.group(1), m.group(2).strip()
-                current = SpecItem(spec_id=spec_id, title=title, spec_file=f"spec/{md.name}")
-                items[spec_id] = current
-                continue
-            if current is None:
-                continue
-            am = AXES_RE.match(line)
-            if am:
-                parts = [p.strip().strip("`") for p in am.group(1).split("|")]
-                if len(parts) >= 4:
-                    current.kind, current.target, current.priority, current.evidence = parts[:4]
-                continue
-            vm = VERIFIED_BY_RE.match(line)
-            if vm:
-                current.verified_by_refs = BACKTICK_RE.findall(vm.group(1))
+        if md.name not in ("INDEX.md", "TRACEABILITY.md"):
+            _parse_spec_file(md, items)
     return items
 
 
-def collect_test_class_stems() -> set[str]:
-    stems: set[str] = set()
-    for root_name in SOURCE_ROOTS:
-        root_path = ROOT / root_name
-        if not root_path.exists():
-            continue
-        for kt in root_path.rglob("*.kt"):
-            rel = kt.relative_to(ROOT).as_posix()
-            if "/src/test/" in rel or "/src/integrationTest/" in rel:
-                stems.add(kt.stem)
-    return stems
-
-
-def scan_kotlin_sources(specs: dict[str, SpecItem]) -> list[str]:
-    unknown_refs: list[str] = []
-    known_domains = {sid.split("-")[0] for sid in specs}
-
+def _iter_kotlin_files() -> Iterator[tuple[pathlib.Path, str, bool]]:
     for root_name in SOURCE_ROOTS:
         root_path = ROOT / root_name
         if not root_path.exists():
             continue
         for kt in sorted(root_path.rglob("*.kt")):
-            if kt.name == "SpecAnnotation.kt":
-                continue
             rel = kt.relative_to(ROOT).as_posix()
             is_test = "/src/test/" in rel or "/src/integrationTest/" in rel
-            text = kt.read_text(encoding="utf-8")
+            yield kt, rel, is_test
 
-            found_ids: set[str] = set()
-            for ann in SPEC_ANNOTATION_RE.finditer(text):
-                for q in QUOTED_ID_RE.finditer(ann.group(1)):
-                    found_ids.add(q.group(1))
 
-            if not is_test:
-                for line in text.splitlines():
-                    cm = LEADING_COMMENT_RE.match(line)
-                    if cm and cm.group(1).split("-")[0] in known_domains:
-                        found_ids.add(cm.group(1))
+def collect_test_class_stems() -> set[str]:
+    return {kt.stem for kt, _, is_test in _iter_kotlin_files() if is_test}
 
-            for sid in sorted(found_ids):
-                if sid not in specs:
-                    unknown_refs.append(f"{rel}: unknown spec ID '{sid}'")
-                    continue
-                if is_test:
-                    specs[sid].test_refs.add(rel)
-                else:
-                    specs[sid].impl_refs.add(rel)
+
+def _extract_leading_comment_ids(text: str, known_domains: set[str]) -> set[str]:
+    ids: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not stripped.startswith("//"):
+            continue
+        comment_body = stripped[2:].lstrip()
+        cm = LEADING_COMMENT_ID_RE.match(comment_body)
+        if cm and cm.group(1).split("-")[0] in known_domains:
+            ids.add(cm.group(1))
+    return ids
+
+
+def _extract_spec_ids(text: str, is_test: bool, known_domains: set[str]) -> set[str]:
+    found_ids = {
+        q.group(1)
+        for ann in SPEC_ANNOTATION_RE.finditer(text)
+        for q in QUOTED_ID_RE.finditer(ann.group(1))
+    }
+    if not is_test:
+        found_ids.update(_extract_leading_comment_ids(text, known_domains))
+    return found_ids
+
+
+def _record_spec_refs(
+    specs: dict[str, SpecItem],
+    rel: str,
+    is_test: bool,
+    found_ids: set[str],
+) -> list[str]:
+    unknown: list[str] = []
+    for sid in sorted(found_ids):
+        if sid not in specs:
+            unknown.append(f"{rel}: unknown spec ID '{sid}'")
+        elif is_test:
+            specs[sid].test_refs.add(rel)
+        else:
+            specs[sid].impl_refs.add(rel)
+    return unknown
+
+
+def scan_kotlin_sources(specs: dict[str, SpecItem]) -> list[str]:
+    unknown_refs: list[str] = []
+    known_domains = {sid.split("-")[0] for sid in specs}
+    for kt, rel, is_test in _iter_kotlin_files():
+        if kt.name == "SpecAnnotation.kt":
+            continue
+        text = kt.read_text(encoding="utf-8")
+        found_ids = _extract_spec_ids(text, is_test, known_domains)
+        unknown_refs.extend(_record_spec_refs(specs, rel, is_test, found_ids))
     return unknown_refs
+
+
+def _validate_single_ref(spec: SpecItem, ref: str, test_stems: set[str]) -> str | None:
+    if ref.startswith(EXCLUDED_REF_PREFIXES):
+        return f"{spec.spec_file} ({spec.spec_id}): 'Verified by' cites git-excluded path '{ref}'"
+    if "/" in ref or "." in ref:
+        if not (ROOT / ref).exists():
+            return f"{spec.spec_file} ({spec.spec_id}): 'Verified by' path '{ref}' does not exist"
+        return None
+    if ref not in test_stems:
+        return f"{spec.spec_file} ({spec.spec_id}): 'Verified by' test class '{ref}' not found in repo"
+    return None
 
 
 def validate_verified_by(specs: dict[str, SpecItem], test_stems: set[str]) -> list[str]:
     errors: list[str] = []
-    for sid, s in specs.items():
-        if s.evidence in ("planned", "unverified"):
+    for spec in specs.values():
+        if spec.evidence in ("planned", "unverified"):
             continue
-        for ref in s.verified_by_refs:
-            if ref.startswith("cross-agent/") or ref.startswith("memory/"):
-                errors.append(f"{s.spec_file} ({sid}): 'Verified by' cites git-excluded path '{ref}'")
-                continue
-            if "/" in ref or "." in ref:
-                if not (ROOT / ref).exists():
-                    errors.append(f"{s.spec_file} ({sid}): 'Verified by' path '{ref}' does not exist")
-            else:
-                if ref not in test_stems:
-                    errors.append(f"{s.spec_file} ({sid}): 'Verified by' test class '{ref}' not found in repo")
+        for ref in spec.verified_by_refs:
+            err = _validate_single_ref(spec, ref, test_stems)
+            if err is not None:
+                errors.append(err)
     return errors
 
 
 def render_markdown(specs: dict[str, SpecItem]) -> str:
+    total = len(specs)
+    v01_must = [s for s in specs.values() if s.target == "0.1" and s.priority == "must"]
+    v01_mapped = [s for s in v01_must if s.impl_refs]
+
     lines: list[str] = [
         "# Specification Traceability Matrix",
         "",
         "> Auto-generated by `.github/scripts/spec-traceability.py` from `spec/*.md`, `@Spec(...)` source annotations, and leading `// DOMAIN-xx:` comments.",
         "",
     ]
+    lines.extend(
+        [
+            f"- **Total specs:** {total}",
+            f"- **`0.1` `must` specs with code annotations (`@Spec` / `// ID:`):** {len(v01_mapped)}/{len(v01_must)}",
+            "",
+            "| Spec ID | Kind | Target | Priority | Evidence | Implementation (`@Spec` / `// ID:`) | Tests (`@Spec`) |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
 
-    total = len(specs)
-    v01_must = [s for s in specs.values() if s.target == "0.1" and s.priority == "must"]
-    v01_mapped = [s for s in v01_must if s.impl_refs]
-
-    lines.append(f"- **Total specs:** {total}")
-    lines.append(f"- **`0.1` `must` specs with code annotations (`@Spec` / `// ID:`):** {len(v01_mapped)}/{len(v01_must)}")
-    lines.append("")
-    lines.append("| Spec ID | Kind | Target | Priority | Evidence | Implementation (`@Spec` / `// ID:`) | Tests (`@Spec`) |")
-    lines.append("|---|---|---|---|---|---|---|")
-
-    for sid in specs:
-        s = specs[sid]
-        impl = ", ".join(f"`{pathlib.Path(p).name}`" for p in sorted(s.impl_refs)) or "—"
-        tests = ", ".join(f"`{pathlib.Path(p).name}`" for p in sorted(s.test_refs)) or "—"
-        link = f"[{s.spec_id}]({pathlib.Path(s.spec_file).name})"
-        lines.append(f"| {link} | `{s.kind}` | `{s.target}` | `{s.priority}` | `{s.evidence}` | {impl} | {tests} |")
+    for spec in specs.values():
+        impl = ", ".join(f"`{pathlib.Path(p).name}`" for p in sorted(spec.impl_refs)) or "—"
+        tests = ", ".join(f"`{pathlib.Path(p).name}`" for p in sorted(spec.test_refs)) or "—"
+        link = f"[{spec.spec_id}]({pathlib.Path(spec.spec_file).name})"
+        lines.append(
+            f"| {link} | `{spec.kind}` | `{spec.target}` | `{spec.priority}` | `{spec.evidence}` | {impl} | {tests} |"
+        )
 
     lines.append("")
     return "\n".join(lines)
+
+
+def _collect_validation_errors(
+    specs: dict[str, SpecItem],
+    unknown_refs: list[str],
+    verified_by_errors: list[str],
+) -> list[str]:
+    errors: list[str] = [*unknown_refs, *verified_by_errors]
+
+    unmapped_impl = [
+        s.spec_id
+        for s in specs.values()
+        if s.target == "0.1"
+        and s.priority == "must"
+        and not s.impl_refs
+        and s.spec_id not in NON_KOTLIN_IMPL_SPECS
+    ]
+    if unmapped_impl:
+        errors.append(f"0.1 must specs missing @Spec or // ID: code link: {', '.join(unmapped_impl)}")
+
+    unmapped_tests = [
+        s.spec_id
+        for s in specs.values()
+        if s.evidence in ("verified-test", "verified-live")
+        and not s.test_refs
+        and s.spec_id not in NON_KOTLIN_TEST_SPECS
+    ]
+    if unmapped_tests:
+        errors.append(f"verified-test/verified-live specs missing @Spec test link: {', '.join(unmapped_tests)}")
+
+    return errors
+
+
+def _run_check_mode(
+    out_path: pathlib.Path,
+    output_md: str,
+    errors: list[str],
+    spec_count: int,
+) -> int:
+    all_errors = list(errors)
+    if not out_path.exists() or out_path.read_text(encoding="utf-8") != output_md:
+        all_errors.append("spec/TRACEABILITY.md is out of date; run: python3 .github/scripts/spec-traceability.py")
+    if all_errors:
+        for err in all_errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    print(f"Spec traceability check PASSED ({spec_count} specs verified).")
+    return 0
 
 
 def main() -> int:
@@ -198,39 +282,11 @@ def main() -> int:
     unknown_refs = scan_kotlin_sources(specs)
     verified_by_errors = validate_verified_by(specs, test_stems)
     output_md = render_markdown(specs)
+    errors = _collect_validation_errors(specs, unknown_refs, verified_by_errors)
 
     out_path = SPEC_DIR / "TRACEABILITY.md"
-    errors: list[str] = []
-    errors.extend(unknown_refs)
-    errors.extend(verified_by_errors)
-
-    unmapped_impl = [
-        s.spec_id
-        for s in specs.values()
-        if s.target == "0.1" and s.priority == "must" and not s.impl_refs and s.spec_id not in NON_KOTLIN_IMPL_SPECS
-    ]
-    if unmapped_impl:
-        errors.append(f"0.1 must specs missing @Spec or // ID: code link: {', '.join(unmapped_impl)}")
-
-    unmapped_tests = [
-        s.spec_id
-        for s in specs.values()
-        if s.evidence in ("verified-test", "verified-live")
-        and not s.test_refs
-        and s.spec_id not in NON_KOTLIN_TEST_SPECS
-    ]
-    if unmapped_tests:
-        errors.append(f"verified-test/verified-live specs missing @Spec test link: {', '.join(unmapped_tests)}")
-
     if args.check:
-        if not out_path.exists() or out_path.read_text(encoding="utf-8") != output_md:
-            errors.append("spec/TRACEABILITY.md is out of date; run: python3 .github/scripts/spec-traceability.py")
-        if errors:
-            for err in errors:
-                print(f"ERROR: {err}", file=sys.stderr)
-            return 1
-        print(f"Spec traceability check PASSED ({len(specs)} specs verified).")
-        return 0
+        return _run_check_mode(out_path, output_md, errors, len(specs))
 
     out_path.write_text(output_md, encoding="utf-8")
     print(f"Wrote {out_path.relative_to(ROOT)} ({len(specs)} specs indexed).")

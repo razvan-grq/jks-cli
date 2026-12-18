@@ -102,4 +102,21 @@ class JksCommandTest {
         assertTrue(text.contains("untrusted"), "SKILL.md must warn about untrusted Jenkins outputs")
         assertTrue(text.contains("schema_version"), "SKILL.md must document --json schema_version")
     }
+
+    @Test
+    @Spec("CLI-04", "RELEASE-04")
+    fun `powershell completion reflects full vs read-only subcommands cleanly`() {
+        val fullRes = JksCommand(readOnly = false).test(listOf("completion", "powershell"))
+        assertEquals(0, fullRes.statusCode)
+        assertTrue(fullRes.stdout.contains("Register-ArgumentCompleter -Native -CommandName 'jks', 'jks.exe'"))
+        assertTrue(fullRes.stdout.contains("'run start'"))
+        assertTrue(fullRes.stdout.contains("'api'"))
+
+        val roRes = JksCommand(readOnly = true).test(listOf("completion", "powershell"))
+        assertEquals(0, roRes.statusCode)
+        assertTrue(roRes.stdout.contains("Register-ArgumentCompleter -Native -CommandName 'jks', 'jks.exe'"))
+        assertTrue(roRes.stdout.contains("'run list'"))
+        assertTrue(!roRes.stdout.contains("'run start'"))
+        assertTrue(!roRes.stdout.contains("'api'"))
+    }
 }

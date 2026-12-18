@@ -11,9 +11,10 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * POSIX permission and symlink checks for credential files (`AUTH-01`).
+ * Cross-platform owner-only permission and symlink checks for credential files (`AUTH-01`, `RELEASE-04`):
+ * enforces `0600` on POSIX filesystems and owner-only NTFS ACLs on Windows.
  */
-@Spec("AUTH-01")
+@Spec("AUTH-01", "RELEASE-04")
 object PosixFileSecurity {
     private val GROUP_OR_OTHER_PERMS: Set<PosixFilePermission> =
         setOf(
@@ -38,7 +39,10 @@ object PosixFileSecurity {
 
         val posixView =
             Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-                ?: return // Non-POSIX filesystem (Windows ACL enforcement lands in v1.1)
+        if (posixView == null) {
+            WindowsAclSecurity.requireOwnerOnlyAcl(path)
+            return
+        }
 
         val perms =
             try {

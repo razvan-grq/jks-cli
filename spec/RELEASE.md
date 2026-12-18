@@ -28,7 +28,7 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Verified by:** `JksCommandTest`, `.github/workflows/release.yml`
 
 ### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix
-- **Axes:** `compat` | `0.3` | `must` | `planned`
-- **Rule:** Ship standalone Windows x64 (`jks.exe`), `linux-arm64`, and `macos-x86_64` native binaries with build provenance attestations, add `jks completion powershell`, and enforce Windows owner-only ACL checks on `credentials.yaml` matching `AUTH-01` POSIX `0600` semantics.
-- **Done when:** Windows CI builds `jks.exe`, passes all JVM/native checks, and refuses overly permissive Windows ACLs on `credentials.yaml`.
-- **Verified by:** *(planned for `0.3`)*
+- **Axes:** `compat` | `0.3` | `must` | `verified-test`
+- **Rule:** Ship standalone Windows x64 (`jks.exe` + `scripts/install.ps1`), `linux-arm64`, and `macos-x86_64` native binaries alongside `linux-amd64` and `macos-arm64` with SLSA build provenance attestations (`actions/attest-build-provenance`), add `jks completion powershell`, and enforce Windows owner-only NTFS ACL checks on `credentials.yaml` via JDK `AclFileAttributeView` matching `AUTH-01` POSIX `0600` semantics.
+- **Done when:** Windows CI builds and verifies `jks.exe` (`.github/scripts/verify-native.ps1`), `jks completion powershell` outputs a valid `Register-ArgumentCompleter` script, and overly permissive Windows ACLs (`Everyone`, `BUILTIN\Users`, other users) exit `11`.
+- **Verified by:** `WindowsAclSecurityTest`, `JksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.ps1`, `.github/workflows/release.yml`

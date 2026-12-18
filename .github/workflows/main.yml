@@ -55,8 +55,19 @@ jobs:
         include:
           - target: linux-amd64
             os: ubuntu-latest
+            bin: cli/build/native/nativeCompile/jks
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            bin: cli/build/native/nativeCompile/jks
           - target: macos-arm64
             os: macos-latest
+            bin: cli/build/native/nativeCompile/jks
+          - target: macos-x86_64
+            os: macos-15-intel
+            bin: cli/build/native/nativeCompile/jks
+          - target: windows-x86_64
+            os: windows-latest
+            bin: cli/build/native/nativeCompile/jks.exe
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -72,15 +83,27 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - name: Compile native binary
+      - name: Compile native binary (POSIX)
+        if: runner.os != 'Windows'
         run: ./gradlew :cli:nativeCompile -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
-      - name: Verify standalone native binary & exit-code trap
-        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
+      - name: Compile native binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\gradlew.bat :cli:nativeCompile "-Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME"
+
+      - name: Verify standalone native binary & exit-code trap (POSIX)
+        if: runner.os != 'Windows'
+        run: .github/scripts/verify-native.sh "${{ matrix.bin }}"
+
+      - name: Verify standalone native binary, TLS & Windows ACLs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -File .github/scripts/verify-native.ps1 -BinaryPath "${{ matrix.bin }}"
 
       - name: Upload standalone native binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: jks-${{ matrix.target }}
           retention-days: 14
-          path: cli/build/native/nativeCompile/jks
+          path: ${{ matrix.bin }}

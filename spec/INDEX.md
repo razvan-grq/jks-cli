@@ -1,7 +1,7 @@
 # `jks` (`jkscli`) Specification Catalog
 
 - **Repository:** `jkscli` · **Binary:** `jks` · **License:** MIT
-- **Current target:** `0.2.0` (Trigger, Aliases, Guards, MR/PR, Aligned Tables, `SKILL.md`, `HTTPS_PROXY`/`NO_PROXY`, read-only default `vX.Y.Z` vs opt-in full `vX.Y.Z-all`)
+- **Current target:** `0.3.0` (Windows `jks.exe`, PowerShell completion, Windows NTFS credential ACLs, 5-target multi-arch release matrix, build provenance attestations)
 - **Supported Jenkins:** Current Jenkins LTS; multibranch Pipeline (`GitLab`/`GitHub` Branch Source MR/PR metadata added in `0.2.0`) and standalone Pipeline jobs (freestyle best-effort); graceful degradation when Stage View (`wfapi`), Timestamper, or JUnit test reports are absent.
 - **Distribution:** Releases ship standalone GraalVM native binaries (no Java runtime required by end users). The JVM JAR is for local development and testing only.
 
@@ -47,7 +47,7 @@ Every requirement card is cataloged across four independent axes:
 | [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts, proxy | `API-01`..`API-04` | `0.2` complete (`EnvProxySelector` + `NO_PROXY`) |
 | [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | `0.2` complete (`verified-live` on local Jenkins LTS) |
 | [CLI.md](CLI.md) | Exit codes, `--json`, TTY, completions, `SKILL.md` | `CLI-01`..`CLI-07` | `0.2` complete (`SKILL.md`, aligned tables, TTY sanitization) |
-| [RELEASE.md](RELEASE.md) | Native binaries, read-only default vs `-all`, test DSL, CI | `RELEASE-01`..`RELEASE-04` | `0.2` complete (`RELEASE-04` Windows planned for `0.3`) |
+| [RELEASE.md](RELEASE.md) | Native binaries, read-only default vs `-all`, Windows & multi-arch, provenance | `RELEASE-01`..`RELEASE-04` | `0.3` complete (5 targets + `attest-build-provenance`) |
 
 ## 6. Verified Technology Stack (Phase 0)
 

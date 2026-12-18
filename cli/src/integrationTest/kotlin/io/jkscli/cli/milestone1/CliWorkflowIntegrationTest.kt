@@ -160,8 +160,8 @@ class CliWorkflowIntegrationTest {
         val unauthExit = executeWithExitTrap(JksCommand(deps), arrayOf("auth", "status", "-P", "work"))
         assertEquals(ExitCode.AUTH_FAILED.code, unauthExit)
 
-        // 5. completion zsh | bash | fish
-        for (shell in listOf("zsh", "bash", "fish")) {
+        // 5. completion zsh | bash | fish | powershell
+        for (shell in listOf("zsh", "bash", "fish", "powershell")) {
             val compRes = JksCommand(deps).test(listOf("completion", shell))
             assertEquals(0, compRes.statusCode, "completion $shell failed: ${compRes.stderr}")
             assertTrue(compRes.stdout.isNotBlank())

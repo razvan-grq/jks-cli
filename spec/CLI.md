@@ -42,9 +42,9 @@
 
 ### CLI-04 — Shell completions
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
-- **Rule:** `jks completion zsh | bash | fish` prints a valid shell completion script to stdout (`0.1`); PowerShell completion ships with Windows support (`0.3`).
-- **Done when:** `completion zsh`, `bash`, and `fish` exit `0` with non-empty completion scripts.
-- **Verified by:** `CliWorkflowIntegrationTest`
+- **Rule:** `jks completion zsh | bash | fish | powershell` prints a valid shell completion script to stdout (`zsh`/`bash`/`fish` in `0.1`, PowerShell `Register-ArgumentCompleter` in `0.3` reflecting read-only vs `-all` subcommands).
+- **Done when:** `completion zsh`, `bash`, `fish`, and `powershell` exit `0` with non-empty completion scripts.
+- **Verified by:** `CliWorkflowIntegrationTest`, `JksCommandTest`
 
 ### CLI-05 — Companion agent skill (`SKILL.md`)
 - **Axes:** `contract` | `0.2` | `should` | `verified-test`

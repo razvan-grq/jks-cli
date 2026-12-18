@@ -138,7 +138,7 @@ object AtomicFileWriter {
                 outputStream.close()
                 closed = true
                 if (ownerOnly) {
-                    applyPosixPermissionsIfSupported(tempPath, OWNER_ONLY_FILE_PERMS)
+                    applyOwnerOnlyPermissionsIfSupported(tempPath)
                 }
                 moveToTarget(tempPath, targetPath, replaceExisting)
                 committed = true
@@ -183,7 +183,7 @@ object AtomicFileWriter {
             try {
                 writer(createdTemp)
                 if (ownerOnly) {
-                    applyPosixPermissionsIfSupported(createdTemp, OWNER_ONLY_FILE_PERMS)
+                    applyOwnerOnlyPermissionsIfSupported(createdTemp)
                 }
                 moveToTarget(createdTemp, normalized, replaceExisting)
             } catch (t: Throwable) {
@@ -221,16 +221,19 @@ object AtomicFileWriter {
         return if (ownerOnly && supportsPosix) {
             Files.createFile(tmpFile, PosixFilePermissions.asFileAttribute(OWNER_ONLY_FILE_PERMS))
         } else {
-            Files.createFile(tmpFile)
+            val created = Files.createFile(tmpFile)
+            if (ownerOnly) {
+                WindowsAclSecurity.applyOwnerOnlyAclIfSupported(created)
+            }
+            created
         }
     }
 
-    private fun applyPosixPermissionsIfSupported(
-        path: Path,
-        perms: Set<PosixFilePermission>,
-    ) {
+    private fun applyOwnerOnlyPermissionsIfSupported(path: Path) {
         if (path.fileSystem.supportedFileAttributeViews().contains("posix")) {
-            Files.setPosixFilePermissions(path, perms)
+            Files.setPosixFilePermissions(path, OWNER_ONLY_FILE_PERMS)
+        } else {
+            WindowsAclSecurity.applyOwnerOnlyAclIfSupported(path)
         }
     }
 

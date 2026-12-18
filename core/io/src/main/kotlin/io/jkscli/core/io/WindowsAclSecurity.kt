@@ -1,0 +1,135 @@
+package io.jkscli.core.io
+
+import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.Spec
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+
+/**
+ * Typed Windows NTFS security principal supporting owner and built-in system identity checks.
+ */
+@JvmInline
+internal value class WindowsPrincipal(val raw: String) {
+    private val normalized: String
+        get() = raw.trim().uppercase()
+
+    private val accountName: String
+        get() = raw.substringAfterLast('\\')
+
+    private val hasDomainPrefix: Boolean
+        get() = '\\' in raw
+
+    fun matchesOwner(owner: WindowsPrincipal): Boolean {
+        if (raw.equals(owner.raw, ignoreCase = true)) return true
+        // Handle domain-prefixed vs unqualified owner comparisons (e.g. `HOST\user` vs `user`).
+        return owner.accountName.isNotEmpty() &&
+            hasDomainPrefix != owner.hasDomainPrefix &&
+            accountName.equals(owner.accountName, ignoreCase = true)
+    }
+
+    fun isPermittedAlongside(
+        owner: WindowsPrincipal,
+        allowedSystemPrincipals: Set<String>,
+    ): Boolean = matchesOwner(owner) || normalized in allowedSystemPrincipals
+}
+
+private data class WindowsAclSnapshot(
+    val owner: WindowsPrincipal,
+    val entries: List<AclEntry>,
+)
+
+/**
+ * Windows NTFS owner-only ACL enforcement matching `AUTH-01` POSIX `0600` semantics (`RELEASE-04`).
+ *
+ * Uses pure JDK [AclFileAttributeView] with zero native/JNI dependencies:
+ * - On write, restricts `credentials.yaml` exclusively to its owner (stripping inherited `Users` / `Everyone`).
+ * - On load/update, refuses any `ALLOW` ACE granted to a principal other than the file owner,
+ *   `NT AUTHORITY\SYSTEM`, or `BUILTIN\Administrators`.
+ */
+@Spec("AUTH-01", "RELEASE-04")
+object WindowsAclSecurity {
+    private val OWNER_FILE_PERMISSIONS: Set<AclEntryPermission> =
+        setOf(
+            AclEntryPermission.READ_DATA,
+            AclEntryPermission.WRITE_DATA,
+            AclEntryPermission.APPEND_DATA,
+            AclEntryPermission.READ_NAMED_ATTRS,
+            AclEntryPermission.WRITE_NAMED_ATTRS,
+            AclEntryPermission.READ_ATTRIBUTES,
+            AclEntryPermission.WRITE_ATTRIBUTES,
+            AclEntryPermission.DELETE,
+            AclEntryPermission.READ_ACL,
+            AclEntryPermission.WRITE_ACL,
+            AclEntryPermission.SYNCHRONIZE,
+        )
+
+    private val ALLOWED_SYSTEM_PRINCIPALS: Set<String> =
+        setOf(
+            """NT AUTHORITY\SYSTEM""",
+            """BUILTIN\ADMINISTRATORS""",
+            "SYSTEM",
+            "ADMINISTRATORS",
+        )
+
+    fun applyOwnerOnlyAclIfSupported(path: Path) {
+        val aclView = path.aclViewOrNull() ?: return
+        val ownerOnlyEntry =
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(aclView.owner)
+                .setPermissions(OWNER_FILE_PERMISSIONS)
+                .build()
+        aclView.acl = listOf(ownerOnlyEntry)
+    }
+
+    fun requireOwnerOnlyAcl(path: Path) {
+        val aclView = path.aclViewOrNull() ?: return
+        val snapshot = readAclSnapshot(path, aclView)
+        val disallowed = findDisallowedAllowPrincipals(snapshot.owner.raw, snapshot.entries)
+        if (disallowed.isNotEmpty()) {
+            val principals = disallowed.joinToString(", ")
+            throw AuthException(
+                """Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). """ +
+                    """Run: icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)".""",
+            )
+        }
+    }
+
+    internal fun findDisallowedAllowPrincipals(
+        ownerName: String,
+        entries: List<AclEntry>,
+    ): List<String> {
+        val owner = WindowsPrincipal(ownerName)
+        return entries
+            .mapNotNull { it.allowedPrincipalOrNull() }
+            .filterNot { it.isPermittedAlongside(owner, ALLOWED_SYSTEM_PRINCIPALS) }
+            .map { it.raw }
+            .distinct()
+    }
+
+    private fun Path.aclViewOrNull(): AclFileAttributeView? =
+        Files.getFileAttributeView(this, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    private fun readAclSnapshot(
+        path: Path,
+        aclView: AclFileAttributeView,
+    ): WindowsAclSnapshot =
+        try {
+            WindowsAclSnapshot(
+                owner = WindowsPrincipal(aclView.owner.name),
+                entries = aclView.acl.toList(),
+            )
+        } catch (e: IOException) {
+            throw AuthException("Unable to inspect Windows ACLs for '$path': ${e.message}", e)
+        }
+
+    private fun AclEntry.allowedPrincipalOrNull(): WindowsPrincipal? =
+        takeIf { type() == AclEntryType.ALLOW && permissions().isNotEmpty() }
+            ?.let { WindowsPrincipal(principal().name) }
+}

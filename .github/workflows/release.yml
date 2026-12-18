@@ -47,9 +47,19 @@ jobs:
         include:
           - target: linux-amd64
             os: ubuntu-latest
+            archive_ext: tar.gz
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            archive_ext: tar.gz
           - target: macos-arm64
             os: macos-latest
-          # Additional targets (`linux-arm64`, `macos-x86_64`, `windows-x86_64`) land in 0.3.0 (RELEASE-04).
+            archive_ext: tar.gz
+          - target: macos-x86_64
+            os: macos-15-intel
+            archive_ext: tar.gz
+          - target: windows-x86_64
+            os: windows-latest
+            archive_ext: zip
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -65,7 +75,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - name: Compile native binary
+      - name: Compile native binary (POSIX)
+        if: runner.os != 'Windows'
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
@@ -82,7 +93,22 @@ jobs:
             -PjksEdition="$JKS_EDITION" \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
-      - name: Verify standalone native binary, version & exit-code trap
+      - name: Compile native binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
+          $ver = $env:RELEASE_TAG.TrimStart('v')
+          Write-Host "Building jks.exe edition=$edition for tag=$($env:RELEASE_TAG)"
+          .\gradlew.bat :cli:nativeCompile `
+            "-PjksVersion=$ver" `
+            "-PjksEdition=$edition" `
+            "-Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME"
+
+      - name: Verify standalone native binary, version & exit-code trap (POSIX)
+        if: runner.os != 'Windows'
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
@@ -105,7 +131,24 @@ jobs:
             [[ "$RC_API" -eq 10 ]]
           fi
 
-      - name: Package release tarball & checksum
+      - name: Verify standalone native binary, TLS & ACLs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
+          pwsh -File .github/scripts/verify-native.ps1 `
+            -BinaryPath "cli\build\native\nativeCompile\jks.exe" `
+            -ExpectedEdition $edition
+          $actualVer = & "cli\build\native\nativeCompile\jks.exe" --version
+          $expectedVer = $env:RELEASE_TAG.TrimStart('v')
+          if ($actualVer -notlike "*$expectedVer*") {
+            throw "Expected version '$expectedVer' in '$actualVer'"
+          }
+
+      - name: Package release tarball & checksum (POSIX)
+        if: runner.os != 'Windows'
         shell: bash
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
@@ -131,6 +174,27 @@ jobs:
           )
           cat "dist/${ARCHIVE}.sha256"
 
+      - name: Package release zip & checksum (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $stageName = "jks-$($env:RELEASE_TAG)-$($env:TARGET)"
+          $stage = Join-Path "dist" $stageName
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "cli\build\native\nativeCompile\jks.exe" (Join-Path $stage "jks.exe")
+          Copy-Item "LICENSE", "README.md", "SKILL.md" $stage
+
+          $archive = "$stageName.zip"
+          $archivePath = Join-Path "dist" $archive
+          Compress-Archive -Path $stage -DestinationPath $archivePath -Force
+
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content -Path "$archivePath.sha256" -Encoding Ascii
+          Get-Content "$archivePath.sha256"
+
       - name: Upload release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -138,6 +202,8 @@ jobs:
           path: |
             dist/jks-*.tar.gz
             dist/jks-*.tar.gz.sha256
+            dist/jks-*.zip
+            dist/jks-*.zip.sha256
 
   publish:
     name: Publish GitHub Release
@@ -146,6 +212,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -163,6 +231,13 @@ jobs:
           cd release-assets
           cat *.sha256 | sort -k2 > checksums.txt
           cat checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            release-assets/*.tar.gz
+            release-assets/*.zip
 
       - name: Create GitHub Release
         env:
@@ -182,4 +257,5 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "${FLAGS[@]}" \
             release-assets/*.tar.gz \
+            release-assets/*.zip \
             release-assets/checksums.txt
