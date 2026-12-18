@@ -56,7 +56,7 @@ class CoreIoTest {
         assertEquals("profiles: {}\n", FileIo.readUtf8(secretFile))
 
         // Should pass 0600 check
-        PosixFileSecurity.requireOwnerOnlyPermissions(secretFile)
+        OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(secretFile)
 
         // Overwrite via stream
         val written = AtomicFileWriter.writeStream(secretFile, ByteArrayInputStream("updated".toByteArray()), ownerOnly = true)
@@ -68,7 +68,7 @@ class CoreIoTest {
         if (tryCreateSymlink(symlink, secretFile)) {
             val symlinkEx =
                 assertFailsWith<AuthException> {
-                    PosixFileSecurity.requireOwnerOnlyPermissions(symlink)
+                    OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(symlink)
                 }
             assertTrue(symlinkEx.message.contains("symbolic links"))
         }
@@ -84,7 +84,7 @@ class CoreIoTest {
                 ),
             )
             assertFailsWith<AuthException> {
-                PosixFileSecurity.requireOwnerOnlyPermissions(secretFile)
+                OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(secretFile)
             }
         }
     }

@@ -1,8 +1,5 @@
 package io.jkscli.jenkins
 
-import io.jkscli.core.model.CauseKind
-import io.jkscli.core.model.DownstreamRunRef
-import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
 import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,12 +30,10 @@ class JenkinsClient private constructor(
     )
 
     constructor(config: JenkinsConnectionConfig) : this(
-        transport =
-            JenkinsHttpTransport(
-                config = config,
-                hostResolver = SystemHostResolver,
-                httpClient = JenkinsHttpSecurity.createHttpClient(config, null),
-            ),
+        config = config,
+        engine = null,
+        hostResolver = SystemHostResolver,
+        ioDispatcher = Dispatchers.IO,
     )
 
     constructor(
@@ -58,34 +53,5 @@ class JenkinsClient private constructor(
 
     companion object {
         const val MAX_REDIRECT_HOPS: Int = JenkinsHttpSecurity.MAX_REDIRECT_HOPS
-
-        fun findDownstreamRuns(
-            parentJobPath: String,
-            parentNumber: Int,
-            candidates: Collection<RunSummary>,
-            jobPathForCandidate: (RunSummary) -> String = { it.job },
-        ): List<DownstreamRunRef> {
-            val normalizedParent = parentJobPath.trim('/')
-            return candidates.mapNotNull { candidate ->
-                val buildNumber = candidate.number ?: return@mapNotNull null
-                val matchesParent =
-                    candidate.causes.any { cause ->
-                        cause.kind == CauseKind.UPSTREAM &&
-                            cause.upstreamProject?.trim('/') == normalizedParent &&
-                            cause.upstreamBuild == parentNumber
-                    }
-                if (!matchesParent) {
-                    null
-                } else {
-                    DownstreamRunRef(
-                        runId = candidate.runId,
-                        jobPath = jobPathForCandidate(candidate),
-                        number = buildNumber,
-                        status = candidate.status,
-                        url = candidate.url,
-                    )
-                }
-            }
-        }
     }
 }

@@ -78,6 +78,20 @@ internal object ArchiveTargetGuard {
             throw filesystemFailure(targetDir, e.cause ?: IOException(e.message))
         }
 
+    fun validateSaveRoot(saveRoot: Path) {
+        val normalized = saveRoot.toAbsolutePath().normalize()
+        requireUsage(!Files.isSymbolicLink(normalized)) {
+            "Refusing to save into symlink directory '$normalized' (IO-04)"
+        }
+        var cursor: Path? = normalized
+        while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+            cursor = cursor.parent
+        }
+        requireUsage(cursor == null || Files.isDirectory(cursor)) {
+            "Cannot save into '$normalized': '$cursor' is not a directory (IO-04)"
+        }
+    }
+
     private fun inspectSaveTarget(
         dir: Path,
         expectedRunId: String?,

@@ -78,8 +78,11 @@ class RunLogCommand : JksSubcommand(name = "log") {
                 parentChild = input.runId.child,
                 parentNumber = buildNum,
             )
+        val lf = '\n'.code.toByte()
         val out = ByteArrayOutputStream(trimmedParent.size + 1024)
         out.writeBytes(trimmedParent)
+        var hasOutput = trimmedParent.isNotEmpty()
+        var endsWithNewline = trimmedParent.isNotEmpty() && trimmedParent.last() == lf
         for (ds in downstream) {
             val dsConsole =
                 client.getConsoleBytes(
@@ -87,12 +90,15 @@ class RunLogCommand : JksSubcommand(name = "log") {
                     child = ds.archiveTarget.child,
                     buildNumber = ds.archiveTarget.buildNumber,
                 )
-            val currentBytes = out.toByteArray()
-            if (currentBytes.isNotEmpty() && currentBytes.last() != '\n'.code.toByte()) {
+            if (hasOutput && !endsWithNewline) {
                 out.write('\n'.code)
             }
-            out.writeBytes("\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8))
-            out.writeBytes(applyTailBytes(dsConsole, tailLines))
+            val headerBytes = "\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8)
+            val trimmedDs = applyTailBytes(dsConsole, tailLines)
+            out.writeBytes(headerBytes)
+            out.writeBytes(trimmedDs)
+            hasOutput = true
+            endsWithNewline = if (trimmedDs.isNotEmpty()) trimmedDs.last() == lf else true
         }
         return out.toByteArray()
     }

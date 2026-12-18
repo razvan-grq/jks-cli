@@ -2,6 +2,7 @@ package io.jkscli.core.config
 
 import io.jkscli.core.model.ConfiguredJobLookup
 import io.jkscli.core.model.ConfiguredJobRef
+import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.JenkinsJobPath
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.Spec
@@ -47,6 +48,10 @@ data class ProfileConfigYaml(
     val user: String,
     @SerialName("tls_trust")
     val tlsTrust: String? = null,
+    @SerialName("credential_store")
+    val credentialStore: String? = null,
+    @SerialName("token_cmd")
+    val tokenCmd: List<String> = emptyList(),
     @SerialName("allow_unlisted_jobs")
     val allowUnlistedJobs: Boolean = false,
     @SerialName("allow_unrestricted_api")
@@ -111,12 +116,18 @@ data class ResolvedJobConfig(
         get() = SafetyPolicy(protectedBranches = protectedBranches, protectedParams = protectedParams)
 }
 
+data class MatchedChildJob(
+    val parentJob: ResolvedJobConfig,
+    val childSegment: String,
+)
+
 data class ResolvedProfileConfig(
     val name: String,
     val url: String,
     val origin: Origin,
     val user: String,
     val tlsTrust: String? = null,
+    val credentialBackend: CredentialBackend = CredentialBackend.File,
     val allowUnlistedJobs: Boolean = false,
     val allowUnrestrictedApi: Boolean = false,
     val allowInsecureLocalhost: Boolean = false,
@@ -144,13 +155,13 @@ data class ResolvedProfileConfig(
 
     /**
      * If [fullPath] targets a direct child `<configured-job>/<child>` of a configured job
-     * (case-insensitively, matching Jenkins item resolution), returns `(configuredJob, rawChild)`.
+     * (case-insensitively, matching Jenkins item resolution), returns [MatchedChildJob].
      */
-    fun findParentJobForChildPath(fullPath: String): Pair<ResolvedJobConfig, String>? {
+    fun findParentJobForChildPath(fullPath: String): MatchedChildJob? {
         val candidate = JenkinsJobPath.of(fullPath)
         val parentPath = candidate.parent ?: return null
         val parentJob = jobs.values.firstOrNull { parentPath matches it.path } ?: return null
-        return parentJob to candidate.leafName
+        return MatchedChildJob(parentJob = parentJob, childSegment = candidate.leafName)
     }
 
     override fun aliasForJobPath(jobPath: String): String {
@@ -158,6 +169,9 @@ data class ResolvedProfileConfig(
         return jobs.values.firstOrNull { normalized matches it.path }?.alias
             ?: jobPath
     }
+
+    override fun fullPathForJobRef(jobRef: String): String =
+        findJobByAliasOrPath(jobRef)?.path ?: jobRef
 }
 
 data class ResolvedConfig(

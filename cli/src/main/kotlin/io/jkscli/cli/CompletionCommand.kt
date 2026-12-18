@@ -15,7 +15,7 @@ internal enum class CompletionShell(val cliName: String) {
 
 @Spec("CLI-04", "RELEASE-04")
 class CompletionCommand : CliktCommand(name = "completion") {
-    private val shell by argument(name = "shell", help = "Target shell").enum<CompletionShell> { it.cliName }
+    private val shell by argument(name = "shell", help = "Target shell").enum<CompletionShell>(key = CompletionShell::cliName)
 
     override fun run() {
         val root = currentContext.parent?.command ?: this

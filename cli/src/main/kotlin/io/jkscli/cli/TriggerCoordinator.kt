@@ -49,7 +49,7 @@ internal object TriggerCoordinator {
                     profile = profile,
                     configuredJob = target.canonicalJob.configuredJob,
                     jenkinsJobPath = target.canonicalJob.jenkinsPath,
-                    targetBranch = target.sourceBranch,
+                    effectiveBranch = target.sourceBranch,
                     isChangeRequest = target.isChangeRequest,
                     changeRequestSourceKnown = target.sourceBranchKnown,
                     parameterDefinitions = target.parameterDefinitions,

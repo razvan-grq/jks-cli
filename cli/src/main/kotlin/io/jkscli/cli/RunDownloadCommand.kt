@@ -100,8 +100,8 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
             }
         return DownloadOutcome(
             runId = details.summary.runId,
-            files = outcomes.filterIsInstance<SingleDownloadOutcome.Downloaded>().map { it.file },
-            skippedArtifacts = outcomes.filterIsInstance<SingleDownloadOutcome.SkippedUnsafe>().map { it.relativePath },
+            files = outcomes.filterIsInstance<SingleDownloadOutcome.Downloaded>().map(SingleDownloadOutcome.Downloaded::file),
+            skippedArtifacts = outcomes.filterIsInstance<SingleDownloadOutcome.SkippedUnsafe>().map(SingleDownloadOutcome.SkippedUnsafe::relativePath),
         )
     }
 

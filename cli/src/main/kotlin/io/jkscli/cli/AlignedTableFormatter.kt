@@ -19,6 +19,16 @@ internal enum class CellStyle(
     MUTED("90"),
     ;
 
+    fun apply(
+        text: String,
+        color: Boolean,
+    ): String =
+        if (!color || sgr == null || text.isEmpty()) {
+            text
+        } else {
+            "\u001b[${sgr}m$text\u001b[0m"
+        }
+
     companion object {
         /** Default status colours: success green, failure red, unstable yellow, queued/running cyan, aborted/not built grey. */
         fun forRunStatus(status: RunStatus): CellStyle =
@@ -77,12 +87,12 @@ internal class AlignedTableFormatter(
         rows: List<List<TableCell>>,
     ): List<String> {
         if (columns.isEmpty()) return emptyList()
-        require(columns.count { it.truncatable } <= 1) { "At most one table column may be truncatable" }
+        require(columns.count(TableColumn::truncatable) <= 1) { "At most one table column may be truncatable" }
         require(rows.all { it.size <= columns.size }) { "A table row has more cells than the ${columns.size} columns" }
 
         val header = columns.map { prepare(TableCell(it.header)) }
         val body = rows.map { row -> List(columns.size) { i -> prepare(row.getOrNull(i) ?: EMPTY_CELL) } }
-        val truncatableIndex = columns.indexOfFirst { it.truncatable }
+        val truncatableIndex = columns.indexOfFirst(TableColumn::truncatable)
         val widths = columnWidths(header, body, truncatableIndex)
         val grid = fitTruncatableColumn(listOf(header) + body, widths, truncatableIndex)
         return grid.map { renderRow(it, widths) }
@@ -143,25 +153,15 @@ internal class AlignedTableFormatter(
     private fun renderRow(
         cells: List<PreparedCell>,
         widths: IntArray,
-    ): String {
-        val line = StringBuilder()
-        cells.forEachIndexed { i, cell ->
-            line.append(styled(cell.text, cell.style))
-            if (i < cells.lastIndex) {
-                line.append(" ".repeat(widths[i] - cell.width + COLUMN_GAP.length))
-            }
-        }
-        return line.toString().trimEnd()
-    }
-
-    private fun styled(
-        text: String,
-        style: CellStyle,
     ): String =
-        when {
-            !color || style.sgr == null || text.isEmpty() -> text
-            else -> "$SGR_START${style.sgr}m$text$SGR_RESET"
-        }
+        buildString {
+            cells.forEachIndexed { i, cell ->
+                append(cell.style.apply(cell.text, color))
+                if (i < cells.lastIndex) {
+                    repeat(widths[i] - cell.width + COLUMN_GAP.length) { append(' ') }
+                }
+            }
+        }.trimEnd()
 
     companion object {
         /** Fixed line separator for every platform (`CLI-07`). */
@@ -175,8 +175,6 @@ internal class AlignedTableFormatter(
 
         /** Narrowest truncated column: one visible code point plus [ELLIPSIS]. */
         private const val MIN_TRUNCATED_WIDTH: Int = 4
-        private const val SGR_START: String = "\u001b["
-        private const val SGR_RESET: String = "\u001b[0m"
         private val EMPTY_CELL = TableCell("")
 
         /** Terminal columns of already-sanitized [text]: one per code point, zero for combining marks. */
@@ -202,18 +200,16 @@ internal class AlignedTableFormatter(
             text: String,
             budget: Int,
         ): String {
-            val out = StringBuilder()
             var used = 0
             var i = 0
             while (i < text.length) {
                 val cp = text.codePointAt(i)
                 val w = codePointWidth(cp)
                 if (used + w > budget) break
-                out.appendCodePoint(cp)
                 used += w
                 i += Character.charCount(cp)
             }
-            return out.toString()
+            return text.substring(0, i)
         }
     }
 }

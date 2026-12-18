@@ -32,7 +32,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     override fun run() {
         val ctx = effectiveContext()
         validateFlags()
-        val expectedStatus = statusFilter?.let { RunStatus.parse(it) }
+        val expectedStatus = statusFilter?.let(RunStatus::parse)
         val profile = ctx.resolveProfile()
         val gitContext = ctx.gitContext()
         if (branchFlag == null && !allFlag) {
@@ -155,7 +155,7 @@ class RunListCommand : JksSubcommand(name = "list") {
         targetRuns.forEach { deduped[it.runId] = it }
         allConfigured.forEach { deduped.putIfAbsent(it.runId, it) }
 
-        val targetIds = targetRuns.map { it.runId }.toSet()
+        val targetIds = targetRuns.mapTo(HashSet(), RunSummary::runId)
         return RunDiscovery.attachDownstreamRefs(deduped.values.toList(), profile)
             .filter { it.runId in targetIds }
     }

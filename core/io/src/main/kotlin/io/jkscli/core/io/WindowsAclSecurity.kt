@@ -2,6 +2,7 @@ package io.jkscli.core.io
 
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Spec
+import io.jkscli.core.text.trimmedOrNull
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -47,7 +48,7 @@ internal value class WindowsPrincipal(val raw: String) {
     }
 
     companion object {
-        private val ADMINISTRATOR_PRINCIPALS: Set<String> =
+        val ADMINISTRATOR_PRINCIPALS: Set<String> =
             setOf(
                 """BUILTIN\ADMINISTRATORS""",
                 "ADMINISTRATORS",
@@ -86,12 +87,11 @@ object WindowsAclSecurity {
         )
 
     private val ALLOWED_SYSTEM_PRINCIPALS: Set<String> =
-        setOf(
-            """NT AUTHORITY\SYSTEM""",
-            """BUILTIN\ADMINISTRATORS""",
-            "SYSTEM",
-            "ADMINISTRATORS",
-        )
+        WindowsPrincipal.ADMINISTRATOR_PRINCIPALS +
+            setOf(
+                """NT AUTHORITY\SYSTEM""",
+                "SYSTEM",
+            )
 
     fun applyOwnerOnlyAclIfSupported(path: Path) {
         val aclView = path.aclViewOrNull() ?: return
@@ -107,12 +107,14 @@ object WindowsAclSecurity {
     fun requireOwnerOnlyAcl(path: Path) {
         val aclView = path.aclViewOrNull() ?: return
         val snapshot = readAclSnapshot(path, aclView)
-        val disallowed = findDisallowedAllowPrincipals(snapshot.owner.raw, snapshot.entries)
+        val currentUser = System.getProperty("user.name").trimmedOrNull()?.let(::WindowsPrincipal)
+        val disallowed = findDisallowedAllowPrincipals(snapshot.owner, snapshot.entries, currentUser)
         if (disallowed.isNotEmpty()) {
-            val principals = disallowed.joinToString(", ")
+            val principals = disallowed.joinToString(", ", transform = WindowsPrincipal::raw)
+            val remediation =
+                """icacls "$path" /reset && icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)" """.trimEnd()
             throw AuthException(
-                """Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). """ +
-                    """Run: icacls "$path" /reset && icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)".""",
+                "Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). Run: $remediation",
             )
         }
     }
@@ -121,15 +123,24 @@ object WindowsAclSecurity {
         ownerName: String,
         entries: List<AclEntry>,
         currentUserName: String? = System.getProperty("user.name"),
-    ): List<String> {
-        val owner = WindowsPrincipal(ownerName)
-        val currentUser = currentUserName?.trim()?.takeIf { it.isNotEmpty() }?.let(::WindowsPrincipal)
-        return entries
+    ): List<String> =
+        findDisallowedAllowPrincipals(
+            owner = WindowsPrincipal(ownerName),
+            entries = entries,
+            currentUser = currentUserName.trimmedOrNull()?.let(::WindowsPrincipal),
+        ).map(WindowsPrincipal::raw)
+
+    private fun findDisallowedAllowPrincipals(
+        owner: WindowsPrincipal,
+        entries: List<AclEntry>,
+        currentUser: WindowsPrincipal?,
+    ): List<WindowsPrincipal> =
+        entries
+            .asSequence()
             .mapNotNull { it.allowedPrincipalOrNull() }
             .filterNot { it.isPermittedAlongside(owner, currentUser, ALLOWED_SYSTEM_PRINCIPALS) }
-            .map { it.raw }
-            .distinct()
-    }
+            .distinctBy(WindowsPrincipal::raw)
+            .toList()
 
     private fun Path.aclViewOrNull(): AclFileAttributeView? =
         Files.getFileAttributeView(this, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)

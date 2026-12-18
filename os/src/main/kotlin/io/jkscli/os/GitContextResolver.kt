@@ -4,6 +4,7 @@ import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
+import io.jkscli.core.text.trimmedOrNull
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Path
@@ -60,8 +61,7 @@ class GitContextResolver(
         val remotes =
             remotesResult.stdout
                 .lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+                .mapNotNull(String::trimmedOrNull)
                 .toList()
 
         val selectedRemote =
@@ -126,8 +126,7 @@ class GitContextResolver(
                 .run(listOf("git", "config", "--get", "branch.$localBranch.remote"), workingDir = dir)
                 .takeIf { it.exitCode == 0 }
                 ?.stdout
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+                .trimmedOrNull()
 
         val upstreamBranch =
             when {
@@ -174,7 +173,7 @@ class GitContextResolver(
                 val cleanPath = cleanRepoPath(uri.path ?: "")
                 combineHostAndPath(host, cleanPath)
             } catch (_: URISyntaxException) {
-                cleanRepoPath(trimmed.substringAfter("://").substringAfter("@"))
+                cleanRepoPath(trimmed.substringAfter("://").substringAfter('@'))
             }
 
         private fun normalizeScpRemote(trimmed: String): String? {
@@ -195,7 +194,7 @@ class GitContextResolver(
             }
 
         private fun cleanRepoPath(path: String): String {
-            var cleaned = path.trim().trimStart('/').trimEnd('/')
+            var cleaned = path.trim().trim('/')
             if (cleaned.endsWith(".git", ignoreCase = true)) {
                 cleaned = cleaned.dropLast(4).trimEnd('/')
             }

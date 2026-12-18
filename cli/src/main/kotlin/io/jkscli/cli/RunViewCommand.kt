@@ -2,13 +2,10 @@ package io.jkscli.cli
 
 import com.github.ajalt.clikt.parameters.arguments.argument
 import io.jkscli.core.io.JsonCodec
-import io.jkscli.core.model.NodeWaitAnalysis
-import io.jkscli.core.model.NotFoundException
 import io.jkscli.core.model.RunRef
-import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.Spec
-import io.jkscli.core.model.TimestampWaitParser
 import io.jkscli.jenkins.JenkinsClient
+import io.jkscli.jenkins.NodeWaitResolver
 import kotlinx.coroutines.runBlocking
 
 @Spec("COMMANDS-04", "COMMANDS-03", "COMMANDS-05", "COMMANDS-07", "CLI-06")
@@ -44,16 +41,10 @@ class RunViewCommand : JksSubcommand(name = "view") {
             child = input.runId.child,
             baseUrl = client.config.normalizedBaseUrl,
         )
-        val status =
-            when {
-                item.cancelled -> RunStatus.ABORTED
-                item.executableNumber != null -> RunStatus.RUNNING
-                else -> RunStatus.QUEUED
-            }
         return RunViewJson(
             profile = input.profile.name,
             runId = input.runId.withoutProfile().canonical(),
-            status = status,
+            status = item.toRunStatus(),
             url = item.executableUrl ?: item.jobUrl,
             timestampMillis = item.inQueueSinceMillis,
             causes = item.causes,
@@ -81,7 +72,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
             echo("Warning: Stage View API (wfapi) unavailable (HTTP 404); stage summary omitted.", err = true)
         }
 
-        val waitAnalysis = resolveNodeWait(client, input, buildNumber)
+        val waitAnalysis = NodeWaitResolver.resolveForRun(client, input.jenkinsJobPath, input.runId.child, buildNumber)
         val stages =
             wfApi?.stages.orEmpty().map { st ->
                 st.copy(nodeWaitMillis = waitAnalysis.stageWaitMillis[st.name])
@@ -94,7 +85,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
                 parentJobPath = input.jenkinsJobPath,
                 parentChild = input.runId.child,
                 parentNumber = buildNumber,
-            ).map { it.ref }
+            ).map(DiscoveredDownstream::ref)
 
         return RunViewJson(
             profile = input.profile.name,
@@ -110,25 +101,6 @@ class RunViewCommand : JksSubcommand(name = "view") {
             testReport = testReport,
             downstream = downstream,
         )
-    }
-
-    private suspend fun resolveNodeWait(
-        client: JenkinsClient,
-        input: ResolvedRunInput,
-        buildNumber: Int,
-    ): NodeWaitAnalysis {
-        // COMMANDS-07: only degrade on 404; never swallow auth/forbidden/server failures.
-        val consoleText =
-            try {
-                client.getConsoleText(input.jenkinsJobPath, input.runId.child, buildNumber)
-            } catch (_: NotFoundException) {
-                ""
-            }
-        val rawWait = TimestampWaitParser.parse(consoleText)
-        if (rawWait.hasTimestamps) return rawWait
-
-        val tsConsole = client.getTimestampedConsole(input.jenkinsJobPath, input.runId.child, buildNumber)
-        return if (!tsConsole.isNullOrBlank()) TimestampWaitParser.parse(tsConsole) else rawWait
     }
 
     private fun renderView(

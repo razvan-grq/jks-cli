@@ -21,6 +21,10 @@ enum class ExitCode(
     ;
 
     companion object {
+        private val BY_CODE: Map<Int, ExitCode> = entries.associateBy(ExitCode::code)
+
+        fun fromCode(code: Int): ExitCode = BY_CODE[code] ?: RUNTIME_ERROR
+
         /**
          * Severity rank for multi-run `run watch` exit precedence (`CLI-01`):
          * `15` / `11` / `12` / `14` / `13` / `10` > `7` > `1` > `2` > `3` > `4` > `5` > `6` > `0`.

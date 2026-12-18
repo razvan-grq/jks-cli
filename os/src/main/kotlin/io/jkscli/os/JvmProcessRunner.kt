@@ -19,6 +19,20 @@ class JvmProcessRunner : ProcessRunner {
         command: List<String>,
         workingDir: String?,
         timeoutMillis: Long,
+    ): ProcessResult = execute(command, workingDir, timeoutMillis, stdin = null)
+
+    override fun runWithInput(
+        command: List<String>,
+        stdin: String,
+        workingDir: String?,
+        timeoutMillis: Long,
+    ): ProcessResult = execute(command, workingDir, timeoutMillis, stdin = stdin)
+
+    private fun execute(
+        command: List<String>,
+        workingDir: String?,
+        timeoutMillis: Long,
+        stdin: String?,
     ): ProcessResult {
         if (command.isEmpty()) {
             throw RuntimeJksException("Cannot execute empty command")
@@ -27,52 +41,75 @@ class JvmProcessRunner : ProcessRunner {
             throw RuntimeJksException("Command timeout must be positive, got ${timeoutMillis}ms")
         }
 
-        val pb = ProcessBuilder(command)
-        if (workingDir != null) {
-            pb.directory(File(workingDir))
-        }
-
-        val process =
-            try {
-                pb.start()
-            } catch (e: IOException) {
-                throw RuntimeJksException("Failed to start '${command.first()}': ${e.message}", e)
-            }
-
-        // Close child stdin immediately so subprocesses never block waiting for interactive input.
-        runCatching { process.outputStream.close() }
-
+        val process = startProcess(command, workingDir)
         val stdoutBuffer = ByteArrayOutputStream()
         val stderrBuffer = ByteArrayOutputStream()
         val outThread = drainAsync(process.inputStream, stdoutBuffer)
         val errThread = drainAsync(process.errorStream, stderrBuffer)
 
-        val finished =
-            try {
-                process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                process.destroyForcibly()
-                throw RuntimeJksException("Interrupted while running '${command.first()}'", e)
-            }
-
-        if (!finished) {
-            process.destroyForcibly()
-            outThread.join(1_000L)
-            errThread.join(1_000L)
-            throw RuntimeJksException(
-                "Command '${command.first()}' timed out after ${timeoutMillis}ms",
-            )
-        }
-
-        outThread.join()
-        errThread.join()
+        writeStdinAndClose(process, stdin)
+        awaitProcess(process, command.first(), timeoutMillis, outThread, errThread)
 
         return ProcessResult(
             exitCode = process.exitValue(),
             stdout = stdoutBuffer.toString(StandardCharsets.UTF_8),
             stderr = stderrBuffer.toString(StandardCharsets.UTF_8),
         )
+    }
+
+    private fun startProcess(
+        command: List<String>,
+        workingDir: String?,
+    ): Process {
+        val pb = ProcessBuilder(command)
+        if (workingDir != null) {
+            pb.directory(File(workingDir))
+        }
+        return try {
+            pb.start()
+        } catch (e: IOException) {
+            throw RuntimeJksException("Failed to start '${command.first()}': ${e.message}", e)
+        }
+    }
+
+    private fun awaitProcess(
+        process: Process,
+        executable: String,
+        timeoutMillis: Long,
+        outThread: Thread,
+        errThread: Thread,
+    ) {
+        val finished =
+            try {
+                process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                process.destroyForcibly()
+                throw RuntimeJksException("Interrupted while running '$executable'", e)
+            }
+
+        if (!finished) {
+            process.destroyForcibly()
+            outThread.join(1_000L)
+            errThread.join(1_000L)
+            throw RuntimeJksException("Command '$executable' timed out after ${timeoutMillis}ms")
+        }
+        outThread.join()
+        errThread.join()
+    }
+
+    private fun writeStdinAndClose(
+        process: Process,
+        stdin: String?,
+    ) {
+        runCatching {
+            process.outputStream.use { out ->
+                if (stdin != null) {
+                    out.write(stdin.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                }
+            }
+        }
     }
 
     private fun drainAsync(

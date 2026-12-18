@@ -3,6 +3,7 @@ package io.jkscli.cli
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import kotlinx.coroutines.runBlocking
@@ -16,7 +17,7 @@ class ApiCommand : JksSubcommand(name = "api") {
         val ctx = effectiveContext()
         val profile = ctx.resolveProfile()
         val queryMap = parseQueryParams(queries)
-        val configuredJobPaths = profile.jobs.values.map { it.path }
+        val configuredJobPaths = profile.jobs.values.map(ResolvedJobConfig::path)
 
         ctx.openClient(profile).use { client ->
             runBlocking {
@@ -31,17 +32,16 @@ class ApiCommand : JksSubcommand(name = "api") {
         }
     }
 
-    private fun parseQueryParams(rawQueries: List<String>): Map<String, String> {
-        val result = LinkedHashMap<String, String>()
-        for (entry in rawQueries) {
-            val eqIdx = entry.indexOf('=')
-            val key = (if (eqIdx == -1) entry else entry.substring(0, eqIdx)).trim()
-            val value = if (eqIdx == -1) "" else entry.substring(eqIdx + 1)
-            if (key.isEmpty()) {
-                throw UsageException("Invalid --query '$entry': key cannot be empty (expected k=v)")
-            }
-            result[key] = value
+    private fun parseQueryParams(rawQueries: List<String>): Map<String, String> =
+        rawQueries.associate(::parseSingleQueryEntry)
+
+    private fun parseSingleQueryEntry(entry: String): Pair<String, String> {
+        val eqIdx = entry.indexOf('=')
+        val key = (if (eqIdx == -1) entry else entry.substring(0, eqIdx)).trim()
+        val value = if (eqIdx == -1) "" else entry.substring(eqIdx + 1)
+        if (key.isEmpty()) {
+            throw UsageException("Invalid --query '$entry': key cannot be empty (expected k=v)")
         }
-        return result
+        return key to value
     }
 }

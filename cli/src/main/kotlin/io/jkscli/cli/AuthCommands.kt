@@ -2,16 +2,23 @@ package io.jkscli.cli
 
 import com.github.ajalt.clikt.core.NoOpCliktCommand
 import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.enum
 import io.jkscli.core.config.ConfigLoader
+import io.jkscli.core.config.ContextResolver
 import io.jkscli.core.config.ProfileConfigYaml
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Credential
+import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.model.WhoAmI
+import io.jkscli.core.text.nullIfBlank
+import io.jkscli.core.text.trimmedOrNull
 import io.jkscli.jenkins.JenkinsConnectionConfig
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
@@ -26,35 +33,95 @@ class AuthCommand : NoOpCliktCommand(name = "auth") {
     }
 }
 
-@Spec("AUTH-05", "AUTH-01")
+internal enum class CredentialStoreOption(
+    val cliName: String,
+    val backend: CredentialBackend.Storable,
+) {
+    FILE(CredentialBackend.File.wireName, CredentialBackend.File),
+    KEYCHAIN(CredentialBackend.Keychain.wireName, CredentialBackend.Keychain),
+}
+
+@Spec("AUTH-05", "AUTH-01", "AUTH-08")
 class AuthLoginCommand : JksSubcommand(name = "login") {
+    private val storeOption by option("--store", help = "Credential storage backend (file or keychain)")
+        .enum<CredentialStoreOption>(key = CredentialStoreOption::cliName)
+
     override fun run() {
         val ctx = effectiveContext()
         val configDir = ctx.configDir()
-        val store = ctx.credentialStore()
-
-        // AUTH-01: guard credentials location BEFORE prompting for any secret.
-        store.verifySafeForLogin(ctx.deps.processRunner)
-
         val existingProfileNames = ConfigLoader.listProfileNames(configDir)
         val profileName = resolveLoginProfileName(ctx, existingProfileNames)
         IdentifierRules.validateProfileName(profileName)
 
         val (pendingProfileYaml, resolvedProfile) = loadOrPromptProfile(ctx, configDir, profileName, existingProfileNames)
-        val token = promptApiToken(ctx, resolvedProfile, store.credentialsPath)
+        val effectiveBackend = resolveLoginBackend(profileName, resolvedProfile.credentialBackend)
+        val targetDescription = prepareBackendForLogin(ctx, effectiveBackend)
+
+        val token = promptApiToken(ctx, resolvedProfile, targetDescription)
         val whoAmI = verifyCredentials(ctx, resolvedProfile, token)
 
-        // AUTH-05: persist newly created profile + default only AFTER authentication succeeds.
+        // AUTH-05 / AUTH-08: persist the credential first so a failed keychain/file write never leaves an orphaned profile.
+        ctx.writableCredentialStoreFor(effectiveBackend).save(
+            profileName,
+            Credential(origin = resolvedProfile.origin, token = token),
+        )
+        persistProfileAfterLogin(configDir, profileName, pendingProfileYaml, resolvedProfile.credentialBackend, effectiveBackend)
+
+        renderLoginSuccess(ctx, profileName, resolvedProfile, whoAmI.name, targetDescription)
+    }
+
+    private fun persistProfileAfterLogin(
+        configDir: Path,
+        profileName: String,
+        pendingProfileYaml: ProfileConfigYaml?,
+        previousBackend: CredentialBackend,
+        effectiveBackend: CredentialBackend.Storable,
+    ) {
         if (pendingProfileYaml != null) {
-            ConfigLoader.saveProfile(configDir, profileName, pendingProfileYaml)
+            val withStore =
+                if (effectiveBackend == CredentialBackend.Keychain) {
+                    pendingProfileYaml.copy(credentialStore = effectiveBackend.wireName)
+                } else {
+                    pendingProfileYaml
+                }
+            ConfigLoader.saveProfile(configDir, profileName, withStore)
+        } else if (storeOption != null && previousBackend != effectiveBackend) {
+            ConfigLoader.updateProfileCredentialStore(configDir, profileName, effectiveBackend)
         }
         if (ConfigLoader.readDefaultProfile(configDir) == null) {
             ConfigLoader.setDefaultProfile(configDir, profileName)
         }
-        store.save(profileName, Credential(origin = resolvedProfile.origin, token = token))
-
-        renderLoginSuccess(ctx, profileName, resolvedProfile, whoAmI.name, store.credentialsPath)
     }
+
+    private fun resolveLoginBackend(
+        profileName: String,
+        profileBackend: CredentialBackend,
+    ): CredentialBackend.Storable {
+        storeOption?.backend?.let { return it }
+        return when (profileBackend) {
+            is CredentialBackend.Storable -> profileBackend
+            is CredentialBackend.TokenCommand ->
+                throw UsageException(
+                    "Profile '$profileName' uses 'token_cmd'; tokens are supplied dynamically and cannot be saved with 'jks auth login'. " +
+                        "Run 'jks auth status -P $profileName' to verify, or pass --store file|keychain to switch backends.",
+                )
+        }
+    }
+
+    private fun prepareBackendForLogin(
+        ctx: CliContext,
+        backend: CredentialBackend.Storable,
+    ): String =
+        when (backend) {
+            CredentialBackend.File -> {
+                val fileStore = ctx.credentialStore()
+                // AUTH-01: guard credentials location BEFORE prompting for any secret.
+                fileStore.verifySafeForLogin(ctx.deps.processRunner)
+                "${fileStore.credentialsPath} (0600)"
+            }
+
+            CredentialBackend.Keychain -> CredentialBackend.Keychain.displayName
+        }
 
     private fun loadOrPromptProfile(
         ctx: CliContext,
@@ -71,7 +138,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
     private fun promptApiToken(
         ctx: CliContext,
         resolvedProfile: ResolvedProfileConfig,
-        credentialsPath: Path,
+        targetDescription: String,
     ): String {
         // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
         echo("Create or copy an API token at: ${resolvedProfile.url}/me/security/", err = true)
@@ -81,12 +148,9 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
             ctx.deps.passwordReader("API token for '${resolvedProfile.user}' (${resolvedProfile.origin}): ")
                 ?: throw AuthException(
                     "No interactive TTY available to read API token securely. " +
-                        "For headless setup, write '$credentialsPath' (mode 0600) directly.",
+                        "For headless setup, configure 'token_cmd' or write $targetDescription directly.",
                 )
-        val token = rawToken.trim()
-        if (token.isEmpty()) {
-            throw AuthException("API token cannot be empty")
-        }
+        val token = rawToken.trimmedOrNull() ?: throw AuthException("API token cannot be blank")
         return token
     }
 
@@ -94,7 +158,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         ctx: CliContext,
         resolvedProfile: ResolvedProfileConfig,
         token: String,
-    ): io.jkscli.core.model.WhoAmI {
+    ): WhoAmI {
         val connectionConfig =
             JenkinsConnectionConfig(
                 baseUrl = resolvedProfile.url,
@@ -118,7 +182,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         profileName: String,
         resolvedProfile: ResolvedProfileConfig,
         resolvedUser: String,
-        credentialsPath: Path,
+        targetDescription: String,
     ) {
         when {
             ctx.global.json -> {
@@ -137,7 +201,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
 
             else -> {
                 echo("Logged in as '$resolvedUser' on profile '$profileName' (${resolvedProfile.url}).")
-                echo("Saved origin-bound token (0600) to $credentialsPath.")
+                echo("Saved origin-bound token to $targetDescription.")
             }
         }
     }
@@ -147,7 +211,7 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         existingProfiles: List<String>,
     ): String {
         ctx.global.profile?.let { return it }
-        ctx.env()["JKS_PROFILE"]?.takeIf { it.isNotBlank() }?.let { return it }
+        ctx.env()[ContextResolver.PROFILE_ENV].nullIfBlank()?.let { return it }
 
         val defaultSuggestion = existingProfiles.firstOrNull() ?: "work"
         val entered =
@@ -161,17 +225,15 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
         profileName: String,
     ): Pair<ProfileConfigYaml, ResolvedProfileConfig> {
         val rawUrl =
-            ctx.deps.lineReader("Jenkins URL (e.g. https://jenkins.example.com): ")?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            ctx.deps.lineReader("Jenkins URL (e.g. https://jenkins.example.com): ").trimmedOrNull()
                 ?: throw UsageException("Jenkins URL is required to create profile '$profileName'")
         val normalizedUrl = Origin.normalizeBaseUrl(rawUrl)
         val origin = Origin.parse(normalizedUrl)
 
-        val defaultUser = ctx.env()["USER"]?.takeIf { it.isNotBlank() }
+        val defaultUser = ctx.env()["USER"].nullIfBlank() ?: ctx.env()["USERNAME"].nullIfBlank()
         val userPrompt = if (defaultUser != null) "Jenkins username [$defaultUser]: " else "Jenkins username: "
-        val enteredUser = ctx.deps.lineReader(userPrompt)?.trim()
         val user =
-            enteredUser?.ifEmpty { defaultUser }
+            ctx.deps.lineReader(userPrompt).trimmedOrNull()
                 ?: defaultUser
                 ?: throw UsageException("Jenkins username is required to create profile '$profileName'")
 
@@ -182,15 +244,6 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
                 url = normalizedUrl,
                 origin = origin,
                 user = user,
-                tlsTrust = null,
-                allowUnlistedJobs = false,
-                allowUnrestrictedApi = false,
-                allowInsecureLocalhost = false,
-                requireTtyForProtected = true,
-                protectedBranches = emptySet(),
-                protectedParams = emptyMap(),
-                aliases = emptyMap(),
-                jobs = emptyMap(),
             )
         return profileYaml to resolved
     }
@@ -236,15 +289,16 @@ class AuthStatusCommand : JksSubcommand(name = "status") {
     }
 }
 
-@Spec("AUTH-06")
+@Spec("AUTH-06", "AUTH-08")
 class AuthLogoutCommand : JksSubcommand(name = "logout") {
+    private val storeOption by option("--store", help = "Credential storage backend (file or keychain)")
+        .enum<CredentialStoreOption>(key = CredentialStoreOption::cliName)
+
     override fun run() {
         val ctx = effectiveContext()
         // Allow explicit `-P <name>` to remove an orphaned token even if `profiles/<name>.yaml` was already deleted.
-        val profileName =
-            ctx.global.profile?.let { IdentifierRules.validateProfileName(it) }
-                ?: ctx.resolveProfile().name
-        val removed = ctx.credentialStore().delete(profileName)
+        val (profileName, backend) = resolveLogoutTarget(ctx)
+        val removed = ctx.writableCredentialStoreFor(backend).delete(profileName)
 
         when {
             ctx.global.json ->
@@ -255,6 +309,37 @@ class AuthLogoutCommand : JksSubcommand(name = "logout") {
             removed -> echo("Removed stored token for profile '$profileName'.")
 
             else -> echo("No stored token found for profile '$profileName'.")
+        }
+    }
+
+    private fun resolveLogoutTarget(ctx: CliContext): Pair<String, CredentialBackend.Storable> {
+        val explicitName = ctx.global.profile?.let(IdentifierRules::validateProfileName)
+        if (explicitName != null) {
+            val configDir = ctx.configDir()
+            val profileBackend =
+                if (ConfigLoader.hasProfileFile(configDir, explicitName)) {
+                    ConfigLoader.loadProfile(configDir, explicitName).credentialBackend
+                } else {
+                    null
+                }
+            return explicitName to requireLogoutBackend(explicitName, profileBackend)
+        }
+        val profile = ctx.resolveProfile()
+        return profile.name to requireLogoutBackend(profile.name, profile.credentialBackend)
+    }
+
+    private fun requireLogoutBackend(
+        profileName: String,
+        profileBackend: CredentialBackend?,
+    ): CredentialBackend.Storable {
+        storeOption?.backend?.let { return it }
+        return when (profileBackend) {
+            null -> CredentialBackend.File
+            is CredentialBackend.Storable -> profileBackend
+            is CredentialBackend.TokenCommand ->
+                throw UsageException(
+                    "Profile '$profileName' uses 'token_cmd'; revoke its token in '${profileBackend.command.first()}' instead.",
+                )
         }
     }
 }

@@ -2,6 +2,7 @@ package io.jkscli.cli
 
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.NotFoundException
+import io.jkscli.core.model.QueueTaskMatcher
 import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.JenkinsClient
@@ -9,7 +10,7 @@ import io.jkscli.jenkins.JobTreeItem
 
 internal data class ConfiguredRunsSnapshot(
     val runs: List<RunSummary>,
-    val changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
+    val changeRequestChildrenByJobAndBranch: Map<JobBranchKey, Set<String>> = emptyMap(),
 )
 
 internal data class JobRunQuery(
@@ -35,7 +36,7 @@ internal object RunCollector {
         onWarning: ((String) -> Unit)? = null,
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
-        val crIndex = LinkedHashMap<Pair<String, String>, MutableSet<String>>()
+        val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
         for (job in profile.jobs.values) {
             val tree =
                 fetchTreeOrNull(
@@ -52,7 +53,8 @@ internal object RunCollector {
                         )
                     },
                 ) ?: continue
-            (tree.builds + tree.children.flatMap { it.builds }).forEach { byId.putIfAbsent(it.runId, it) }
+            tree.builds.forEach { byId.putIfAbsent(it.runId, it) }
+            tree.children.forEach { child -> child.builds.forEach { byId.putIfAbsent(it.runId, it) } }
             indexChangeRequests(tree, job.alias, crIndex)
         }
         if (includeQueue) {
@@ -85,11 +87,11 @@ internal object RunCollector {
     private fun indexChangeRequests(
         tree: JobTreeItem,
         jobDisplayName: String,
-        target: MutableMap<Pair<String, String>, MutableSet<String>>,
+        target: MutableMap<JobBranchKey, MutableSet<String>>,
     ) {
         for (child in tree.children) {
             val sourceBranch = child.changeRequest?.sourceBranch ?: continue
-            target.getOrPut(jobDisplayName to sourceBranch) { LinkedHashSet() }.add(child.decodedName)
+            target.getOrPut(JobBranchKey(jobDisplayName, sourceBranch)) { LinkedHashSet() }.add(child.decodedName)
         }
     }
 
@@ -129,7 +131,7 @@ internal object RunCollector {
         val branch = query.branch
         if (branch == null) {
             val tree = fetchTreeOrNull(client, query.jenkinsJobPath, query.limit, profile, aliasResolver, query.allowNotFound)
-            val all = if (tree != null) tree.builds + tree.children.flatMap { it.builds } else emptyList()
+            val all = if (tree != null) tree.builds + tree.children.flatMap(JobTreeItem::builds) else emptyList()
             return all to emptySet()
         }
 
@@ -170,9 +172,12 @@ internal object RunCollector {
                 child.decodedName == branch || child.changeRequest?.sourceBranch == branch
             }
         if (matchingChildren.isEmpty()) return null
-        val childNames = matchingChildren.mapTo(LinkedHashSet()) { it.decodedName }
-        childNames.add(branch)
-        return matchingChildren.flatMap { it.builds } to childNames
+        val childNames =
+            buildSet {
+                matchingChildren.forEach { add(it.decodedName) }
+                add(branch)
+            }
+        return matchingChildren.flatMap(JobTreeItem::builds) to childNames
     }
 
     private suspend fun collectActiveQueueRuns(
@@ -186,8 +191,12 @@ internal object RunCollector {
             } catch (_: NotFoundException) {
                 return emptyList()
             }
-        return queueItems
-            .filter { !it.cancelled && it.executableNumber == null }
-            .mapNotNull { QueueTaskMatcher.queueItemToRunSummary(it, profile, client.config.normalizedBaseUrl) }
+        return queueItems.mapNotNull { item ->
+            if (item.cancelled || item.executableNumber != null) {
+                null
+            } else {
+                QueueTaskMatcher.queueItemToRunSummary(item, profile.name, profile, client.config.normalizedBaseUrl)
+            }
+        }
     }
 }

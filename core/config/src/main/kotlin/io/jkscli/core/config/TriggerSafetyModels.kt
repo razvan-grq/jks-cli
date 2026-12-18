@@ -8,7 +8,7 @@ data class TriggerEvaluationRequest(
     val profile: ResolvedProfileConfig,
     val configuredJob: ResolvedJobConfig?,
     val jenkinsJobPath: String,
-    val targetBranch: String? = null,
+    val effectiveBranch: String? = null,
     val isChangeRequest: Boolean = false,
     val changeRequestSourceKnown: Boolean = true,
     val parameterDefinitions: List<ParameterDefinition> = emptyList(),
@@ -18,7 +18,7 @@ data class TriggerEvaluationRequest(
 ) {
     override fun toString(): String =
         "TriggerEvaluationRequest(profile=${profile.name}, jenkinsJobPath=$jenkinsJobPath, " +
-            "targetBranch=$targetBranch, isChangeRequest=$isChangeRequest, " +
+            "effectiveBranch=$effectiveBranch, isChangeRequest=$isChangeRequest, " +
             "requestedParamKeys=${requestedParams.keys}, allowProtected=$allowProtected)"
 }
 

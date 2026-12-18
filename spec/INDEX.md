@@ -1,7 +1,7 @@
 # `jks` (`jkscli`) Specification Catalog
 
 - **Repository:** `jkscli` · **Binary:** `jks` · **License:** MIT
-- **Current target:** `0.3.0` (Windows `jks.exe`, PowerShell completion, Windows NTFS credential ACLs, 5-target multi-arch release matrix, build provenance attestations)
+- **Current target:** `0.4.0` (`AUTH-08` pluggable credential backends: `token_cmd` + native OS keychains)
 - **Supported Jenkins:** Current Jenkins LTS; multibranch Pipeline (`GitLab`/`GitHub` Branch Source MR/PR metadata added in `0.2.0`) and standalone Pipeline jobs (freestyle best-effort); graceful degradation when Stage View (`wfapi`), Timestamper, or JUnit test reports are absent.
 - **Distribution:** Releases ship standalone GraalVM native binaries (no Java runtime required by end users). The JVM JAR is for local development and testing only.
 
@@ -27,7 +27,7 @@ Every requirement card is cataloged across four independent axes:
 - **`0.1.0` / `0.1.x`** — Read, Watch, Save (`auth`, `profile`, `completion`, `api`, `run list/view/watch/log/params/artifacts/download/save`, macOS arm64 + Linux amd64 native binaries, SHA-pinned workflows, dynamic `--version`, release checksums). Patches (`0.1.x`) carry bug fixes, hardening, and `should` polish.
 - **`0.2.0`** — Trigger, Aliases, Guards & MR/PR (`job list/params`, `alias list/show`, `run start`, MR/PR listing & targeting, protected branch/param guards, companion `SKILL.md`, metadata TTY sanitization).
 - **`0.3.0`** — Windows native binary, PowerShell completion, Windows credential ACLs, full multi-arch target matrix (`linux-arm64`, `macos-x86_64`, `windows-x86_64`), build provenance attestations.
-- **`0.4.0`** *(optional pre-GA)* — `run abort`, `run replay`, `run compare`, `token_cmd`, OS Keychain / Secret Service / Credential Manager backends.
+- **`0.4.0`** *(optional pre-GA)* — `AUTH-08` pluggable credential backends (`token_cmd`, macOS Keychain, Linux Secret Service, Windows DPAPI). *(Deferred to post-1.0 / later: `COMMANDS-09` `run abort`/`replay`/`compare`.)*
 - **`1.0.0` (GA)** — Cut only once all `must` specs are implemented **and** proven in real daily use (including real corporate Jenkins instances) with `Evidence: verified-live`, frozen CLI grammar, and stable `--json` `schema_version: 1`. Classic SemVer (`MAJOR.MINOR.PATCH`) applies from `1.0.0` onward.
 
 ## 4. Non-Goals (Pre-1.0)
@@ -39,10 +39,10 @@ Every requirement card is cataloged across four independent axes:
 
 | File | Domain | Spec IDs | Current `0.2` Status |
 |---|---|---|---|
-| [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.1`/`0.2` complete (`AUTH-08` planned for `0.4`) |
+| [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.4` complete (`AUTH-08` `token_cmd` + OS keychains) |
 | [CONFIG.md](CONFIG.md) | YAML layout, profiles, isolation, git inference | `CONFIG-01`..`CONFIG-06` | `0.1`/`0.2` complete |
 | [NAMING.md](NAMING.md) | Run IDs, target grammar, `NameEncoder`, slugs | `NAMING-01`..`NAMING-03` | `0.1`/`0.2` complete (`verified-live` on 8-branch Jenkins `2.580.3`) |
-| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-09` | `0.2` complete (`COMMANDS-09` planned for `0.4`) |
+| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-09` | `0.2` complete (`COMMANDS-09` deferred/later) |
 | [IO.md](IO.md) | Byte-exact streaming, safe downloads, atomic archives | `IO-01`..`IO-05` | `0.1`/`0.2` complete |
 | [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts, proxy | `API-01`..`API-04` | `0.2` complete (`EnvProxySelector` + `NO_PROXY`) |
 | [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | `0.2` complete (`verified-live` on local Jenkins LTS) |

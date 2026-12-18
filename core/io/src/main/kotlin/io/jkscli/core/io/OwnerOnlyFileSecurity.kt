@@ -15,7 +15,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * enforces `0600` on POSIX filesystems and owner-only NTFS ACLs on Windows.
  */
 @Spec("AUTH-01", "RELEASE-04")
-object PosixFileSecurity {
+object OwnerOnlyFileSecurity {
     private val GROUP_OR_OTHER_PERMS: Set<PosixFilePermission> =
         setOf(
             PosixFilePermission.GROUP_READ,
@@ -27,8 +27,8 @@ object PosixFileSecurity {
         )
 
     /**
-     * Refuses symbolic links and enforces on POSIX filesystems that [path] has permissions no looser
-     * than `0600` (no group or world read/write/execute bits). Throws [AuthException] (exit 11) otherwise.
+     * Refuses symbolic links and enforces that [path] is readable/writable only by its owner
+     * (`0600` on POSIX, owner-only NTFS ACL on Windows). Throws [AuthException] (exit 11) otherwise.
      */
     fun requireOwnerOnlyPermissions(path: Path) {
         if (Files.isSymbolicLink(path)) {
@@ -51,8 +51,7 @@ object PosixFileSecurity {
                 throw AuthException("Unable to inspect permissions for '$path': ${e.message}", e)
             }
 
-        val forbidden = perms.intersect(GROUP_OR_OTHER_PERMS)
-        if (forbidden.isNotEmpty()) {
+        if (perms.any { it in GROUP_OR_OTHER_PERMS }) {
             val modeString = PosixFilePermissions.toString(perms)
             throw AuthException(
                 "Refusing to read '$path': permissions ($modeString) are looser than 0600. Run: chmod 600 $path",

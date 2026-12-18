@@ -2,6 +2,7 @@ package io.jkscli.core.config
 
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.GlobMatcher
+import io.jkscli.core.text.trimmedOrNull
 
 /**
  * Safety merge semantics and glob matching (`CONFIG-06`, `TRIGGER-06`):
@@ -11,34 +12,24 @@ import io.jkscli.core.text.GlobMatcher
  */
 @Spec("CONFIG-06", "TRIGGER-06")
 object SafetyMerger {
-    fun mergeProtectedBranches(vararg levels: Collection<String>): Set<String> {
-        val result = LinkedHashSet<String>()
-        for (level in levels) {
-            for (pattern in level) {
-                val trimmed = pattern.trim()
-                if (trimmed.isNotEmpty()) {
-                    result.add(trimmed)
+    fun mergeProtectedBranches(vararg levels: Collection<String>): Set<String> =
+        buildSet {
+            for (level in levels) {
+                for (pattern in level) {
+                    pattern.trimmedOrNull()?.let(::add)
                 }
             }
         }
-        return result
-    }
 
-    fun mergeProtectedParams(vararg levels: Map<String, Set<String>>): Map<String, Set<String>> {
-        val result = LinkedHashMap<String, Set<String>>()
-        for (level in levels) {
-            for ((paramName, safeValues) in level) {
-                val existing = result[paramName]
-                result[paramName] =
-                    if (existing == null) {
-                        LinkedHashSet(safeValues)
-                    } else {
-                        existing.intersect(safeValues)
-                    }
+    fun mergeProtectedParams(vararg levels: Map<String, Set<String>>): Map<String, Set<String>> =
+        buildMap {
+            for (level in levels) {
+                for ((paramName, safeValues) in level) {
+                    val existing = this[paramName]
+                    this[paramName] = existing?.intersect(safeValues) ?: safeValues.toSet()
+                }
             }
         }
-        return result
-    }
 
     fun matchesGlob(
         pattern: String,

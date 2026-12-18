@@ -157,7 +157,7 @@ object TimestampWaitParser {
 
         private fun recordNodeRequest(timestamp: Instant?) {
             if (timestamp == null) return
-            val enclosingStage = scopes.lastOrNull { it is Scope.Stage }?.let { (it as Scope.Stage).name }
+            val enclosingStage = scopes.asReversed().firstNotNullOfOrNull { (it as? Scope.Stage)?.name }
             val inMultiBranchParallel = parallelDepth > 0 && (parallelBranchCount > 1 || parallelStagesSeen.size > 1)
             pendingNodes.addLast(
                 PendingNode(

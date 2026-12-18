@@ -31,7 +31,7 @@ internal object TriggerParameterValidator {
             )
         }
 
-        val defsByName = definitions.associateBy { it.name }
+        val defsByName = definitions.associateBy(ParameterDefinition::name)
         rejectUnknownParameters(requestedParams, defsByName)
         val effective = buildEffectiveParameters(definitions, requestedParams)
         validateParameterValues(definitions, effective)

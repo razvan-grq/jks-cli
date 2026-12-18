@@ -46,7 +46,7 @@ internal object JenkinsHttpSecurity {
                 expectSuccess = false
             }
         } else {
-            val sslContext = config.tlsTrustPemPath?.let { TlsContextFactory.buildSslContext(it) }
+            val sslContext = config.tlsTrustPemPath?.let(TlsContextFactory::buildSslContext)
             HttpClient(Java) {
                 followRedirects = false
                 expectSuccess = false

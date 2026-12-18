@@ -70,7 +70,7 @@ class RunParamsCommand : JksSubcommand(name = "params") {
         rawParams: List<BuildParameter>,
         defaultsByName: Map<String, String?>,
     ): Pair<Map<String, String?>, List<String>> {
-        val (passwords, nonPasswords) = rawParams.partition { it.isPassword }
+        val (passwords, nonPasswords) = rawParams.partition(BuildParameter::isPassword)
         val visible =
             buildMap {
                 for (p in nonPasswords) {
@@ -80,7 +80,7 @@ class RunParamsCommand : JksSubcommand(name = "params") {
                     }
                 }
             }
-        return visible to passwords.map { it.name }
+        return visible to passwords.map(BuildParameter::name)
     }
 
     private fun renderParams(

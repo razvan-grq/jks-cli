@@ -1,6 +1,7 @@
 package io.jkscli.jenkins
 
 import io.jkscli.core.model.CauseKind
+import io.jkscli.core.model.DownstreamMatcher
 import io.jkscli.core.model.RunStatus
 import io.jkscli.jenkins.fixtures.GoldenFixtures
 import io.jkscli.jenkins.fixtures.givenJenkins
@@ -130,7 +131,7 @@ class GoldenFixturesContractTest {
                 assertEquals(4, tree.children.size)
                 val allRuns = tree.children.flatMap { c -> c.builds }
                 val linked =
-                    JenkinsClient.findDownstreamRuns(
+                    DownstreamMatcher.findDownstreamRuns(
                         parentJobPath = "Platform/CI-Service-A",
                         parentNumber = 2,
                         candidates = allRuns,

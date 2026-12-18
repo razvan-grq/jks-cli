@@ -88,7 +88,7 @@ class WindowsAclSecurityTest {
         try {
             val creds = tempDir.resolve("credentials.yaml")
             AtomicFileWriter.writeUtf8(creds, "profiles: {}\n", ownerOnly = true)
-            PosixFileSecurity.requireOwnerOnlyPermissions(creds)
+            OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(creds)
 
             val aclView = Files.getFileAttributeView(creds, AclFileAttributeView::class.java)
             val everyone = creds.fileSystem.userPrincipalLookupService.lookupPrincipalByName("Everyone")
@@ -100,7 +100,7 @@ class WindowsAclSecurityTest {
                         .setPermissions(AclEntryPermission.READ_DATA)
                         .build()
             aclView.acl = loosened
-            assertFailsWith<AuthException> { PosixFileSecurity.requireOwnerOnlyPermissions(creds) }
+            assertFailsWith<AuthException> { OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(creds) }
         } finally {
             tempDir.toFile().deleteRecursively()
         }

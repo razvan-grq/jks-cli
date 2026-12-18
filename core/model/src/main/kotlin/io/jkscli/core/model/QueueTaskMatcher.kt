@@ -1,23 +1,20 @@
-package io.jkscli.cli
+package io.jkscli.core.model
 
-import io.jkscli.core.config.ResolvedProfileConfig
-import io.jkscli.core.model.JenkinsPathEncoder
-import io.jkscli.core.model.QueueItem
-import io.jkscli.core.model.RunId
-import io.jkscli.core.model.RunRef
-import io.jkscli.core.model.RunStatus
-import io.jkscli.core.model.RunSummary
-import io.jkscli.core.model.Spec
-import io.jkscli.core.model.requireUsage
+import io.jkscli.core.text.PathNormalizer
 import io.jkscli.core.text.PercentCodec
 import java.net.URI
+
+private data class MatchedQueueJob(
+    val jobAlias: String,
+    val child: String?,
+)
 
 /**
  * Matches Jenkins queue items (`task.url`) strictly against configured jobs and requested
  * `<job>[:<child>]#q<id>` targets (`COMMANDS-03`).
  */
 @Spec("COMMANDS-03")
-internal object QueueTaskMatcher {
+object QueueTaskMatcher {
     /**
      * Verifies that a queue item's `task.url` matches the `<job>[:<child>]` named by the user
      * in `<job>[:<child>]#q<id>` (`COMMANDS-03`).
@@ -49,23 +46,24 @@ internal object QueueTaskMatcher {
 
     fun queueItemToRunSummary(
         item: QueueItem,
-        profile: ResolvedProfileConfig,
-        baseUrl: String = profile.url,
+        profileName: String,
+        jobs: ConfiguredJobLookup,
+        baseUrl: String,
     ): RunSummary? {
         val taskUrl = item.jobUrl ?: return null
-        val (jobAlias, child) = matchConfiguredJobFromUrl(taskUrl, profile, baseUrl) ?: return null
+        val matched = matchConfiguredJobFromUrl(taskUrl, jobs, baseUrl) ?: return null
         val runId =
             RunId(
                 profile = null,
-                job = jobAlias,
-                child = child,
+                job = matched.jobAlias,
+                child = matched.child,
                 ref = RunRef.QueueId(item.id),
             ).canonical()
         return RunSummary(
-            profile = profile.name,
+            profile = profileName,
             runId = runId,
-            job = jobAlias,
-            child = child,
+            job = matched.jobAlias,
+            child = matched.child,
             number = null,
             queueId = item.id,
             status = RunStatus.QUEUED,
@@ -83,20 +81,21 @@ internal object QueueTaskMatcher {
      */
     private fun matchConfiguredJobFromUrl(
         taskUrl: String,
-        profile: ResolvedProfileConfig,
+        jobs: ConfiguredJobLookup,
         baseUrl: String,
-    ): Pair<String, String?>? {
+    ): MatchedQueueJob? {
         val relPath = extractRelativePath(taskUrl, baseUrl) ?: return null
-        profile.jobs.values
+        val configured = jobs.configuredJobRefs()
+        configured
             .firstOrNull { relPath == "/${JenkinsPathEncoder.jobPath(it.path)}" }
-            ?.let { return it.alias to null }
+            ?.let { return MatchedQueueJob(it.alias, null) }
 
-        for (job in profile.jobs.values) {
+        for (job in configured) {
             val prefix = "/${JenkinsPathEncoder.jobPath(job.path)}/job/"
             if (!relPath.startsWith(prefix)) continue
             val rawChild = relPath.removePrefix(prefix)
             if ('/' !in rawChild && rawChild.isNotEmpty()) {
-                return job.alias to decodeBranchSegment(rawChild)
+                return MatchedQueueJob(job.alias, decodeBranchSegment(rawChild))
             }
         }
         return null
@@ -108,7 +107,7 @@ internal object QueueTaskMatcher {
     ): String? {
         val basePath = runCatching { URI(baseUrl.trimEnd('/')).rawPath.orEmpty().trimEnd('/') }.getOrDefault("")
         val rawTaskPath =
-            if (taskUrl.contains("://")) {
+            if ("://" in taskUrl) {
                 runCatching { URI(taskUrl).rawPath }.getOrNull() ?: return null
             } else {
                 "/" + taskUrl.trimStart('/')
@@ -117,9 +116,9 @@ internal object QueueTaskMatcher {
         // COMMANDS-03: strip matching baseUrl path prefix when present; otherwise anchor at the
         // first `/job/` segment so internal proxy prefixes (`/ci/job/...`) still match exact job
         // roots without matching nested folders (`/job/Folder/job/Service` != `/job/Service`).
+        val stripped = if (basePath.isNotEmpty()) PathNormalizer.stripContextPathPrefix(rawTaskPath, basePath) else null
         return when {
-            basePath.isNotEmpty() && rawTaskPath.startsWith("$basePath/") ->
-                rawTaskPath.removePrefix(basePath)
+            stripped != null && stripped.startsWith('/') -> stripped
             rawTaskPath.startsWith("/job/") -> rawTaskPath
             else -> {
                 val jobIdx = rawTaskPath.indexOf("/job/")

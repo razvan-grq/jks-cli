@@ -1,6 +1,7 @@
 package io.jkscli.cli
 
 import io.jkscli.core.config.ContextResolver
+import io.jkscli.core.config.MatchedChildJob
 import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.config.ResolvedJobTarget
 import io.jkscli.core.config.ResolvedProfileConfig
@@ -95,8 +96,8 @@ internal object TriggerTargetResolver {
         val canonicalParentCfg = profile.findJobByAliasOrPath(canonicalParentPath) ?: initialJob.configuredJob ?: matchedFullJob
         // TRIGGER-06: always use Jenkins' canonical child name (from childDetails.name/fullName), never the typed string.
         val canonicalChild =
-            childDetails.name.nullIfBlank()?.let { PercentCodec.decodePreservingPlus(it) }
-                ?: canonicalChildFullPath.substringAfterLast('/').nullIfBlank()?.let { PercentCodec.decodePreservingPlus(it) }
+            childDetails.name.nullIfBlank()?.let(PercentCodec::decodePreservingPlus)
+                ?: canonicalChildFullPath.substringAfterLast('/').nullIfBlank()?.let(PercentCodec::decodePreservingPlus)
                 ?: selection.child
 
         val cr = childDetails.changeRequest ?: selection.changeRequest
@@ -145,21 +146,21 @@ internal object TriggerTargetResolver {
         profile: ResolvedProfileConfig,
         details: JobInspection,
         canonicalFullPath: String,
-        parentMatch: Pair<ResolvedJobConfig, String>?,
+        parentMatch: MatchedChildJob?,
     ): CanonicalTriggerTarget {
         val jobPath = JenkinsJobPath.of(canonicalFullPath)
         val canonicalParentPath = jobPath.parent?.value ?: canonicalFullPath.substringBeforeLast('/')
-        val rawChildSegment = parentMatch?.second ?: jobPath.leafName
+        val rawChildSegment = parentMatch?.childSegment ?: jobPath.leafName
         val directCfg = profile.findJobByAliasOrPath(canonicalFullPath)
         if (directCfg != null && !directCfg.triggerable) {
             TriggerSafetyEvaluator.enforceTriggerability(profile, directCfg, canonicalFullPath)
         }
         val configuredJob =
-            parentMatch?.first
+            parentMatch?.parentJob
                 ?: profile.findJobByAliasOrPath(canonicalParentPath)
                 ?: directCfg
         val canonicalChild =
-            details.name.nullIfBlank()?.let { PercentCodec.decodePreservingPlus(it) }
+            details.name.nullIfBlank()?.let(PercentCodec::decodePreservingPlus)
                 ?: PercentCodec.decodePreservingPlus(rawChildSegment)
         val cr = details.changeRequest
         val isCr = cr != null

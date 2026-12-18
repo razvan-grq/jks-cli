@@ -7,6 +7,9 @@ import io.jkscli.core.config.ResolvedConfig
 import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.AuthException
+import io.jkscli.core.model.CredentialBackend
+import io.jkscli.core.model.CredentialProvider
+import io.jkscli.core.model.CredentialStore
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunId
@@ -17,6 +20,8 @@ import io.jkscli.jenkins.JenkinsConnectionConfig
 import io.jkscli.os.FileCredentialStore
 import io.jkscli.os.GitContextResolver
 import io.jkscli.os.JvmProcessRunner
+import io.jkscli.os.OsKeychainCredentialStore
+import io.jkscli.os.TokenCommandCredentialStore
 import kotlinx.coroutines.delay
 import java.io.OutputStream
 import java.nio.file.Path
@@ -38,7 +43,10 @@ class CliDependencies(
     val workingDirProvider: () -> Path = { Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize() },
     val processRunner: ProcessRunner = JvmProcessRunner(),
     val credentialStoreFactory: (Path) -> FileCredentialStore = { configDir ->
-        FileCredentialStore(FileCredentialStore.defaultPath(configDir, System.getenv()))
+        FileCredentialStore(FileCredentialStore.defaultPath(configDir, envProvider()))
+    },
+    val keychainStoreFactory: (Path, ProcessRunner) -> CredentialStore = { configDir, runner ->
+        OsKeychainCredentialStore(configDir, runner)
     },
     val clientFactory: (JenkinsConnectionConfig) -> JenkinsClient = { cfg -> JenkinsClient(cfg) },
     /**
@@ -88,6 +96,20 @@ class CliContext(
     fun env(): Map<String, String> = deps.envProvider()
 
     fun credentialStore(): FileCredentialStore = deps.credentialStoreFactory(configDir())
+
+    // AUTH-08: select the profile's configured credential provider (read-only or storable).
+    fun credentialProviderFor(backend: CredentialBackend): CredentialProvider =
+        when (backend) {
+            is CredentialBackend.Storable -> writableCredentialStoreFor(backend)
+            is CredentialBackend.TokenCommand -> TokenCommandCredentialStore(backend, deps.processRunner)
+        }
+
+    // AUTH-08: select a writable credential store for `jks auth login` / `logout`.
+    fun writableCredentialStoreFor(backend: CredentialBackend.Storable): CredentialStore =
+        when (backend) {
+            CredentialBackend.File -> credentialStore()
+            CredentialBackend.Keychain -> deps.keychainStoreFactory(configDir(), deps.processRunner)
+        }
 
     fun gitContext(): GitContext? {
         if (!gitContextLoaded) {
@@ -153,9 +175,9 @@ class CliContext(
     }
 
     fun openClient(profile: ResolvedProfileConfig): JenkinsClient {
-        val store = credentialStore()
+        val provider = credentialProviderFor(profile.credentialBackend)
         val credential =
-            store.load(profile.name, profile.origin)
+            provider.load(profile.name, profile.origin)
                 ?: throw AuthException(
                     "Not authenticated for profile '${profile.name}'. Run: jks auth login -P ${profile.name}",
                 )

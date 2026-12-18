@@ -2,6 +2,7 @@ package io.jkscli.jenkins
 
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.nullIfBlank
+import io.jkscli.core.text.trimmedOrNull
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -93,23 +94,18 @@ internal class EnvProxySelector(
         private val DIRECT_ONLY: List<Proxy> = listOf(Proxy.NO_PROXY)
 
         fun parseProxyUrl(raw: String?): Proxy? {
-            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val trimmed = raw.trimmedOrNull() ?: return null
             val candidate = if ("://" in trimmed) trimmed else "http://$trimmed"
             val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
             val host = uri.host.nullIfBlank() ?: return null
             val scheme = uri.scheme?.lowercase() ?: "http"
-            val port =
-                when {
-                    uri.port in 1..65535 -> uri.port
-                    scheme == "https" -> 443
-                    else -> 80
-                }
+            val port = effectivePort(scheme, uri.port)
             return Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port))
         }
 
         private fun parseNoProxy(raw: String?): List<NoProxyRule> {
             val text = raw.nullIfBlank() ?: return emptyList()
-            return text.split(',').mapNotNull { entry -> parseNoProxyEntry(entry.trim()) }
+            return text.splitToSequence(',').mapNotNull { entry -> parseNoProxyEntry(entry.trim()) }.toList()
         }
 
         private fun parseNoProxyEntry(entry: String): NoProxyRule? {
@@ -123,7 +119,7 @@ internal class EnvProxySelector(
         }
 
         private fun splitHostAndOptionalPort(entry: String): Pair<String, Int?> {
-            if (entry.startsWith("[")) {
+            if (entry.startsWith('[')) {
                 val close = entry.indexOf(']')
                 if (close < 0) return entry to null
                 val host = entry.substring(1, close)

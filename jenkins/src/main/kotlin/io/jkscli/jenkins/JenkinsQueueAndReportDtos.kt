@@ -47,8 +47,8 @@ internal data class QueueItemDto(
             inQueueSinceMillis = inQueueSince,
             executableNumber = executable?.number,
             executableUrl = executable?.url,
-            causes = actions.flatMap { it.causes.orEmpty() }.map { it.toDomain() },
-            parameters = actions.flatMap { it.parameters.orEmpty() }.map { it.toDomain() },
+            causes = actions.flatMap { it.causes.orEmpty() }.map(CauseDto::toDomain),
+            parameters = actions.flatMap { it.parameters.orEmpty() }.map(ParameterValueDto::toDomain),
         )
 }
 
@@ -140,6 +140,6 @@ internal data class TestReportDto(
             skipCount = skipCount,
             totalCount = passCount + failCount + skipCount,
             durationSeconds = duration,
-            suites = suites.map { it.toDomain() },
+            suites = suites.map(TestSuiteDto::toDomain),
         )
 }

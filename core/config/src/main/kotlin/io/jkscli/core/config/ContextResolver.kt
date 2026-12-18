@@ -95,7 +95,7 @@ object ContextResolver {
             0 -> null
             1 -> matchingProfiles.single()
             else -> {
-                val names = matchingProfiles.joinToString(", ") { it.name }
+                val names = matchingProfiles.joinToString(", ", transform = ResolvedProfileConfig::name)
                 throw UsageException(
                     "Ambiguous git repo_match for '$remoteUrl': matched multiple profiles ($names). " +
                         "Select one explicitly with -P/--profile.",
@@ -139,7 +139,7 @@ object ContextResolver {
             }
 
             else -> {
-                val names = matchingJobs.joinToString(", ") { it.alias }
+                val names = matchingJobs.joinToString(", ", transform = ResolvedJobConfig::alias)
                 throw UsageException(
                     "Ambiguous git repo_match for '$remoteUrl' in profile '${profile.name}': " +
                         "matched multiple jobs ($names). Select one explicitly with -j/--job.",

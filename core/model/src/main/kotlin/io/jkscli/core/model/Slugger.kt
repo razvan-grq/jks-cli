@@ -80,7 +80,7 @@ object Slugger {
         number: Int,
     ): String {
         val jobPart = cleanReadablePart(jobAliasOrPath)
-        val childPart = child?.let { cleanReadablePart(it) }
+        val childPart = child?.let(::cleanReadablePart)
         val tupleCanonical = "$jobAliasOrPath\u0000${child ?: ""}\u0000${if (child != null) "1" else "0"}\u0000$number"
         val tupleHash = shortSha256(tupleCanonical, hexChars = 8)
 

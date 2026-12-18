@@ -2,6 +2,7 @@ package io.jkscli.cli
 
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.QueueItem
+import io.jkscli.core.model.QueueTaskMatcher
 import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.JenkinsClient
@@ -43,7 +44,7 @@ internal object RunDiscovery {
         profile: ResolvedProfileConfig,
         targetJobDisplayName: String? = null,
         targetBranch: String? = null,
-        changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
+        changeRequestChildrenByJobAndBranch: Map<JobBranchKey, Set<String>> = emptyMap(),
     ): List<RunSummary> =
         DownstreamAndMineResolver.filterMine(
             allRuns = allRuns,
@@ -101,5 +102,5 @@ internal object RunDiscovery {
         item: QueueItem,
         profile: ResolvedProfileConfig,
         baseUrl: String = profile.url,
-    ): RunSummary? = QueueTaskMatcher.queueItemToRunSummary(item, profile, baseUrl)
+    ): RunSummary? = QueueTaskMatcher.queueItemToRunSummary(item, profile.name, profile, baseUrl)
 }

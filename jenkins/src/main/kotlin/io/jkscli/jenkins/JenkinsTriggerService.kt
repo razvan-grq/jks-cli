@@ -59,7 +59,7 @@ internal class JenkinsTriggerService(
         return parseTriggerResponse(response, url)
     }
 
-    private suspend fun fetchCrumbOrNull(): Pair<String, String>? {
+    private suspend fun fetchCrumbOrNull(): CsrfCrumb? {
         val url = transport.buildUrl("/crumbIssuer/api/json")
         val raw =
             try {
@@ -80,7 +80,7 @@ internal class JenkinsTriggerService(
         return validateCrumb(dto)
     }
 
-    private fun validateCrumb(dto: CrumbDto): Pair<String, String>? {
+    private fun validateCrumb(dto: CrumbDto): CsrfCrumb? {
         val field = dto.crumbRequestField.trim()
         val value = dto.crumb
         if (value.isBlank()) return null
@@ -91,7 +91,7 @@ internal class JenkinsTriggerService(
         if (AsciiTables.hasControlChars(value, includeDel = true)) {
             throw RuntimeJksException("Jenkins crumbIssuer returned control characters in crumb value")
         }
-        return field to value
+        return CsrfCrumb(headerName = field, value = value)
     }
 
     private fun parseTriggerResponse(

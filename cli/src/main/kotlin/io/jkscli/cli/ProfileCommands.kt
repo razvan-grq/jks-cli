@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.NoOpCliktCommand
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import io.jkscli.core.config.ConfigLoader
+import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.Spec
 
@@ -23,7 +24,7 @@ class ProfileListCommand : JksSubcommand(name = "list") {
         val config = ctx.loadAllConfigWithWarnings()
         val entries =
             config.profiles.values
-                .sortedBy { it.name }
+                .sortedBy(ResolvedProfileConfig::name)
                 .map { profile ->
                     ProfileEntryJson(
                         name = profile.name,

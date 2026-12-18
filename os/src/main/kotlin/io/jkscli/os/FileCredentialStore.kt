@@ -2,7 +2,7 @@ package io.jkscli.os
 
 import io.jkscli.core.io.AtomicFileWriter
 import io.jkscli.core.io.FileIo
-import io.jkscli.core.io.PosixFileSecurity
+import io.jkscli.core.io.OwnerOnlyFileSecurity
 import io.jkscli.core.io.YamlCodec
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Credential
@@ -13,13 +13,10 @@ import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
+import io.jkscli.core.text.nullIfBlank
 import kotlinx.serialization.Serializable
-import java.io.IOException
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
-import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 internal data class CredentialEntryYaml(
@@ -33,12 +30,11 @@ internal data class CredentialsFileYaml(
 )
 
 /**
- * v1 file-backed [CredentialStore] (`~/.config/jks/credentials.yaml`, overridable via `JKS_CREDENTIALS`).
+ * File-backed [CredentialStore] (`~/.config/jks/credentials.yaml`, overridable via `JKS_CREDENTIALS`).
  *
  * Enforces `AUTH-01` and `AUTH-07` invariants:
- * - POSIX `0600` permissions & symlink refusal on load/update.
+ * - Owner-only permissions (`0600` on POSIX / owner-only NTFS ACL on Windows) & symlink refusal.
  * - Fast parent-walk `.git` guard below `$HOME` (zero `git` subprocess overhead on normal calls).
- * - Optional `verifySafeForLogin` check for `jks auth login`.
  * - Exact `origin` binding: mismatched origin exits `11` without ever leaking tokens.
  */
 @Spec("AUTH-01", "AUTH-07")
@@ -53,34 +49,18 @@ class FileCredentialStore(
         IdentifierRules.validateProfileName(profileName)
         verifyOutsideGitRepo()
 
-        if (!Files.exists(credentialsPath) && !Files.isSymbolicLink(credentialsPath)) {
+        if (!credentialsPath.existsOrSymlink()) {
             return null
         }
 
-        PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
-        val fileYaml = readCredentialsFile()
-        val entry = fileYaml.profiles[profileName] ?: return null
-
-        val storedOrigin =
-            try {
-                Origin.parse(entry.origin)
-            } catch (e: UsageException) {
-                throw AuthException(
-                    "Stored credential for profile '$profileName' has invalid origin '${entry.origin}'",
-                    e,
-                )
-            }
-
-        if (storedOrigin != expectedOrigin) {
-            throw AuthException(
-                "Credential origin mismatch for profile '$profileName': " +
-                    "stored token is bound to '${storedOrigin.canonical()}', " +
-                    "but profile URL origin is '${expectedOrigin.canonical()}'. " +
-                    "Refusing to send token (run 'jks auth login -P $profileName' to re-bind).",
-            )
-        }
-
-        return Credential(origin = storedOrigin, token = entry.token)
+        OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
+        val entry = readCredentialsFile().profiles[profileName] ?: return null
+        return Credential.parseAndVerifyOrigin(
+            profileName = profileName,
+            rawOrigin = entry.origin,
+            expectedOrigin = expectedOrigin,
+            token = entry.token,
+        )
     }
 
     override fun save(
@@ -90,22 +70,17 @@ class FileCredentialStore(
         IdentifierRules.validateProfileName(profileName)
         verifyOutsideGitRepo()
 
-        withWriteLock {
+        GitRepoGuard.withFileLock(credentialsPath) {
             val existing =
-                if (Files.exists(credentialsPath) || Files.isSymbolicLink(credentialsPath)) {
-                    PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
+                if (credentialsPath.existsOrSymlink()) {
+                    OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
                     readCredentialsFile()
                 } else {
                     CredentialsFileYaml()
                 }
 
-            val updatedProfiles = LinkedHashMap(existing.profiles)
-            updatedProfiles[profileName] =
-                CredentialEntryYaml(
-                    origin = credential.origin.canonical(),
-                    token = credential.token,
-                )
-
+            val updatedEntry = CredentialEntryYaml(origin = credential.origin.canonical(), token = credential.token)
+            val updatedProfiles = existing.profiles + (profileName to updatedEntry)
             val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
             AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
         }
@@ -115,43 +90,21 @@ class FileCredentialStore(
         IdentifierRules.validateProfileName(profileName)
         verifyOutsideGitRepo()
 
-        return withWriteLock {
-            if (!Files.exists(credentialsPath) && !Files.isSymbolicLink(credentialsPath)) {
-                return@withWriteLock false
+        return GitRepoGuard.withFileLock(credentialsPath) {
+            if (!credentialsPath.existsOrSymlink()) {
+                return@withFileLock false
             }
 
-            PosixFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
+            OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(credentialsPath)
             val existing = readCredentialsFile()
             if (profileName !in existing.profiles) {
-                return@withWriteLock false
+                return@withFileLock false
             }
 
-            val updatedProfiles = LinkedHashMap(existing.profiles)
-            updatedProfiles.remove(profileName)
+            val updatedProfiles = existing.profiles - profileName
             val encoded = YamlCodec.encode(CredentialsFileYaml.serializer(), CredentialsFileYaml(updatedProfiles))
             AtomicFileWriter.writeUtf8(credentialsPath, encoded, ownerOnly = true)
             true
-        }
-    }
-
-    private fun <T> withWriteLock(block: () -> T): T {
-        val normalized = credentialsPath.toAbsolutePath().normalize()
-        val parent =
-            normalized.parent
-                ?: throw RuntimeJksException("Credentials path '$credentialsPath' has no parent directory")
-        val lockPath = parent.resolve(".${normalized.fileName}.lock")
-        val jvmMutex = IN_PROCESS_LOCKS.computeIfAbsent(lockPath) { Any() }
-        return synchronized(jvmMutex) {
-            try {
-                Files.createDirectories(parent)
-                FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-                    channel.lock().use {
-                        block()
-                    }
-                }
-            } catch (e: IOException) {
-                throw RuntimeJksException("Failed to acquire credentials lock for '$normalized': ${e.message}", e)
-            }
         }
     }
 
@@ -183,69 +136,7 @@ class FileCredentialStore(
         }
     }
 
-    /**
-     * Fast filesystem check (no git subprocess): refuses if any parent directory below `$HOME`
-     * (or below filesystem root when outside `$HOME`) contains a `.git` directory or file.
-     * Checks both logical and canonical (`toRealPath`) parent chains so symlinked parent
-     * directories pointing into a git repository cannot bypass the guard.
-     */
-    internal fun verifyOutsideGitRepo() {
-        val normalizedPath = credentialsPath.toAbsolutePath().normalize()
-        val normalizedHome = homeDir.toAbsolutePath().normalize()
-
-        checkParentChainForGit(
-            startDir = normalizedPath.parent,
-            stopAtHome = normalizedHome,
-            displayPath = normalizedPath,
-        )
-
-        var existingAncestor = normalizedPath.parent
-        while (existingAncestor != null && !Files.exists(existingAncestor)) {
-            existingAncestor = existingAncestor.parent
-        }
-        if (existingAncestor != null) {
-            val realAncestor = runCatching { existingAncestor.toRealPath() }.getOrNull()
-            val realHome =
-                if (Files.exists(normalizedHome)) {
-                    runCatching { normalizedHome.toRealPath() }.getOrNull() ?: normalizedHome
-                } else {
-                    normalizedHome
-                }
-            if (realAncestor != null && realAncestor != existingAncestor) {
-                checkParentChainForGit(
-                    startDir = realAncestor,
-                    stopAtHome = realHome,
-                    displayPath = normalizedPath,
-                )
-            }
-        }
-    }
-
-    private fun checkParentChainForGit(
-        startDir: Path?,
-        stopAtHome: Path,
-        displayPath: Path,
-    ) {
-        val underHome = startDir != null && startDir.startsWith(stopAtHome)
-        var dir = startDir
-        while (dir != null) {
-            if (underHome && dir == stopAtHome) {
-                // Stop before $HOME itself so bare/dotfile $HOME/.git setups are not falsely rejected.
-                break
-            }
-            if (dir.parent == null) {
-                // Stop at filesystem root.
-                break
-            }
-            if (Files.exists(dir.resolve(".git"))) {
-                throw AuthException(
-                    "Refusing to access credentials at '$displayPath': " +
-                        "found '.git' in parent directory '$dir'. Store credentials outside git repositories.",
-                )
-            }
-            dir = dir.parent
-        }
-    }
+    internal fun verifyOutsideGitRepo() = GitRepoGuard.verifyOutsideGitRepo(credentialsPath, homeDir)
 
     private fun readCredentialsFile(): CredentialsFileYaml {
         val text = FileIo.readUtf8(credentialsPath)
@@ -267,13 +158,12 @@ class FileCredentialStore(
 
     companion object {
         const val CREDENTIALS_ENV: String = "JKS_CREDENTIALS"
-        private val IN_PROCESS_LOCKS = ConcurrentHashMap<Path, Any>()
 
         fun defaultPath(
             configDir: Path,
             env: Map<String, String> = System.getenv(),
         ): Path {
-            val override = env[CREDENTIALS_ENV]?.takeIf { it.isNotBlank() }
+            val override = env[CREDENTIALS_ENV].nullIfBlank()
             return if (override != null) {
                 Path.of(override).toAbsolutePath().normalize()
             } else {

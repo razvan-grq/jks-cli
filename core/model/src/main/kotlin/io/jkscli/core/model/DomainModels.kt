@@ -40,7 +40,7 @@ enum class RunStatus(
             val normalized = raw.trim().lowercase()
             return entries.firstOrNull { it.wireName == normalized }
                 ?: throw UsageException(
-                    "Invalid status '$raw': expected one of ${entries.joinToString(", ") { it.wireName }}",
+                    "Invalid status '$raw': expected one of ${entries.joinToString(", ", transform = RunStatus::wireName)}",
                 )
         }
 
@@ -256,7 +256,14 @@ data class QueueItem(
     val executableUrl: String? = null,
     val causes: List<BuildCause> = emptyList(),
     val parameters: List<BuildParameter> = emptyList(),
-)
+) {
+    fun toRunStatus(): RunStatus =
+        when {
+            cancelled -> RunStatus.ABORTED
+            executableNumber != null -> RunStatus.RUNNING
+            else -> RunStatus.QUEUED
+        }
+}
 
 @Serializable
 data class WhoAmI(

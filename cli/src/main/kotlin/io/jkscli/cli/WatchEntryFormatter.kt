@@ -24,16 +24,7 @@ internal object WatchEntryFormatter {
             } else {
                 ""
             }
-        val statusText = styleStatusText(ctx, entry.status.wireName, CellStyle.forRunStatus(entry.status))
+        val statusText = CellStyle.forRunStatus(entry.status).apply(entry.status.wireName, ctx.useColor())
         return "$safeRunId  $statusText  $dur$dsSuffix$savedSuffix"
-    }
-
-    private fun styleStatusText(
-        ctx: CliContext,
-        text: String,
-        style: CellStyle,
-    ): String {
-        val sgr = style.sgr
-        return if (ctx.useColor() && sgr != null) "\u001b[${sgr}m$text\u001b[0m" else text
     }
 }

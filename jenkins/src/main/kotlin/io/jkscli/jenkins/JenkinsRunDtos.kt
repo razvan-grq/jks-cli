@@ -147,10 +147,10 @@ internal data class WorkflowRunDto(
     val artifacts: List<ArtifactDto> = emptyList(),
 ) {
     fun extractCauses(): List<BuildCause> =
-        actions.flatMap { it.causes.orEmpty() }.map { it.toDomain() }
+        actions.flatMap { it.causes.orEmpty() }.map(CauseDto::toDomain)
 
     fun extractParameters(): List<BuildParameter> =
-        actions.flatMap { it.parameters.orEmpty() }.map { it.toDomain() }
+        actions.flatMap { it.parameters.orEmpty() }.map(ParameterValueDto::toDomain)
 
     fun toRunSummary(
         profileName: String,

@@ -109,6 +109,8 @@ class JksCommandTest {
         val fullRes = JksCommand(readOnly = false).test(listOf("completion", "powershell"))
         assertEquals(0, fullRes.statusCode)
         assertTrue(fullRes.stdout.contains("Register-ArgumentCompleter -Native -CommandName 'jks', 'jks.exe'"))
+        assertTrue(fullRes.stdout.contains("\$valueOptions = @{"))
+        assertTrue(fullRes.stdout.contains("'--profile', '-P'"))
         assertTrue(fullRes.stdout.contains("'run start'"))
         assertTrue(fullRes.stdout.contains("'api'"))
 

@@ -19,7 +19,7 @@ internal object ApiPathSegmentValidator {
         val trimmed = rawPath.trim()
         validateRawCharacters(trimmed, rawPath)
 
-        val normalized = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        val normalized = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
         val segments =
             buildList {
                 PathNormalizer.forEachSegment(normalized) { start, end ->
@@ -39,7 +39,7 @@ internal object ApiPathSegmentValidator {
         rawPath: String,
     ) {
         requireUsage(trimmed.isNotEmpty()) { "API path cannot be empty" }
-        requireUsage("://" !in trimmed && !trimmed.startsWith("//") && "//" !in trimmed) {
+        requireUsage("://" !in trimmed && "//" !in trimmed) {
             "Refusing invalid or full URL '$rawPath': pass a clean relative Jenkins path such as '/whoAmI/api/json'"
         }
         requireUsage('\\' !in trimmed) { "Refusing backslash in API path '$rawPath'" }

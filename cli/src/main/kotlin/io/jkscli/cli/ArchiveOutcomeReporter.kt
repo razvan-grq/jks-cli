@@ -1,10 +1,8 @@
 package io.jkscli.cli
 
 import io.jkscli.core.model.Spec
-import io.jkscli.core.model.requireUsage
 import io.jkscli.jenkins.ArchiveResult
-import java.nio.file.Files
-import java.nio.file.LinkOption
+import io.jkscli.jenkins.RunArchiver
 import java.nio.file.Path
 
 /**
@@ -18,26 +16,14 @@ internal object ArchiveOutcomeReporter {
         onErr: (String) -> Unit,
     ) {
         if (result.skippedActiveDownstream.isNotEmpty()) {
-            val safeSkipped = result.skippedActiveDownstream.joinToString(", ") { TerminalSanitizer.sanitizeCell(it) }
+            val safeSkipped = result.skippedActiveDownstream.joinToString(", ", transform = TerminalSanitizer::sanitizeCell)
             onErr("Note: skipped archiving active downstream run(s): $safeSkipped")
         }
         if (result.skippedArtifacts.isNotEmpty()) {
-            val safeArtifacts = result.skippedArtifacts.joinToString("; ") { TerminalSanitizer.sanitizeCell(it) }
+            val safeArtifacts = result.skippedArtifacts.joinToString("; ", transform = TerminalSanitizer::sanitizeCell)
             onErr("Warning: skipped unsafe artifact(s): $safeArtifacts")
         }
     }
 
-    fun validateMultiRunSaveRoot(saveRoot: Path) {
-        val normalized = saveRoot.toAbsolutePath().normalize()
-        requireUsage(!Files.isSymbolicLink(normalized)) {
-            "Refusing to save into symlink directory '$normalized' (IO-04)"
-        }
-        var cursor: Path? = normalized
-        while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
-            cursor = cursor.parent
-        }
-        requireUsage(cursor == null || Files.isDirectory(cursor)) {
-            "Cannot save into '$normalized': '$cursor' is not a directory (IO-04)"
-        }
-    }
+    fun validateMultiRunSaveRoot(saveRoot: Path) = RunArchiver.validateSaveRoot(saveRoot)
 }

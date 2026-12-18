@@ -56,6 +56,11 @@ private sealed interface HopResult<out T> {
  * and bounded/streaming body transfer.
  */
 @Spec("AUTH-02", "AUTH-03", "API-03", "IO-01")
+internal data class CsrfCrumb(
+    val headerName: String,
+    val value: String,
+)
+
 internal class JenkinsHttpTransport(
     val config: JenkinsConnectionConfig,
     private val hostResolver: HostResolver,
@@ -80,7 +85,7 @@ internal class JenkinsHttpTransport(
         return executeGetStreaming(url) { response ->
             val out = ByteArrayOutputStream()
             copyChannelWithIdleTimeout(response.bodyAsChannel(), out, url)
-            out.toByteArray().toString(StandardCharsets.UTF_8)
+            out.toString(StandardCharsets.UTF_8)
         }
     }
 
@@ -124,7 +129,7 @@ internal class JenkinsHttpTransport(
     suspend fun executePostSingleHop(
         url: String,
         formBody: String,
-        crumb: Pair<String, String>?,
+        crumb: CsrfCrumb?,
     ): PostOutcome {
         val targetOrigin = JenkinsHttpSecurity.parseHopOrigin(url, isRedirect = false)
         LoopbackGuard.requireAllowedTransport(
@@ -142,7 +147,7 @@ internal class JenkinsHttpTransport(
                 header(HttpHeaders.UserAgent, JenkinsHttpSecurity.USER_AGENT)
                 header(HttpHeaders.Authorization, basicAuthHeader)
                 if (crumb != null) {
-                    header(crumb.first, crumb.second)
+                    header(crumb.headerName, crumb.value)
                 }
                 if (formBody.isNotEmpty()) {
                     setBody(TextContent(formBody, ContentType.Application.FormUrlEncoded))
@@ -201,7 +206,7 @@ internal class JenkinsHttpTransport(
                 total += read
             }
         }
-        return out.toByteArray().toString(StandardCharsets.UTF_8)
+        return out.toString(StandardCharsets.UTF_8)
     }
 
     private fun verifyHopPolicy(

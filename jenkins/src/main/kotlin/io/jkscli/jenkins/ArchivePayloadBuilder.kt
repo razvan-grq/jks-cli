@@ -5,7 +5,6 @@ import io.jkscli.core.model.NodeWaitAnalysis
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
 import io.jkscli.core.model.Spec
-import io.jkscli.core.model.TimestampWaitParser
 import java.nio.file.Path
 
 /**
@@ -18,21 +17,14 @@ internal object ArchivePayloadBuilder {
         queries: JenkinsQueryApi,
         target: ArchiveTarget,
         consoleFile: Path,
-    ): NodeWaitAnalysis {
-        val rawWait = TimestampWaitParser.parse(FileIo.readUtf8(consoleFile))
-        if (rawWait.hasTimestamps) return rawWait
-        val timestampedConsole =
-            queries.getTimestampedConsole(
-                jenkinsJobPath = target.jenkinsJobPath,
-                child = target.child,
-                buildNumber = target.buildNumber,
-            )
-        return if (!timestampedConsole.isNullOrBlank()) {
-            TimestampWaitParser.parse(timestampedConsole)
-        } else {
-            rawWait
-        }
-    }
+    ): NodeWaitAnalysis =
+        NodeWaitResolver.resolveFromConsoleText(
+            queries = queries,
+            jenkinsJobPath = target.jenkinsJobPath,
+            child = target.child,
+            buildNumber = target.buildNumber,
+            rawConsoleText = FileIo.readUtf8(consoleFile),
+        )
 
     fun buildSummary(
         target: ArchiveTarget,

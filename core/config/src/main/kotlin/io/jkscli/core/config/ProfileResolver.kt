@@ -1,10 +1,13 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.Spec
+import io.jkscli.core.model.UsageException
 import io.jkscli.core.model.requireUsage
 import io.jkscli.core.text.nullIfBlank
+import io.jkscli.core.text.trimmedOrNull
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -73,6 +76,7 @@ internal object ProfileResolver {
         val normalizedUrl = Origin.normalizeBaseUrl(profileYaml.url)
         val origin = Origin.parse(normalizedUrl)
         validateProfileInputs(profileName, profileYaml, overlayYaml, overlayPath)
+        val credentialBackend = resolveCredentialBackend(profileName, profileYaml)
 
         val profileSafety =
             context.globalSafety tightenedWith
@@ -93,6 +97,7 @@ internal object ProfileResolver {
             origin = origin,
             user = profileYaml.user.trim(),
             tlsTrust = ConfigPaths.resolveTlsTrustPath(profileYaml.tlsTrust, context.configDir),
+            credentialBackend = credentialBackend,
             allowUnlistedJobs = profileYaml.allowUnlistedJobs,
             allowUnrestrictedApi = profileYaml.allowUnrestrictedApi,
             allowInsecureLocalhost = profileYaml.allowInsecureLocalhost,
@@ -128,6 +133,29 @@ internal object ProfileResolver {
         }
         requireUsage(profileYaml.idleTimeoutSeconds == null || profileYaml.idleTimeoutSeconds > 0) {
             "Profile '$profileName' idle_timeout_seconds must be positive"
+        }
+    }
+
+    // AUTH-08: resolve profile credential backend (file, keychain, or argv-only token_cmd).
+    private fun resolveCredentialBackend(
+        profileName: String,
+        profileYaml: ProfileConfigYaml,
+    ): CredentialBackend {
+        val rawStore = profileYaml.credentialStore.trimmedOrNull()?.lowercase()
+        val hasTokenCmd = profileYaml.tokenCmd.isNotEmpty()
+        requireUsage(!(rawStore != null && hasTokenCmd)) {
+            "Profile '$profileName' cannot set both 'credential_store' and 'token_cmd'"
+        }
+        if (hasTokenCmd) {
+            return CredentialBackend.TokenCommand(profileYaml.tokenCmd)
+        }
+        return when (rawStore) {
+            null, "file" -> CredentialBackend.File
+            "keychain" -> CredentialBackend.Keychain
+            else ->
+                throw UsageException(
+                    "Profile '$profileName' has unsupported credential_store '$rawStore' (expected 'file' or 'keychain')",
+                )
         }
     }
 

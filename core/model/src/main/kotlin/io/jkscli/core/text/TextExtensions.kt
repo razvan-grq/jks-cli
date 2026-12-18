@@ -3,9 +3,9 @@ package io.jkscli.core.text
 /**
  * Null-safe text, glob, and diagnostic helpers shared across all `jkscli` modules.
  */
-fun String?.nullIfBlank(): String? = this?.takeIf { it.isNotBlank() }
+fun String?.nullIfBlank(): String? = this?.takeIf(String::isNotBlank)
 
-fun String?.trimmedOrNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+fun String?.trimmedOrNull(): String? = this?.trim()?.takeIf(String::isNotEmpty)
 
 infix fun String.matchesGlob(pattern: String): Boolean = GlobMatcher.matches(pattern, this)
 

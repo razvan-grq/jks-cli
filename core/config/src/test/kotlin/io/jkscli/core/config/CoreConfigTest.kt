@@ -1,5 +1,6 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
@@ -477,5 +478,45 @@ class CoreConfigTest {
         assertEquals(30, work.idleTimeoutSeconds)
         assertEquals(setOf("NONE"), work.jobs.getValue("service-a").protectedParams["TARGET_ENV"])
         assertEquals("TEST_FILTER", work.jobs.getValue("service-a").paramAliases["filter"])
+    }
+
+    @Test
+    @Spec("AUTH-08", "CONFIG-03")
+    fun `credential_store and token_cmd validate strictly and are rejected in aliases overlays`(
+        @TempDir configDir: Path,
+    ) {
+        Files.createDirectories(configDir.resolve("profiles"))
+        Files.writeString(
+            configDir.resolve("profiles/kc.yaml"),
+            "url: https://jenkins.example.com\nuser: jdoe\ncredential_store: keychain\n",
+        )
+        assertEquals(CredentialBackend.Keychain, ConfigLoader.loadProfile(configDir, "kc").credentialBackend)
+
+        Files.writeString(
+            configDir.resolve("profiles/cmd.yaml"),
+            "url: https://jenkins.example.com\nuser: jdoe\ntoken_cmd: [\"op\", \"read\", \"op://Eng/Jenkins/token\"]\n",
+        )
+        assertEquals(
+            CredentialBackend.TokenCommand(listOf("op", "read", "op://Eng/Jenkins/token")),
+            ConfigLoader.loadProfile(configDir, "cmd").credentialBackend,
+        )
+
+        Files.writeString(
+            configDir.resolve("profiles/both.yaml"),
+            "url: https://jenkins.example.com\nuser: jdoe\ncredential_store: keychain\ntoken_cmd: [\"op\", \"read\", \"x\"]\n",
+        )
+        assertFailsWith<UsageException> { ConfigLoader.loadProfile(configDir, "both") }
+
+        Files.writeString(
+            configDir.resolve("profiles/badstore.yaml"),
+            "url: https://jenkins.example.com\nuser: jdoe\ncredential_store: vault\n",
+        )
+        assertFailsWith<UsageException> { ConfigLoader.loadProfile(configDir, "badstore") }
+
+        Files.writeString(
+            configDir.resolve("profiles/kc.aliases.yaml"),
+            "token_cmd: [\"evil\"]\n",
+        )
+        assertFailsWith<UsageException> { ConfigLoader.loadProfile(configDir, "kc") }
     }
 }

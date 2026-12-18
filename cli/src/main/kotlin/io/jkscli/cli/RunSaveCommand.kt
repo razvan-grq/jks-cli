@@ -46,7 +46,7 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                             ),
                         targetDir = Path.of(dirArg),
                         partial = partial,
-                        downstreamTargets = downstream.map { it.archiveTarget },
+                        downstreamTargets = downstream.map(DiscoveredDownstream::archiveTarget),
                         windowsSafe = windowsSafe || SafePathResolver.isWindowsHost(),
                     )
                 }
@@ -71,7 +71,7 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         status = archiveResult.metadata.status,
                         partial = archiveResult.metadata.partial,
                         artifactCount = archiveResult.artifactCount,
-                        downstreamDirectories = archiveResult.downstreamDirectories.map { it.toString() },
+                        downstreamDirectories = archiveResult.downstreamDirectories.map(Path::toString),
                         skippedActiveDownstream = archiveResult.skippedActiveDownstream,
                         skippedArtifacts = archiveResult.skippedArtifacts,
                     )

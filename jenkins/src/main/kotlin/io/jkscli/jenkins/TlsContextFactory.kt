@@ -71,7 +71,7 @@ object TlsContextFactory {
     private fun firstX509TrustManager(keyStore: KeyStore?): X509TrustManager {
         val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         tmf.init(keyStore)
-        return tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
+        return tmf.trustManagers.firstNotNullOfOrNull { it as? X509TrustManager }
             ?: throw RuntimeJksException("No X509TrustManager available in JVM")
     }
 
@@ -93,7 +93,11 @@ object TlsContextFactory {
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> =
-            delegates.flatMap { it.acceptedIssuers.toList() }.toTypedArray()
+            buildList {
+                for (tm in delegates) {
+                    addAll(tm.acceptedIssuers)
+                }
+            }.toTypedArray()
 
         private fun checkAny(check: (X509TrustManager) -> Unit) {
             var lastError: CertificateException? = null

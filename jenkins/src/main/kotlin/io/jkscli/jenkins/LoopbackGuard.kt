@@ -56,7 +56,7 @@ object LoopbackGuard {
             }
 
         if (addresses.isEmpty() || addresses.any { !it.isLoopbackAddress }) {
-            val resolved = addresses.joinToString(", ") { it.hostAddress }.ifEmpty { "(none)" }
+            val resolved = addresses.joinToString(", ", transform = InetAddress::getHostAddress).ifEmpty { "(none)" }
             throw AuthException(
                 "Refusing plain HTTP to '${origin.canonical()}': host resolved to non-loopback address ($resolved). " +
                     "'allow_insecure_localhost: true' only allows loopback addresses (127.0.0.1 / ::1).",

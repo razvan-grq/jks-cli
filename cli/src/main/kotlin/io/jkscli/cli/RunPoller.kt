@@ -78,10 +78,7 @@ internal class RunPoller(
                 }
             }
 
-        val exitCodes =
-            completed.map { entry ->
-                ExitCode.entries.firstOrNull { it.code == entry.exitCode } ?: ExitCode.RUNTIME_ERROR
-            }
+        val exitCodes = completed.map { ExitCode.fromCode(it.exitCode) }
         return RunWatchJson(
             profile = profile.name,
             exitCode = ExitCode.highestSeverity(exitCodes).code,
@@ -237,7 +234,7 @@ internal class RunPoller(
                 status = details.summary.status,
                 exitCode = entryExit.code,
                 durationMillis = details.summary.durationMillis,
-                downstream = downstream.map { it.ref },
+                downstream = downstream.map(DiscoveredDownstream::ref),
                 savedTo = savedPath,
                 saveError = saveError,
             ),
@@ -288,7 +285,7 @@ internal class RunPoller(
                         jobDisplayName = target.jobDisplayName,
                     ),
                 targetDir = destDir,
-                downstreamTargets = downstream.map { it.archiveTarget },
+                downstreamTargets = downstream.map(DiscoveredDownstream::archiveTarget),
             )
         ArchiveOutcomeReporter.emitArchiveWarnings(result, onErr)
         return result.directory.toString()

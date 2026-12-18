@@ -1,10 +1,17 @@
 package io.jkscli.jenkins
 
+import io.jkscli.core.model.JenkinsJobPath
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
+
+data class BuildKey(
+    val jobPath: JenkinsJobPath,
+    val child: String?,
+    val number: Int,
+)
 
 data class ArchiveTarget(
     val jenkinsJobPath: String,
@@ -13,8 +20,8 @@ data class ArchiveTarget(
     val profileName: String,
     val jobDisplayName: String = jenkinsJobPath,
 ) {
-    internal fun identityKey(): Triple<String, String?, Int> =
-        Triple(jenkinsJobPath, child, buildNumber)
+    internal fun identityKey(): BuildKey =
+        BuildKey(JenkinsJobPath.of(jenkinsJobPath), child, buildNumber)
 }
 
 data class ArchiveResult(

@@ -37,7 +37,7 @@ internal class JenkinsQueryService(
         return RunDetails(
             summary = dto.toRunSummary(profileName = profileName, jobDisplayName = jobDisplayName, child = child),
             parameters = dto.extractParameters(),
-            artifacts = dto.artifacts.map { it.toDomain() },
+            artifacts = dto.artifacts.map(ArtifactDto::toDomain),
             rawJson = raw,
         )
     }
@@ -60,7 +60,7 @@ internal class JenkinsQueryService(
     override suspend fun getQueueItems(): List<QueueItem> {
         val query = mapOf("tree" to QUEUE_LIST_TREE)
         val raw = transport.getText("/queue/api/json", query)
-        return decodeJenkinsJson<QueueListDto>(raw, "/queue/api/json").items.map { it.toDomain() }
+        return decodeJenkinsJson<QueueListDto>(raw, "/queue/api/json").items.map(QueueItemDto::toDomain)
     }
 
     override suspend fun getJobParameterDefinitions(
@@ -71,7 +71,7 @@ internal class JenkinsQueryService(
         val query = mapOf("tree" to JOB_PARAMS_TREE)
         val raw = transport.getText(path, query)
         val dto = decodeJenkinsJson<JobDetailsDto>(raw, path)
-        return dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map { it.toDomain() }
+        return dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map(ParameterDefinitionDto::toDomain)
     }
 
     override suspend fun getJobDetails(
@@ -137,7 +137,7 @@ internal class JenkinsQueryService(
         val raw = transport.getTextOrNullOn404(path) ?: return null
         val dto = decodeJenkinsJson<WfApiDescribeDto>(raw, path)
         return WfApiResult(
-            stages = dto.stages.map { it.toDomain() },
+            stages = dto.stages.map(WfApiStageDto::toDomain),
             rawJson = raw,
         )
     }
@@ -196,7 +196,7 @@ internal class JenkinsQueryService(
             isMultibranch = isMultibranch,
             isFolder = isFolder,
             hasBranchProperty = hasBranchProperty,
-            parameterDefinitions = dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map { it.toDomain() },
+            parameterDefinitions = dto.property.flatMap { it.parameterDefinitions.orEmpty() }.map(ParameterDefinitionDto::toDomain),
             children = children,
             changeRequest = dto.extractChangeRequestInfo(decodedSelf, selfTitle, allowNameFallback = child != null || hasBranchProperty),
         )

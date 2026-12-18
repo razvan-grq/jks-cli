@@ -48,57 +48,55 @@ object AliasExpander {
         profile: ResolvedProfileConfig,
         job: ResolvedJobConfig? = null,
     ): List<AliasDescriptor> {
-        val result = LinkedHashMap<String, AliasDescriptor>()
         val paramAliases = job?.paramAliases.orEmpty()
+        val result =
+            buildMap {
+                putAll(buildDescriptors(profile.aliases, profile.aliasSources, AliasSource.PROFILE, null, paramAliases))
+                if (job != null) {
+                    putAll(buildDescriptors(job.aliases, job.aliasSources, AliasSource.JOB, job.alias, paramAliases))
+                } else {
+                    // TRIGGER-02: when no job filter is given, also expose per-job aliases scoped by job alias.
+                    for (configuredJob in profile.jobs.values.sortedBy(ResolvedJobConfig::alias)) {
+                        val scoped =
+                            buildDescriptors(
+                                configuredJob.aliases,
+                                configuredJob.aliasSources,
+                                AliasSource.JOB,
+                                configuredJob.alias,
+                                configuredJob.paramAliases,
+                                keyPrefix = "${configuredJob.alias}:",
+                            )
+                        putAll(scoped)
+                    }
+                }
+            }
+        return result.values.sortedWith(compareBy<AliasDescriptor> { it.name }.thenBy { it.jobAlias ?: "" })
+    }
 
-        for ((name, rawParams) in profile.aliases) {
-            val source = profile.aliasSources[name] ?: AliasSource.PROFILE
-            result[name] =
+    private fun buildDescriptors(
+        aliases: Map<String, Map<String, String>>,
+        sources: Map<String, AliasSource>,
+        defaultSource: AliasSource,
+        jobAlias: String?,
+        paramAliases: Map<String, String>,
+        keyPrefix: String = "",
+    ): Map<String, AliasDescriptor> =
+        aliases.entries.associate { (name, rawParams) ->
+            "$keyPrefix$name" to
                 AliasDescriptor(
                     name = name,
-                    source = source,
-                    jobAlias = null,
+                    source = sources[name] ?: defaultSource,
+                    jobAlias = jobAlias,
                     rawParams = rawParams,
                     expandedParams = resolveKeys(rawParams, paramAliases),
                 )
         }
-        if (job != null) {
-            for ((name, rawParams) in job.aliases) {
-                val source = job.aliasSources[name] ?: AliasSource.JOB
-                result[name] =
-                    AliasDescriptor(
-                        name = name,
-                        source = source,
-                        jobAlias = job.alias,
-                        rawParams = rawParams,
-                        expandedParams = resolveKeys(rawParams, paramAliases),
-                    )
-            }
-        } else {
-            // TRIGGER-02: when no job filter is given, also expose per-job aliases scoped by job alias.
-            for (configuredJob in profile.jobs.values.sortedBy { it.alias }) {
-                for ((name, rawParams) in configuredJob.aliases) {
-                    val source = configuredJob.aliasSources[name] ?: AliasSource.JOB
-                    val key = "${configuredJob.alias}:$name"
-                    result[key] =
-                        AliasDescriptor(
-                            name = name,
-                            source = source,
-                            jobAlias = configuredJob.alias,
-                            rawParams = rawParams,
-                            expandedParams = resolveKeys(rawParams, configuredJob.paramAliases),
-                        )
-                }
-            }
-        }
-        return result.values.sortedWith(compareBy<AliasDescriptor> { it.name }.thenBy { it.jobAlias ?: "" })
-    }
 
     fun listParamAliases(
         profile: ResolvedProfileConfig,
         job: ResolvedJobConfig? = null,
     ): List<ParamAliasDescriptor> {
-        val targetJobs = if (job != null) listOf(job) else profile.jobs.values.sortedBy { it.alias }
+        val targetJobs = if (job != null) listOf(job) else profile.jobs.values.sortedBy(ResolvedJobConfig::alias)
         return targetJobs.flatMap { j ->
             j.paramAliases.entries.sortedBy { it.key }.map { (shortName, targetParam) ->
                 ParamAliasDescriptor(
@@ -137,7 +135,7 @@ object AliasExpander {
                 expandedParams = resolveKeys(profileBundle, paramAliases),
             )
         }
-        val available = listAliases(profile, job).joinToString(", ") { it.name }.ifEmpty { "(none)" }
+        val available = listAliases(profile, job).joinToString(", ", transform = AliasDescriptor::name).ifEmpty { "(none)" }
         val scope = if (job != null) "job '${job.alias}' or profile '${profile.name}'" else "profile '${profile.name}'"
         throw UsageException("Unknown alias '$aliasName' for $scope. Available aliases: $available")
     }
@@ -149,30 +147,23 @@ object AliasExpander {
         explicitParams: List<Pair<String, String>> = emptyList(),
     ): Map<String, String> {
         val paramAliases = job?.paramAliases.orEmpty()
-        val resolved = LinkedHashMap<String, String>()
-
-        // TRIGGER-02: expand aliases in order, resolving param_aliases at each write so later overrides win cleanly
-        // even when mixing canonical names and param aliases.
-        for (aliasName in aliases) {
-            val descriptor = resolveAlias(profile, job, aliasName)
-            for ((k, v) in descriptor.rawParams) {
-                resolved[paramAliases[k] ?: k] = v
+        return buildMap {
+            // TRIGGER-02: expand aliases in order, resolving param_aliases at each write so later overrides win cleanly
+            // even when mixing canonical names and param aliases.
+            for (aliasName in aliases) {
+                val descriptor = resolveAlias(profile, job, aliasName)
+                for ((k, v) in descriptor.rawParams) {
+                    put(paramAliases[k] ?: k, v)
+                }
+            }
+            for ((k, v) in explicitParams) {
+                put(paramAliases[k] ?: k, v)
             }
         }
-        for ((k, v) in explicitParams) {
-            resolved[paramAliases[k] ?: k] = v
-        }
-        return resolved
     }
 
     private fun resolveKeys(
         rawParams: Map<String, String>,
         paramAliases: Map<String, String>,
-    ): Map<String, String> {
-        val out = LinkedHashMap<String, String>()
-        for ((k, v) in rawParams) {
-            out[paramAliases[k] ?: k] = v
-        }
-        return out
-    }
+    ): Map<String, String> = rawParams.mapKeys { (k, _) -> paramAliases[k] ?: k }
 }

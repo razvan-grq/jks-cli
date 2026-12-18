@@ -77,16 +77,17 @@ internal object ProfileDirectoryScanner {
         context: ProfileLoadContext,
     ): Pair<Map<String, ResolvedProfileConfig>, List<String>> {
         val yamlFiles = ConfigPaths.listYamlFilesInDir(context.profilesDir)
-        val profileFiles = yamlFiles.filterNot { it.endsWith(ConfigPaths.ALIASES_SUFFIX) }
-        val aliasFiles = yamlFiles.filter { it.endsWith(ConfigPaths.ALIASES_SUFFIX) }
+        val (aliasFiles, profileFiles) = yamlFiles.partition { it.endsWith(ConfigPaths.ALIASES_SUFFIX) }
 
         val outcomes = profileFiles.map { fileName -> tryLoadProfileEntry(fileName, context) }
         val profiles =
-            outcomes.filterIsInstance<ProfileLoadOutcome.Loaded>()
+            outcomes
+                .asSequence()
+                .filterIsInstance<ProfileLoadOutcome.Loaded>()
                 .associate { it.name to it.config }
         val skipped = outcomes.filterIsInstance<ProfileLoadOutcome.Skipped>()
-        val knownProfileNames = profiles.keys + skipped.mapNotNull { it.validProfileName }
-        val profileWarnings = skipped.map { it.warning }
+        val knownProfileNames = profiles.keys + skipped.mapNotNull(ProfileLoadOutcome.Skipped::validProfileName)
+        val profileWarnings = skipped.map(ProfileLoadOutcome.Skipped::warning)
         val aliasWarnings = collectOrphanAliasWarnings(aliasFiles, knownProfileNames, context.skipBrokenProfiles)
         return profiles to (profileWarnings + aliasWarnings)
     }

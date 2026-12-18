@@ -1,8 +1,10 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.nullIfBlank
+import java.nio.file.Files
 import java.nio.file.Path
 
 data class ConfigLoadResult(
@@ -71,6 +73,27 @@ object ConfigLoader {
         profileName: String,
         profile: ProfileConfigYaml,
     ) = ConfigFilesStore.saveProfile(configDir, profileName, profile)
+
+    fun hasProfileFile(
+        configDir: Path,
+        profileName: String,
+    ): Boolean {
+        val valid = IdentifierRules.validateProfileName(profileName)
+        return Files.isRegularFile(ConfigPaths.profileFile(ConfigPaths.profilesDir(configDir), valid))
+    }
+
+    // AUTH-08: keep profiles/<name>.yaml aligned when `jks auth login --store` changes an existing profile's backend.
+    fun updateProfileCredentialStore(
+        configDir: Path,
+        profileName: String,
+        backend: CredentialBackend.Storable,
+    ) {
+        val valid = IdentifierRules.validateProfileName(profileName)
+        val profilePath = ConfigPaths.profileFile(ConfigPaths.profilesDir(configDir), valid)
+        val current = ConfigFilesStore.loadProfileYaml(profilePath)
+        val updated = current.copy(credentialStore = backend.wireName, tokenCmd = emptyList())
+        ConfigFilesStore.saveProfile(configDir, valid, updated)
+    }
 
     /**
      * Resolves `tls_trust` cleanly (`AUTH-04`):

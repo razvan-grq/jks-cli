@@ -2,28 +2,29 @@ package io.jkscli.cli
 
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.CauseKind
+import io.jkscli.core.model.DownstreamMatcher
+import io.jkscli.core.model.DownstreamMatcher.triggeredBy
 import io.jkscli.core.model.DownstreamRunRef
-import io.jkscli.core.model.JenkinsPathEncoder
-import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.JenkinsJobPath
 import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
-import io.jkscli.core.text.PercentCodec
+import io.jkscli.core.model.UpstreamBuildKey
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JobChildSummary
+
+internal data class JobBranchKey(
+    val jobDisplayName: String,
+    val branch: String,
+)
 
 internal data class DiscoveredDownstream(
     val ref: DownstreamRunRef,
     val archiveTarget: ArchiveTarget,
 )
 
-private data class UpstreamBuildKey(
-    val number: Int,
-    val expectedProjects: Set<String>,
-)
-
 /**
- * Pure domain logic for `--mine` filtering, MR/PR branch association, downstream run linking,
- * and newest-first ordering (`COMMANDS-01`, `COMMANDS-02`, `TRIGGER-04`).
+ * CLI-layer adapter over [DownstreamMatcher] for `--mine` filtering, MR/PR branch association,
+ * and downstream archive target discovery (`COMMANDS-01`, `COMMANDS-02`, `TRIGGER-04`).
  */
 @Spec("COMMANDS-01", "COMMANDS-02", "TRIGGER-04")
 internal object DownstreamAndMineResolver {
@@ -32,18 +33,19 @@ internal object DownstreamAndMineResolver {
         profile: ResolvedProfileConfig,
         targetJobDisplayName: String? = null,
         targetBranch: String? = null,
-        changeRequestChildrenByJobAndBranch: Map<Pair<String, String>, Set<String>> = emptyMap(),
+        changeRequestChildrenByJobAndBranch: Map<JobBranchKey, Set<String>> = emptyMap(),
     ): List<RunSummary> {
         val associatedCrChildren =
             if (targetJobDisplayName != null && targetBranch != null) {
-                changeRequestChildrenByJobAndBranch[targetJobDisplayName to targetBranch].orEmpty()
+                changeRequestChildrenByJobAndBranch[JobBranchKey(targetJobDisplayName, targetBranch)].orEmpty()
             } else {
                 emptySet()
             }
         val selectedIds =
             allRuns
+                .asSequence()
                 .filter { isDirectMineRun(it, profile, targetJobDisplayName, targetBranch, associatedCrChildren) }
-                .mapTo(LinkedHashSet()) { it.runId }
+                .mapTo(LinkedHashSet(), RunSummary::runId)
 
         expandDownstreamClosure(allRuns, selectedIds, profile)
         return allRuns.filter { it.runId in selectedIds }
@@ -59,12 +61,7 @@ internal object DownstreamAndMineResolver {
         }
 
     fun sortNewestFirst(runs: List<RunSummary>): List<RunSummary> =
-        runs.sortedWith(
-            compareByDescending<RunSummary> { it.status == RunStatus.QUEUED }
-                .thenByDescending { it.timestampMillis ?: Long.MIN_VALUE }
-                .thenByDescending { it.number ?: Int.MIN_VALUE }
-                .thenByDescending { it.queueId ?: Long.MIN_VALUE },
-        )
+        DownstreamMatcher.sortNewestFirst(runs)
 
     fun matchDownstreamCandidates(
         allRuns: List<RunSummary>,
@@ -73,13 +70,13 @@ internal object DownstreamAndMineResolver {
         parentChild: String?,
         parentNumber: Int,
     ): List<DiscoveredDownstream> {
-        val parentKey = UpstreamBuildKey(parentNumber, buildUpstreamProjectKeys(parentJobPath, parentChild))
+        val parentKey = DownstreamMatcher.upstreamKey(JenkinsJobPath.of(parentJobPath), parentChild, parentNumber)
         return allRuns.mapNotNull { candidate ->
             val buildNumber = candidate.number ?: return@mapNotNull null
             if (!(candidate triggeredBy parentKey)) {
                 return@mapNotNull null
             }
-            val fullJobPath = profile.findJobByAliasOrPath(candidate.job)?.path ?: candidate.job
+            val fullJobPath = profile.fullPathForJobRef(candidate.job)
             val ref =
                 DownstreamRunRef(
                     runId = candidate.runId,
@@ -124,10 +121,9 @@ internal object DownstreamAndMineResolver {
             if (candidate.runId == parent.runId || !(candidate triggeredBy parentKey)) {
                 return@mapNotNull null
             }
-            val fullPath = profile.findJobByAliasOrPath(candidate.job)?.path ?: candidate.job
             DownstreamRunRef(
                 runId = candidate.runId,
-                jobPath = fullPath,
+                jobPath = profile.fullPathForJobRef(candidate.job),
                 number = buildNumber,
                 status = candidate.status,
                 url = candidate.url,
@@ -159,12 +155,19 @@ internal object DownstreamAndMineResolver {
     ) {
         var addedAny = true
         while (addedAny) {
-            val seedKeys = allRuns.filter { it.runId in selectedIds }.mapNotNull { toUpstreamBuildKey(it, profile) }
+            val seedKeys =
+                allRuns
+                    .asSequence()
+                    .filter { it.runId in selectedIds }
+                    .mapNotNull { toUpstreamBuildKey(it, profile) }
+                    .toList()
             val newlyTriggered =
                 allRuns
+                    .asSequence()
                     .filter { it.runId !in selectedIds }
                     .filter { candidate -> seedKeys.any { seed -> candidate triggeredBy seed } }
-                    .map { it.runId }
+                    .map(RunSummary::runId)
+                    .toList()
             addedAny = selectedIds.addAll(newlyTriggered)
         }
     }
@@ -174,35 +177,7 @@ internal object DownstreamAndMineResolver {
         profile: ResolvedProfileConfig,
     ): UpstreamBuildKey? {
         val parentNum = parent.number ?: return null
-        val parentFullPath = profile.findJobByAliasOrPath(parent.job)?.path ?: parent.job
-        return UpstreamBuildKey(parentNum, buildUpstreamProjectKeys(parentFullPath, parent.child))
+        val parentFullPath = JenkinsJobPath.of(profile.fullPathForJobRef(parent.job))
+        return DownstreamMatcher.upstreamKey(parentFullPath, parent.child, parentNum)
     }
-
-    private infix fun RunSummary.triggeredBy(parent: UpstreamBuildKey): Boolean =
-        causes.any { cause ->
-            val project = cause.upstreamProject
-            cause.kind == CauseKind.UPSTREAM &&
-                cause.upstreamBuild == parent.number &&
-                project != null &&
-                normalizeUpstreamProject(project) in parent.expectedProjects
-        }
-
-    private fun buildUpstreamProjectKeys(
-        jobPath: String,
-        child: String?,
-    ): Set<String> {
-        val cleanJob = jobPath.trim('/')
-        return if (child == null) {
-            setOf(cleanJob)
-        } else {
-            setOf(
-                "$cleanJob/$child",
-                "$cleanJob/${JenkinsPathEncoder.encodeBranchJobName(child)}",
-                "$cleanJob/${JenkinsPathEncoder.encodePathSegment(child)}",
-            )
-        }
-    }
-
-    private fun normalizeUpstreamProject(raw: String): String =
-        PercentCodec.decodePreservingPlus(raw.trim('/'))
 }

@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import io.jkscli.core.config.ContextResolver
+import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.config.ResolvedJobTarget
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
@@ -33,7 +34,7 @@ class JobListCommand : JksSubcommand(name = "list") {
         val profile = ctx.resolveProfile()
         val entries =
             profile.jobs.values
-                .sortedBy { it.alias }
+                .sortedBy(ResolvedJobConfig::alias)
                 .map { job ->
                     JobEntryJson(
                         alias = job.alias,

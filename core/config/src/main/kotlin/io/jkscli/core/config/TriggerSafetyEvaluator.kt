@@ -1,12 +1,22 @@
 package io.jkscli.core.config
 
+import io.jkscli.core.model.ParameterDefinition
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.requireSafety
 import io.jkscli.core.text.trimmedOrNull
 
+private data class BranchSafetyOutcome(
+    val warnings: List<String> = emptyList(),
+    val violations: List<String> = emptyList(),
+)
+
 /**
  * Pure pre-flight validation and safety guard evaluator for `run start` and `run start --dry-run`
  * (`TRIGGER-03`, `TRIGGER-06`, `TRIGGER-07`).
+ *
+ * Permits unlisted jobs only when `allow_unlisted_jobs: true`; refuses `triggerable: false`,
+ * unknown MR/PR sources, protected branches, unverifiable server-side defaults, and unsafe values
+ * unless `--allow-protected` (plus an interactive TTY when required) is granted.
  */
 @Spec("TRIGGER-03", "TRIGGER-06", "TRIGGER-07")
 object TriggerSafetyEvaluator {
@@ -14,7 +24,12 @@ object TriggerSafetyEvaluator {
         enforceTriggerability(request.profile, request.configuredJob, request.jenkinsJobPath)
 
         val safetyPolicy = request.configuredJob?.safetyPolicy ?: request.profile.safetyPolicy
-        val passwordParamNames = request.parameterDefinitions.filter { it.isPassword }.mapTo(LinkedHashSet()) { it.name }
+        val passwordParamNames =
+            buildSet {
+                for (def in request.parameterDefinitions) {
+                    if (def.isPassword) add(def.name)
+                }
+            }
 
         val validated =
             TriggerParameterValidator.validateAndMerge(
@@ -23,7 +38,7 @@ object TriggerSafetyEvaluator {
                 protectedParams = safetyPolicy.protectedParams,
             )
 
-        val (branchWarnings, branchViolations) = evaluateBranchSafety(request, safetyPolicy)
+        val branchOutcome = evaluateBranchSafety(request, safetyPolicy)
         val paramViolations =
             collectProtectedParamViolations(
                 request = request,
@@ -31,7 +46,7 @@ object TriggerSafetyEvaluator {
                 effectiveParams = validated.effectiveParams,
                 passwordParamNames = passwordParamNames,
             )
-        val violations = branchViolations + paramViolations
+        val violations = branchOutcome.violations + paramViolations
         val requiresTtyConfirmation =
             if (violations.isEmpty()) {
                 false
@@ -43,7 +58,7 @@ object TriggerSafetyEvaluator {
             useBuildWithParameters = validated.useBuildWithParameters,
             effectiveParams = validated.effectiveParams,
             passwordParamNames = passwordParamNames,
-            warnings = validated.warnings + branchWarnings,
+            warnings = validated.warnings + branchOutcome.warnings,
             protectedViolations = violations,
             requiresTtyConfirmation = requiresTtyConfirmation,
         )
@@ -70,23 +85,28 @@ object TriggerSafetyEvaluator {
     private fun evaluateBranchSafety(
         request: TriggerEvaluationRequest,
         safetyPolicy: SafetyPolicy,
-    ): Pair<List<String>, List<String>> {
-        val normalizedBranch = request.targetBranch.trimmedOrNull()
-        // TRIGGER-06: fail-closed MR/PR source-branch check & protected_branches matching.
+    ): BranchSafetyOutcome {
+        val branch = request.effectiveBranch.trimmedOrNull()
+        // TRIGGER-06: on an MR/PR, fail closed when Jenkins omits the source branch before checking protected_branches.
+        val sourceIsUnverified = request.isChangeRequest && (!request.changeRequestSourceKnown || branch == null)
         return when {
-            request.isChangeRequest && (!request.changeRequestSourceKnown || normalizedBranch == null) -> {
-                val warning =
-                    "Warning: MR/PR source branch could not be determined from Jenkins metadata; " +
-                        "protected_branches cannot be verified."
-                val violation =
-                    "MR/PR source branch is unknown (pass --allow-protected to proceed or --branch-job to target the branch job)"
-                listOf(warning) to listOf(violation)
-            }
+            sourceIsUnverified ->
+                BranchSafetyOutcome(
+                    warnings =
+                        listOf(
+                            "Warning: MR/PR source branch could not be determined from Jenkins metadata; " +
+                                "protected_branches cannot be verified.",
+                        ),
+                    violations =
+                        listOf(
+                            "MR/PR source branch is unknown (pass --allow-protected to proceed or --branch-job to target the branch job)",
+                        ),
+                )
 
-            normalizedBranch != null && (safetyPolicy protectsBranch normalizedBranch) ->
-                emptyList<String>() to listOf("branch '$normalizedBranch' matches protected_branches")
+            branch != null && (safetyPolicy protectsBranch branch) ->
+                BranchSafetyOutcome(violations = listOf("branch '$branch' matches protected_branches"))
 
-            else -> emptyList<String>() to emptyList()
+            else -> BranchSafetyOutcome()
         }
     }
 
@@ -96,9 +116,9 @@ object TriggerSafetyEvaluator {
         effectiveParams: Map<String, String>,
         passwordParamNames: Set<String>,
     ): List<String> {
-        val defsByName = request.parameterDefinitions.associateBy { it.name }
+        val definedParamNames = request.parameterDefinitions.mapTo(HashSet(), ParameterDefinition::name)
         return protectedParams.mapNotNull { (paramName, safeValues) ->
-            if (paramName !in effectiveParams && paramName !in defsByName) {
+            if (paramName !in effectiveParams && paramName !in definedParamNames) {
                 null
             } else {
                 evaluateProtectedParam(
@@ -120,8 +140,7 @@ object TriggerSafetyEvaluator {
         requestedParams: Map<String, String>,
     ): String? {
         if (paramName !in effectiveParams && paramName !in requestedParams) {
-            // TRIGGER-06: Jenkins masks password defaults and omits non-scalar defaults (e.g. RunParameterDefinition);
-            // fail closed instead of coercing an unknown server-side default to "".
+            // TRIGGER-06: Jenkins masks password defaults and omits non-scalar defaults; fail closed instead of coercing to "".
             val kindLabel = if (isPassword) "protected password parameter" else "protected parameter"
             return "$kindLabel '$paramName' has an unverifiable server-side default"
         }
@@ -137,13 +156,15 @@ object TriggerSafetyEvaluator {
         violations: List<String>,
     ): Boolean {
         val summary = violations.joinToString("; ")
+        val requiresTty = request.profile.requireTtyForProtected
+        // TRIGGER-06: require explicit --allow-protected first, then interactive TTY presence when configured.
         requireSafety(request.allowProtected) {
             "Refused by safety guard ($summary). Pass --allow-protected to override."
         }
-        requireSafety(!request.profile.requireTtyForProtected || request.hasInteractiveTty) {
+        requireSafety(!requiresTty || request.hasInteractiveTty) {
             "Refused: --allow-protected requires an interactive TTY confirmation " +
                 "when 'require_tty_for_protected: true' ($summary)."
         }
-        return request.profile.requireTtyForProtected
+        return requiresTty
     }
 }

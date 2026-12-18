@@ -32,4 +32,6 @@ interface ConfiguredJobLookup {
     fun configuredJobRefs(): List<ConfiguredJobRef>
 
     fun aliasForJobPath(jobPath: String): String
+
+    fun fullPathForJobRef(jobRef: String): String
 }

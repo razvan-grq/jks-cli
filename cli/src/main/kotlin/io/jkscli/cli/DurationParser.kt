@@ -113,9 +113,9 @@ object DurationParser {
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
         return buildString {
-            if (hours > 0) append("${hours}h ")
-            if (minutes > 0 || hours > 0) append("${minutes}m ")
-            append("${seconds}s")
-        }.trim()
+            if (hours > 0) append(hours).append("h ")
+            if (minutes > 0 || hours > 0) append(minutes).append("m ")
+            append(seconds).append('s')
+        }
     }
 }

@@ -58,7 +58,7 @@ class RunArchiver internal constructor(
     ): ArchiveResult {
         val normalizedDir = targetDir.toAbsolutePath().normalize()
         val options = ArchiveOptions(partial = partial, windowsSafe = windowsSafe)
-        val visited = LinkedHashSet<Triple<String, String?, Int>>()
+        val visited = LinkedHashSet<BuildKey>()
         // IO-04: filesystem errors (permission denied, disk full, ...) surface as exit-15 errors naming the path.
         return ArchiveTargetGuard.withFilesystemErrorsWrapped(normalizedDir) {
             saveInternal(
@@ -76,7 +76,7 @@ class RunArchiver internal constructor(
         targetDir: Path,
         downstreamTargets: List<ArchiveTarget>,
         options: ArchiveOptions,
-        visited: MutableSet<Triple<String, String?, Int>>,
+        visited: MutableSet<BuildKey>,
     ): ArchiveResult {
         visited.add(target.identityKey())
 
@@ -202,7 +202,7 @@ class RunArchiver internal constructor(
             }
         return ArtifactsArchiveSummary(
             downloadedCount = outcomes.count { it is ArtifactArchiveOutcome.Downloaded },
-            skippedEntries = outcomes.filterIsInstance<ArtifactArchiveOutcome.Skipped>().map { it.entry },
+            skippedEntries = outcomes.filterIsInstance<ArtifactArchiveOutcome.Skipped>().map(ArtifactArchiveOutcome.Skipped::entry),
         )
     }
 
@@ -239,7 +239,7 @@ class RunArchiver internal constructor(
         targetDir: Path,
         downstreamTargets: List<ArchiveTarget>,
         options: ArchiveOptions,
-        visited: MutableSet<Triple<String, String?, Int>>,
+        visited: MutableSet<BuildKey>,
     ): DownstreamArchiveSummary {
         val outcomes =
             downstreamTargets.map { downstream ->
@@ -248,7 +248,7 @@ class RunArchiver internal constructor(
         val archived = outcomes.filterIsInstance<DownstreamArchiveOutcome.Archived>()
         val skipped = outcomes.filterIsInstance<DownstreamArchiveOutcome.SkippedActive>()
         return DownstreamArchiveSummary(
-            directories = archived.map { it.directory },
+            directories = archived.map(DownstreamArchiveOutcome.Archived::directory),
             runIds =
                 outcomes.mapNotNull { outcome ->
                     when (outcome) {
@@ -257,7 +257,7 @@ class RunArchiver internal constructor(
                         DownstreamArchiveOutcome.AlreadyVisited -> null
                     }
                 },
-            skippedActiveRunIds = skipped.map { it.runId },
+            skippedActiveRunIds = skipped.map(DownstreamArchiveOutcome.SkippedActive::runId),
         )
     }
 
@@ -265,7 +265,7 @@ class RunArchiver internal constructor(
         targetDir: Path,
         downstream: ArchiveTarget,
         options: ArchiveOptions,
-        visited: MutableSet<Triple<String, String?, Int>>,
+        visited: MutableSet<BuildKey>,
     ): DownstreamArchiveOutcome {
         if (downstream.identityKey() in visited) {
             return DownstreamArchiveOutcome.AlreadyVisited
@@ -302,6 +302,9 @@ class RunArchiver internal constructor(
             targetDir: Path,
             expectedRunId: String?,
         ) = ArchiveTargetGuard.checkSaveTarget(targetDir, expectedRunId)
+
+        @Spec("IO-04")
+        fun validateSaveRoot(saveRoot: Path) = ArchiveTargetGuard.validateSaveRoot(saveRoot)
 
         /** Canonical run ID that [RunArchiver.save] records in `metadata.json` and the marker for [target]. */
         @Spec("IO-04")
