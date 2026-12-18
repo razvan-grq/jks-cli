@@ -175,6 +175,10 @@ jobs:
           if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev) ]]; then
             FLAGS+=(--prerelease)
           fi
+          # Keep the default read-only tag (`vX.Y.Z`) as GitHub's "Latest" release.
+          if [[ "$RELEASE_TAG" == *-all ]]; then
+            FLAGS+=(--latest=false)
+          fi
           gh release create "$RELEASE_TAG" \
             "${FLAGS[@]}" \
             release-assets/*.tar.gz \
