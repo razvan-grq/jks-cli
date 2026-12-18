@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jks-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/jks-logo.png">
+    <img alt="jks — hooded, red-eyed terminal butler logo" src="docs/assets/jks-logo.png" width="180">
+  </picture>
+</p>
+
 # jks (`jkscli`)
 
 A standalone, fast, native command-line client for Jenkins — built with `gh`/`glab` ergonomics for developers and AI agent sessions.
