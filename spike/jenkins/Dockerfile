@@ -10,7 +10,8 @@ RUN jenkins-plugin-cli --plugins \
     pipeline-stage-view \
     timestamper \
     junit \
-    cloudbees-folder
+    cloudbees-folder \
+    matrix-auth
 
 # Seed a local bare Git repository with tricky branch names (/, #, +) for on-demand multibranch testing (CR-06).
 USER root
@@ -38,6 +39,6 @@ RUN mkdir -p /usr/share/jenkins/sample-repos && \
     rm -rf "$TMP_REPO" /tmp/sample-Jenkinsfile && \
     chown -R jenkins:jenkins /usr/share/jenkins/sample-repos
 
-COPY --chown=jenkins:jenkins init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/
+COPY --chown=root:root --chmod=0555 init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/
 
 USER jenkins

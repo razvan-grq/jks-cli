@@ -191,7 +191,7 @@ try:
 
     # Check 1: Untrusted CA must fail with exit 15
     res_untrusted = subprocess.run(
-        [bin_path, "-P", "untrusted", "api", "/whoAmI/api/json"],
+        [bin_path, "-P", "untrusted", "auth", "status", "--json"],
         capture_output=True, text=True, env=base_env,
     )
     print(f"    TLS_UNTRUSTED rc={res_untrusted.returncode}")
@@ -200,7 +200,7 @@ try:
 
     # Check 2: Custom PEM CA (`tls_trust`) must succeed with exit 0
     res_trusted = subprocess.run(
-        [bin_path, "-P", "trusted", "api", "/whoAmI/api/json"],
+        [bin_path, "-P", "trusted", "auth", "status", "--json"],
         capture_output=True, text=True, env=base_env,
     )
     print(f"    TLS_CA_PEM rc={res_trusted.returncode} bytes={len(res_trusted.stdout)}")

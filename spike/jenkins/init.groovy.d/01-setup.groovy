@@ -1,6 +1,10 @@
 import jenkins.model.*
+import hudson.model.Item
+import hudson.model.View
 import hudson.security.*
 import jenkins.security.ApiTokenProperty
+import org.jenkinsci.plugins.matrixauth.AuthorizationType
+import org.jenkinsci.plugins.matrixauth.PermissionEntry
 import com.cloudbees.hudson.plugins.folder.Folder
 import org.jenkinsci.plugins.workflow.job.WorkflowJob
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition
@@ -11,19 +15,32 @@ import jenkins.plugins.git.traits.BranchDiscoveryTrait
 
 def instance = Jenkins.get()
 
-// Configure local user `jdoe` with API token written to /tmp/jdoe.token
+// Configure local users:
+// - `jdoe`: full admin (token at /tmp/jdoe.token)
+// - `jdoe-ro`: strictly read-only bot user (token at /tmp/jdoe-ro.token) — Overall/Read, Job/Read, View/Read only
 def realm = new HudsonPrivateSecurityRealm(false)
-def user = realm.createAccount("jdoe", "spike-pass-not-used")
+def adminUser = realm.createAccount("jdoe", "spike-pass-not-used")
+def readOnlyUser = realm.createAccount("jdoe-ro", "spike-pass-not-used")
 instance.setSecurityRealm(realm)
 
-def strategy = new FullControlOnceLoggedInAuthorizationStrategy()
-strategy.setAllowAnonymousRead(false)
+def strategy = new GlobalMatrixAuthorizationStrategy()
+def adminEntry = new PermissionEntry(AuthorizationType.USER, "jdoe")
+def readOnlyEntry = new PermissionEntry(AuthorizationType.USER, "jdoe-ro")
+
+strategy.add(Jenkins.ADMINISTER, adminEntry)
+strategy.add(Jenkins.READ, readOnlyEntry)
+strategy.add(Item.READ, readOnlyEntry)
+strategy.add(View.READ, readOnlyEntry)
 instance.setAuthorizationStrategy(strategy)
 
-def prop = user.getProperty(ApiTokenProperty.class)
-def tokenResult = prop.tokenStore.generateNewToken("jks-spike")
-user.save()
-new File("/tmp/jdoe.token").text = tokenResult.plainValue
+def writeToken = { userObj, tokenName, outPath ->
+    def prop = userObj.getProperty(ApiTokenProperty.class)
+    def tokenResult = prop.tokenStore.generateNewToken(tokenName)
+    userObj.save()
+    new File(outPath).text = tokenResult.plainValue
+}
+writeToken(adminUser, "jks-spike", "/tmp/jdoe.token")
+writeToken(readOnlyUser, "jks-spike-ro", "/tmp/jdoe-ro.token")
 
 // Create Folder: Platform
 def folder = instance.createProject(Folder.class, "Platform")

@@ -47,10 +47,10 @@
 - **Verified by:** `CliWorkflowIntegrationTest`
 
 ### CLI-05 — Companion agent skill (`SKILL.md`)
-- **Axes:** `contract` | `0.2` | `should` | `planned`
+- **Axes:** `contract` | `0.2` | `should` | `verified-test`
 - **Rule:** Publish a companion `SKILL.md` documenting commands, `--json` schemas, exit codes, `jks api`, polling discipline (`--timeout`), explicit user consent (`TRIGGER-08`), and treating Jenkins logs/job metadata as untrusted data (prompt-injection awareness).
 - **Done when:** `SKILL.md` is verified against live `0.2` CLI output and published in the repository.
-- **Verified by:** *(planned for `0.2`)*
+- **Verified by:** `SKILL.md`, `.github/workflows/release.yml`
 
 ### CLI-06 — Terminal control-sequence filtering on interactive TTYs
 - **Axes:** `invariant` | `0.1` | `should` | `verified-test`
@@ -59,7 +59,7 @@
 - **Verified by:** `CliSecurityRegressionTest`
 
 ### CLI-07 — `gh`-style aligned tabular human output
-- **Axes:** `contract` | `0.2` | `should` | `planned`
+- **Axes:** `contract` | `0.2` | `should` | `verified-live`
 - **Rule:** Human-mode list commands (`run list`, `profile list`, `job list`, `alias list`, `run params`, `run artifacts`) render `gh`-style borderless aligned columns with headers, dynamic column widths, clean truncation of long optional fields (such as PR/MR `TITLE`), control-sequence sanitization (`CLI-06`), and subtle status colors on interactive TTYs (disabled when `--no-color`, `NO_COLOR`, or non-TTY stdout). `--json` and `--quiet` outputs remain strictly machine-parseable and unchanged.
 - **Done when:** Long PR/MR titles and mixed-length run IDs align cleanly across columns without broken tabs; colors disable under `--no-color` and non-TTY; `--json` and `-q` stay unchanged.
-- **Verified by:** *(planned for `0.2`)*
+- **Verified by:** `TerminalSanitizerAndTableTest`, `CliWorkflowIntegrationTest`

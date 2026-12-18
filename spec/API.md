@@ -25,7 +25,7 @@
 - **Verified by:** `CliWorkflowIntegrationTest`, `JenkinsSecurityRegressionTest`
 
 ### API-04 — Proxy handling (`HTTPS_PROXY`/`NO_PROXY`) & real artifact redirect verification
-- **Axes:** `compat` | `0.2` | `should` | `unverified`
-- **Rule:** Verify and document `HTTPS_PROXY`/`NO_PROXY` behavior under GraalVM native-image (`ktor-client-java` / JDK `HttpClient` proxy selector) and real presigned external artifact redirects.
-- **Done when:** Native binary respects proxy env vars and `NO_PROXY` cleanly, recorded in `spike/jenkins-api.md`.
-- **Verified by:** *(unverified — scheduled for `0.2`)*
+- **Axes:** `compat` | `0.2` | `should` | `verified-live`
+- **Rule:** `EnvProxySelector` wires `HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy`, and `NO_PROXY`/`no_proxy` (exact hosts, `.domain` suffixes, `:port`, IPv6 brackets, `*`) into JDK's `HttpClient` under both JVM and GraalVM native-image, falling back to `ProxySelector.getDefault()` when unset. Real cross-origin artifact redirects strip auth cleanly per `AUTH-03`.
+- **Done when:** Native binary respects proxy env vars and `NO_PROXY` cleanly, verified by unit tests and live native proxy check.
+- **Verified by:** `EnvProxySelectorTest`, `JenkinsSecurityRegressionTest`

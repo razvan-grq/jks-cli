@@ -21,10 +21,10 @@
 - **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `spike/jenkins-api.md`
 
 ### COMMANDS-02 — Change-request / MR / PR job inclusion & `name` vs `displayName`
-- **Axes:** `contract` | `0.2` | `must` | `planned`
+- **Axes:** `contract` | `0.2` | `must` | `verified-test`
 - **Rule:** Branch runs (`run list` default and `--mine`) include associated change-request / MR / PR job runs when present in the multibranch project (GitLab Branch Source and GitHub Branch Source). For multibranch child jobs, canonical `runId` uses `decodePathSegment(name)` (e.g. `PR-403` / `MR-403`, or decoded branch name) rather than `displayName` — because Jenkins Branch Source sets `displayName` to the PR/MR title (which often contains `:` and `#` and breaks `runId` round-tripping). When `displayName` differs from decoded `name`, it is carried separately as an optional `title` field/column. Bare `run list` on a profile with no configured `jobs:` prints an actionable hint (`-j <path> --all`, `jks job list`, or profile `jobs:` config).
 - **Done when:** Listing runs for a branch with an active MR/PR job shows runs from both the branch job and the MR/PR job; PR/MR `runId`s round-trip cleanly into `run view`/`run log` while showing PR/MR titles separately; empty-`jobs:` profiles emit a helpful hint.
-- **Verified by:** *(planned for `0.2`)*
+- **Verified by:** `TriggerAndChangeRequestTest`, `TriggerAndAliasIntegrationTest`, `MultibranchGoldenFixtureTest`
 
 ### COMMANDS-03 — Queued run tracking (`#q<id>`) & job-ownership verification
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`

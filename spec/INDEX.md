@@ -1,7 +1,7 @@
 # `jks` (`jkscli`) Specification Catalog
 
 - **Repository:** `jkscli` · **Binary:** `jks` · **License:** MIT
-- **Current target:** `0.1.x` (Read, Watch, Save — hardened across two review rounds, native macOS arm64 + Linux amd64 CI-verified)
+- **Current target:** `0.2.0` (Trigger, Aliases, Guards, MR/PR, Aligned Tables, `SKILL.md`, `HTTPS_PROXY`/`NO_PROXY`, read-only default `vX.Y.Z` vs opt-in full `vX.Y.Z-all`)
 - **Supported Jenkins:** Current Jenkins LTS; multibranch Pipeline (`GitLab`/`GitHub` Branch Source MR/PR metadata added in `0.2.0`) and standalone Pipeline jobs (freestyle best-effort); graceful degradation when Stage View (`wfapi`), Timestamper, or JUnit test reports are absent.
 - **Distribution:** Releases ship standalone GraalVM native binaries (no Java runtime required by end users). The JVM JAR is for local development and testing only.
 
@@ -37,17 +37,17 @@ Every requirement card is cataloged across four independent axes:
 
 ## 5. Master Catalog Index
 
-| File | Domain | Spec IDs | Current `0.1` Status |
+| File | Domain | Spec IDs | Current `0.2` Status |
 |---|---|---|---|
-| [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.1` complete (`AUTH-08` planned for `0.4`) |
-| [CONFIG.md](CONFIG.md) | YAML layout, profiles, isolation, git inference | `CONFIG-01`..`CONFIG-06` | `0.1` complete |
-| [NAMING.md](NAMING.md) | Run IDs, target grammar, `NameEncoder`, slugs | `NAMING-01`..`NAMING-03` | `0.1` complete (`verified-live` on 8-branch Jenkins `2.580.3`) |
-| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-09` | `0.1` complete (`COMMANDS-02` in `0.2`, `COMMANDS-09` in `0.4`) |
-| [IO.md](IO.md) | Byte-exact streaming, safe downloads, atomic archives | `IO-01`..`IO-05` | `0.1` complete |
-| [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts | `API-01`..`API-04` | `0.1` complete (`API-04` proxy verification in `0.2`) |
-| [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | Planned for `0.2` |
-| [CLI.md](CLI.md) | Exit codes, `--json`, TTY, completions, `SKILL.md` | `CLI-01`..`CLI-06` | `0.1` complete (`CLI-05`/`CLI-06` in `0.2`) |
-| [RELEASE.md](RELEASE.md) | Native binaries, test DSL, release hardening, Windows | `RELEASE-01`..`RELEASE-04` | `0.1` complete (`RELEASE-03` in `0.1`, `RELEASE-04` in `0.3`) |
+| [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.1`/`0.2` complete (`AUTH-08` planned for `0.4`) |
+| [CONFIG.md](CONFIG.md) | YAML layout, profiles, isolation, git inference | `CONFIG-01`..`CONFIG-06` | `0.1`/`0.2` complete |
+| [NAMING.md](NAMING.md) | Run IDs, target grammar, `NameEncoder`, slugs | `NAMING-01`..`NAMING-03` | `0.1`/`0.2` complete (`verified-live` on 8-branch Jenkins `2.580.3`) |
+| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-09` | `0.2` complete (`COMMANDS-09` planned for `0.4`) |
+| [IO.md](IO.md) | Byte-exact streaming, safe downloads, atomic archives | `IO-01`..`IO-05` | `0.1`/`0.2` complete |
+| [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts, proxy | `API-01`..`API-04` | `0.2` complete (`EnvProxySelector` + `NO_PROXY`) |
+| [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | `0.2` complete (`verified-live` on local Jenkins LTS) |
+| [CLI.md](CLI.md) | Exit codes, `--json`, TTY, completions, `SKILL.md` | `CLI-01`..`CLI-07` | `0.2` complete (`SKILL.md`, aligned tables, TTY sanitization) |
+| [RELEASE.md](RELEASE.md) | Native binaries, read-only default vs `-all`, test DSL, CI | `RELEASE-01`..`RELEASE-04` | `0.2` complete (`RELEASE-04` Windows planned for `0.3`) |
 
 ## 6. Verified Technology Stack (Phase 0)
 

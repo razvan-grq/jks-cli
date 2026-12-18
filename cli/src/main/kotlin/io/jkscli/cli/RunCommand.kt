@@ -14,18 +14,24 @@ internal fun requireBuildNumber(
     (input.runId.ref as? RunRef.BuildNumber)?.number
         ?: throw UsageException(queuedErrorMessage)
 
-class RunCommand : NoOpCliktCommand(name = "run") {
+class RunCommand(
+    readOnly: Boolean = false,
+) : NoOpCliktCommand(name = "run") {
     init {
-        subcommands(
-            RunListCommand(),
-            RunViewCommand(),
-            RunWatchCommand(),
-            RunLogCommand(),
-            RunParamsCommand(),
-            RunArtifactsCommand(),
-            RunDownloadCommand(),
-            RunSaveCommand(),
-            RunStartCommand(),
-        )
+        val commands =
+            buildList {
+                add(RunListCommand())
+                add(RunViewCommand())
+                add(RunWatchCommand())
+                add(RunLogCommand())
+                add(RunParamsCommand())
+                add(RunArtifactsCommand())
+                add(RunDownloadCommand())
+                add(RunSaveCommand())
+                if (!readOnly) {
+                    add(RunStartCommand())
+                }
+            }
+        subcommands(commands)
     }
 }

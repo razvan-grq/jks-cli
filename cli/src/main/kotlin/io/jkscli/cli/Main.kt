@@ -20,6 +20,7 @@ import kotlin.system.exitProcess
 
 class JksCommand(
     private val deps: CliDependencies = CliDependencies(),
+    private val readOnly: Boolean = false,
 ) : CliktCommand(name = "jks") {
     private val profile by option("-P", "--profile", help = "Select Jenkins profile")
     private val json by option("--json", help = "Machine-readable JSON output (schema_version: 1)").flag()
@@ -29,16 +30,20 @@ class JksCommand(
     override val invokeWithoutSubcommand: Boolean = true
 
     init {
-        versionOption(readCliVersion())
-        subcommands(
-            AuthCommand(),
-            ProfileCommand(),
-            JobCommand(),
-            AliasCommand(),
-            CompletionCommand(),
-            ApiCommand(),
-            RunCommand(),
-        )
+        versionOption(readCliVersion(readOnly))
+        val commands =
+            buildList {
+                add(AuthCommand())
+                add(ProfileCommand())
+                add(JobCommand())
+                add(AliasCommand())
+                add(CompletionCommand())
+                if (!readOnly) {
+                    add(ApiCommand())
+                }
+                add(RunCommand(readOnly = readOnly))
+            }
+        subcommands(commands)
     }
 
     override fun run() {
@@ -100,13 +105,19 @@ private fun mapPrintMessageExitCode(statusCode: Int): Int =
     }
 
 @Spec("RELEASE-03")
-internal fun readCliVersion(): String {
-    val stream = JksCommand::class.java.getResourceAsStream("/jks-version.properties") ?: return "0.1.0-SNAPSHOT"
-    return stream.use { input ->
-        val props = Properties()
-        props.load(input)
-        props.getProperty("version").nullIfBlank() ?: "0.1.0-SNAPSHOT"
-    }
+internal fun readCliVersion(readOnly: Boolean = false): String {
+    val stream = JksCommand::class.java.getResourceAsStream("/jks-version.properties")
+    val baseVersion =
+        if (stream == null) {
+            "0.2.0-SNAPSHOT"
+        } else {
+            stream.use { input ->
+                val props = Properties()
+                props.load(input)
+                props.getProperty("version").nullIfBlank() ?: "0.2.0-SNAPSHOT"
+            }
+        }
+    return if (readOnly && "(read-only)" !in baseVersion) "$baseVersion (read-only)" else baseVersion
 }
 
 fun main(args: Array<String>) {

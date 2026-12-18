@@ -70,8 +70,16 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           set -euo pipefail
+          # Default `vX.Y.Z` tags ship the read-only edition; `vX.Y.Z-all` tags opt in to full trigger/api commands.
+          if [[ "$RELEASE_TAG" == *-all ]]; then
+            JKS_EDITION="all"
+          else
+            JKS_EDITION="readonly"
+          fi
+          echo "Building jks edition=$JKS_EDITION for tag=$RELEASE_TAG"
           ./gradlew :cli:nativeCompile \
             -PjksVersion="${RELEASE_TAG#v}" \
+            -PjksEdition="$JKS_EDITION" \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
       - name: Verify standalone native binary, version & exit-code trap
@@ -83,6 +91,19 @@ jobs:
           ACTUAL_VER=$(cli/build/native/nativeCompile/jks --version)
           echo "Release binary version: $ACTUAL_VER"
           [[ "$ACTUAL_VER" == *"${RELEASE_TAG#v}"* ]]
+          if [[ "$RELEASE_TAG" == *-all ]]; then
+            cli/build/native/nativeCompile/jks run start --help >/dev/null
+          else
+            [[ "$ACTUAL_VER" == *"(read-only)"* ]]
+            set +e
+            cli/build/native/nativeCompile/jks run start >/dev/null 2>&1
+            RC_START=$?
+            cli/build/native/nativeCompile/jks api /whoAmI/api/json >/dev/null 2>&1
+            RC_API=$?
+            set -e
+            [[ "$RC_START" -eq 10 ]]
+            [[ "$RC_API" -eq 10 ]]
+          fi
 
       - name: Package release tarball & checksum
         shell: bash
@@ -95,7 +116,7 @@ jobs:
           mkdir -p "$STAGE"
           cp cli/build/native/nativeCompile/jks "$STAGE/jks"
           chmod +x "$STAGE/jks"
-          cp LICENSE README.md "$STAGE/"
+          cp LICENSE README.md SKILL.md "$STAGE/"
 
           ARCHIVE="jks-${RELEASE_TAG}-${TARGET}.tar.gz"
           tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
@@ -150,7 +171,8 @@ jobs:
         run: |
           set -euo pipefail
           FLAGS=(--generate-notes --title "jks ${RELEASE_TAG}")
-          if [[ "$RELEASE_TAG" == *-* ]]; then
+          # Only treat actual prerelease qualifiers as prereleases (`vX.Y.Z-all` is a full stable release).
+          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev) ]]; then
             FLAGS+=(--prerelease)
           fi
           gh release create "$RELEASE_TAG" \

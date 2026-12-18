@@ -73,4 +73,33 @@ class JksCommandTest {
 
         assertEquals(ExitCode.RUNTIME_ERROR.code, executeWithExitTrap(crashingCommand, emptyArray()))
     }
+
+    @Test
+    @Spec("RELEASE-03", "TRIGGER-08")
+    fun `read-only edition omits run start and api while preserving read commands`() {
+        val versionRes = JksCommand(readOnly = true).test("--version")
+        assertEquals(0, versionRes.statusCode)
+        assertTrue(versionRes.stdout.contains("(read-only)"))
+
+        assertEquals(ExitCode.USAGE_OR_VALIDATION.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("run", "start")))
+        assertEquals(ExitCode.USAGE_OR_VALIDATION.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("api")))
+
+        assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("run", "list", "--help")))
+        assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("run", "view", "--help")))
+        assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("run", "watch", "--help")))
+        assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(readOnly = true), arrayOf("job", "params", "--help")))
+    }
+
+    @Test
+    @Spec("CLI-05", "TRIGGER-08")
+    fun `companion SKILL doc covers consent, prompt injection, polling timeout, and exit codes`() {
+        val skillFile =
+            listOf(java.nio.file.Path.of("SKILL.md"), java.nio.file.Path.of("..", "SKILL.md"))
+                .first { java.nio.file.Files.isRegularFile(it) }
+        val text = java.nio.file.Files.readString(skillFile)
+        assertTrue(text.contains("TRIGGER-08"), "SKILL.md must document explicit human consent (TRIGGER-08)")
+        assertTrue(text.contains("--timeout"), "SKILL.md must document polling --timeout discipline")
+        assertTrue(text.contains("untrusted"), "SKILL.md must warn about untrusted Jenkins outputs")
+        assertTrue(text.contains("schema_version"), "SKILL.md must document --json schema_version")
+    }
 }

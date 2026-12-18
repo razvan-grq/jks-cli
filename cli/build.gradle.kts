@@ -3,14 +3,26 @@ plugins {
     id("jks.serialization")
 }
 
+val jksEditionProvider = providers.gradleProperty("jksEdition").orElse("all")
+
 application {
-    mainClass.set("io.jkscli.cli.MainKt")
+    mainClass.set(
+        jksEditionProvider.map { edition ->
+            when (edition.lowercase()) {
+                "readonly", "ro" -> "io.jkscli.cli.ReadOnlyMainKt"
+                "all", "full" -> "io.jkscli.cli.MainKt"
+                else -> error("Unsupported jksEdition '$edition' (expected 'readonly' or 'all')")
+            }
+        },
+    )
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-val cliVersionProvider = providers.gradleProperty("jksVersion").orElse("0.1.0-SNAPSHOT")
+val cliVersionProvider = providers.gradleProperty("jksVersion").orElse("0.2.0-SNAPSHOT")
 val generateVersionResource =
     tasks.register("generateVersionResource") {
+        group = "build"
+        description = "Generates jks-version.properties embedded into the CLI for --version output."
         val versionValue = cliVersionProvider
         val outDir = layout.buildDirectory.dir("generated/jks-version")
         inputs.property("jksVersion", versionValue)

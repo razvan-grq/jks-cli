@@ -17,14 +17,14 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Done when:** Offline tests cover standalone and multibranch scenarios using `givenJenkins` + contract tests over all 14 golden fixtures.
 - **Verified by:** `GoldenFixturesContractTest`, `MultibranchGoldenFixtureTest`, `JenkinsClientAndArchiverTest`, `CliWorkflowIntegrationTest`
 
-### RELEASE-03 — Release pipeline hardening (SHA-pinned actions, dynamic `--version`, checksums)
-- **Axes:** `ops` | `0.1` | `must` | `verified-test`
+### RELEASE-03 — Release pipeline hardening (SHA-pinned actions, dynamic `--version`, read-only default vs `-all`, checksums)
+- **Axes:** `ops` | `0.1` | `must` | `verified-live`
 - **Rule:** Before cutting any `v*` release tag:
   - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
   - Inject release version dynamically via `-PjksVersion=...` into generated `jks-version.properties` read by `jks --version` (verified in `release.yml` against the tag).
-  - Publish combined SHA-256 `checksums.txt` alongside release tarballs.
+  - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjksEdition=readonly`, omitting `run start` and `api` at compile time, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjksEdition=all`). Both editions ship `SKILL.md` in the tarball and publish combined SHA-256 `checksums.txt`.
   - *(Build provenance attestations & expanded multi-arch targets `linux-arm64`/`macos-x86_64`/`windows-x86_64` land with `RELEASE-04` in `0.3`.)*
-- **Done when:** All workflow actions are SHA-pinned, `jks --version` reads `jks-version.properties`, and `release.yml` verifies tag version + publishes `checksums.txt`.
+- **Done when:** All workflow actions are SHA-pinned, `jks --version` reads `jks-version.properties`, read-only builds omit `run start`/`api` at compile time, and `release.yml` verifies tag version + publishes `checksums.txt`.
 - **Verified by:** `JksCommandTest`, `.github/workflows/release.yml`
 
 ### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix

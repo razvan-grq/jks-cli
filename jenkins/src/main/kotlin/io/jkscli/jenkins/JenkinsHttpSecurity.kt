@@ -53,6 +53,7 @@ internal object JenkinsHttpSecurity {
                 this.engine {
                     config {
                         connectTimeout(Duration.ofSeconds(CONNECT_TIMEOUT_SECONDS))
+                        proxy(EnvProxySelector())
                         if (sslContext != null) {
                             sslContext(sslContext)
                         }
