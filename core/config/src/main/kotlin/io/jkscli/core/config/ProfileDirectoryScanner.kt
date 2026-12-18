@@ -3,8 +3,8 @@ package io.jkscli.core.config
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
 
 internal data class ProfileLoadContext(
     val configDir: Path,
@@ -38,7 +38,7 @@ internal object ProfileDirectoryScanner {
     ): ConfigLoadResult {
         val context = createContext(configDir, skipBrokenProfiles)
         val (profiles, warnings) =
-            if (Files.isDirectory(context.profilesDir)) {
+            if (context.profilesDir.isDirectory()) {
                 loadProfilesDirectory(context)
             } else {
                 emptyMap<String, ResolvedProfileConfig>() to emptyList()

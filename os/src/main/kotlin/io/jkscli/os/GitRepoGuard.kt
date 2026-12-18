@@ -5,12 +5,14 @@ import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.isSymbolicLink
 
-internal fun Path.existsOrSymlink(): Boolean = Files.exists(this) || Files.isSymbolicLink(this)
+internal fun Path.existsOrSymlink(): Boolean = exists() || isSymbolicLink()
 
 /**
  * Shared filesystem safety primitives for file-backed credential stores (`AUTH-01`, `AUTH-07`, `AUTH-08`):
@@ -33,7 +35,10 @@ internal object GitRepoGuard {
         val jvmMutex = IN_PROCESS_LOCKS.computeIfAbsent(lockPath) { Any() }
         return synchronized(jvmMutex) {
             try {
-                Files.createDirectories(parent)
+                parent.createDirectories()
+                if (lockPath.isSymbolicLink()) {
+                    throw AuthException("Refusing symbolic link at credentials lock path '$lockPath'")
+                }
                 FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
                     channel.lock().use {
                         block()
@@ -63,7 +68,7 @@ internal object GitRepoGuard {
         if (realAncestor == existingAncestor) return
 
         val realHome =
-            if (Files.exists(normalizedHome)) {
+            if (normalizedHome.exists()) {
                 runCatching { normalizedHome.toRealPath() }.getOrNull() ?: normalizedHome
             } else {
                 normalizedHome
@@ -77,7 +82,7 @@ internal object GitRepoGuard {
 
     private fun findNearestExistingParent(start: Path?): Path? {
         var dir = start
-        while (dir != null && !Files.exists(dir)) {
+        while (dir != null && !dir.exists()) {
             dir = dir.parent
         }
         return dir
@@ -98,7 +103,7 @@ internal object GitRepoGuard {
             if (dir.parent == null) {
                 break
             }
-            if (Files.exists(dir.resolve(".git"))) {
+            if (dir.resolve(".git").exists()) {
                 throw AuthException(
                     "Refusing to access credentials at '$displayPath': " +
                         "found '.git' in parent directory '$dir'. Store credentials outside git repositories.",

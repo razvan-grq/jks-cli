@@ -15,8 +15,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isSymbolicLink
 
 private data class ArchiveOptions(
     val partial: Boolean,
@@ -180,7 +182,7 @@ class RunArchiver internal constructor(
         )
         // IO-04: the archive is committed; only now drop the in-progress marker.
         withContext(ioDispatcher) {
-            Files.deleteIfExists(targetDir.resolve(ArchiveTargetGuard.IN_PROGRESS_MARKER))
+            targetDir.resolve(ArchiveTargetGuard.IN_PROGRESS_MARKER).deleteIfExists()
         }
     }
 
@@ -221,7 +223,7 @@ class RunArchiver internal constructor(
             }
         if (!dirCreated) {
             withContext(ioDispatcher) {
-                Files.createDirectories(artifactsDir)
+                artifactsDir.createDirectories()
             }
         }
         streams.downloadArtifact(
@@ -281,7 +283,11 @@ class RunArchiver internal constructor(
                 child = downstream.child,
                 number = downstream.buildNumber,
             )
-        val downstreamDir = targetDir.resolve("downstream").resolve(dirName)
+        val downstreamRoot = targetDir.resolve("downstream")
+        requireUsage(!downstreamRoot.isSymbolicLink()) {
+            "Refusing symbolic link at downstream directory '$downstreamRoot'"
+        }
+        val downstreamDir = downstreamRoot.resolve(dirName)
         val result =
             saveInternal(
                 target = downstream,

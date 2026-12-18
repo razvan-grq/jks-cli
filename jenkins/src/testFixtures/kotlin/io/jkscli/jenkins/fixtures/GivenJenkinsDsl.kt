@@ -65,6 +65,7 @@ class JenkinsServerBuilder internal constructor(
     private val triggerQueueIds = LinkedHashMap<String, Long>()
     private var nextAutoQueueId: Long = 100L
     private val customRoutes = LinkedHashMap<String, MockRoute>()
+    private val dynamicRoutes = LinkedHashMap<String, () -> MockRoute>()
     private val externalRoutes = LinkedHashMap<String, MockRoute>()
 
     fun whoAmI(
@@ -80,8 +81,7 @@ class JenkinsServerBuilder internal constructor(
         token: String,
     ) {
         val encoded =
-            java.util.Base64.getEncoder()
-                .encodeToString("$user:$token".toByteArray(Charsets.UTF_8))
+            kotlin.io.encoding.Base64.encode("$user:$token".encodeToByteArray())
         requiredBasicAuth = "Basic $encoded"
     }
 
@@ -141,6 +141,18 @@ class JenkinsServerBuilder internal constructor(
         val normalized = if (relativePath.startsWith("/")) relativePath else "/$relativePath"
         customRoutes["$baseUrl$normalized"] =
             MockRoute(status = status, body = body, contentType = contentType, extraHeaders = extraHeaders)
+    }
+
+    fun dynamicEndpoint(
+        relativePath: String,
+        contentType: String = ContentType.Application.Json.toString(),
+        handler: () -> Pair<Int, String>,
+    ) {
+        val normalized = if (relativePath.startsWith("/")) relativePath else "/$relativePath"
+        dynamicRoutes["$baseUrl$normalized"] = {
+            val (status, body) = handler()
+            MockRoute(status = status, body = body, contentType = contentType)
+        }
     }
 
     fun rawBytesEndpoint(
@@ -235,7 +247,10 @@ class JenkinsServerBuilder internal constructor(
 
                 val methodKey = "${request.method.value} $pathWithoutQuery"
                 val matched =
-                    customRoutes[methodKey]
+                    dynamicRoutes[methodKey]?.invoke()
+                        ?: dynamicRoutes[fullUrl]?.invoke()
+                        ?: dynamicRoutes[pathWithoutQuery]?.invoke()
+                        ?: customRoutes[methodKey]
                         ?: customRoutes[fullUrl]
                         ?: customRoutes[pathWithoutQuery]
                         ?: externalRoutes[fullUrl]

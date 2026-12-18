@@ -32,10 +32,16 @@ internal object PowerShellCompletionGenerator {
     private val SCRIPT_FOOTER =
         $$"""
             }
-            $elements = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Extent.Text })
+            $elements = @(
+                $commandAst.CommandElements |
+                    Select-Object -Skip 1 |
+                    Where-Object { $_.Extent.StartOffset -lt $cursorPosition } |
+                    ForEach-Object { $_.Extent.Text }
+            )
             if ($wordToComplete -ne '' -and $elements.Count -gt 0) {
                 $elements = @($elements | Select-Object -SkipLast 1)
             }
+            $rootValOpts = if ($valueOptions.ContainsKey('')) { $valueOptions[''] } else { @() }
             $pathParts = New-Object System.Collections.Generic.List[string]
             $skipNext = $false
             foreach ($token in $elements) {
@@ -46,7 +52,7 @@ internal object PowerShellCompletionGenerator {
                 $currentKey = $pathParts -join ' '
                 if ($token.StartsWith('-')) {
                     $valOpts = if ($valueOptions.ContainsKey($currentKey)) { $valueOptions[$currentKey] } else { @() }
-                    if ($token -notlike '*=*' -and ($valOpts -contains $token)) {
+                    if ($token -notlike '*=*' -and (($valOpts -contains $token) -or ($rootValOpts -contains $token))) {
                         $skipNext = $true
                     }
                     continue
@@ -56,7 +62,7 @@ internal object PowerShellCompletionGenerator {
             }
             $key = $pathParts -join ' '
             $candidates = if ($commands.ContainsKey($key)) { $commands[$key] } else { @() }
-            $candidates | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
+            $candidates | Where-Object { $_.StartsWith($wordToComplete, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
                 [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
             }
         }

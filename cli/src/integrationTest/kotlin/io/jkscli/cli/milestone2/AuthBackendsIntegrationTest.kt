@@ -32,7 +32,13 @@ class AuthBackendsIntegrationTest {
         override fun load(
             profileName: String,
             expectedOrigin: Origin,
-        ): Credential? = entries[profileName]
+        ): Credential? {
+            val stored = entries[profileName] ?: return null
+            if (stored.origin != expectedOrigin) {
+                throw AuthException("Origin mismatch for '$profileName': expected $expectedOrigin, got ${stored.origin}")
+            }
+            return stored
+        }
 
         override fun save(
             profileName: String,
@@ -196,6 +202,55 @@ class AuthBackendsIntegrationTest {
             Files.writeString(configDir.resolve("profiles/broken.yaml"), "url: [unclosed\n")
             val logoutExit = executeWithExitTrap(JksCommand(switchDeps), arrayOf("auth", "logout", "-P", "broken"))
             assertEquals(ExitCode.USAGE_OR_VALIDATION.code, logoutExit)
+
+            // Non-TTY auth login (passwordReader returns null) fails cleanly with exit 11.
+            val nonTtyDeps =
+                CliDependencies(
+                    configDirProvider = { configDir },
+                    envProvider = { emptyMap() },
+                    credentialStoreFactory = { dir -> FileCredentialStore(dir.resolve("credentials.yaml"), homeDir = tempDir) },
+                    keychainStoreFactory = { _, _ -> okKeychain },
+                    clientFactory = { cfg -> JenkinsClient(cfg, engine = mock.engine) },
+                    passwordReader = { null },
+                )
+            val nonTtyExit = executeWithExitTrap(JksCommand(nonTtyDeps), arrayOf("auth", "login", "-P", "work"))
+            assertEquals(ExitCode.AUTH_FAILED.code, nonTtyExit)
+
+            // Switching from token_cmd -> file via `auth login --store file` saves credential & updates profile YAML.
+            ConfigLoader.saveProfile(
+                configDir,
+                "switched",
+                ProfileConfigYaml(url = "https://jenkins.example.com", user = "jdoe", tokenCmd = listOf("op", "read", "x")),
+            )
+            val switchToFileRes = JksCommand(switchDeps).test(listOf("auth", "login", "-P", "switched", "--store", "file"))
+            assertEquals(0, switchToFileRes.statusCode, switchToFileRes.stderr)
+            assertEquals(CredentialBackend.File, ConfigLoader.loadProfile(configDir, "switched").credentialBackend)
+
+            // Orphan logout (`profiles/orphan.yaml` absent) with `--store keychain` deletes from keychain.
+            okKeychain.save("orphan", Credential(Origin.parse("https://jenkins.example.com"), "orphan-tok"))
+            val orphanLogout = JksCommand(switchDeps).test(listOf("auth", "logout", "-P", "orphan", "--store", "keychain", "--json"))
+            assertEquals(0, orphanLogout.statusCode, orphanLogout.stderr)
+            assertTrue("\"removed\": true" in orphanLogout.stdout)
+            assertFalse("orphan" in okKeychain.entries)
+
+            // ANSI escape sequences in /whoAmI username are stripped in human output (CLI-06).
+            val hostileMock =
+                givenJenkins {
+                    requireAuth("jdoe", "tok-123")
+                    whoAmI("jdoe\u001b]52;c;ZXZpbA==\u0007\u001b[2J", authenticated = true)
+                }
+            val hostileDeps =
+                CliDependencies(
+                    configDirProvider = { configDir },
+                    envProvider = { emptyMap() },
+                    credentialStoreFactory = { dir -> FileCredentialStore(dir.resolve("credentials.yaml"), homeDir = tempDir) },
+                    keychainStoreFactory = { _, _ -> okKeychain },
+                    clientFactory = { cfg -> JenkinsClient(cfg, engine = hostileMock.engine) },
+                )
+            val hostileStatus = JksCommand(hostileDeps).test(listOf("auth", "status", "-P", "switched"))
+            assertEquals(0, hostileStatus.statusCode, hostileStatus.stderr)
+            assertFalse("\u001b" in hostileStatus.stdout)
+            assertTrue("jdoe" in hostileStatus.stdout)
         } finally {
             tempDir.toFile().deleteRecursively()
         }

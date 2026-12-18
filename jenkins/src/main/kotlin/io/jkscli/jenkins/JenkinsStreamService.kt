@@ -8,7 +8,6 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
-import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 /**
@@ -63,7 +62,7 @@ internal class JenkinsStreamService(
         jenkinsJobPath: String,
         child: String?,
         buildNumber: Int,
-    ): String = getConsoleBytes(jenkinsJobPath, child, buildNumber).toString(StandardCharsets.UTF_8)
+    ): String = getConsoleBytes(jenkinsJobPath, child, buildNumber).decodeToString()
 
     override suspend fun downloadArtifact(
         jenkinsJobPath: String,
@@ -140,7 +139,7 @@ internal class JenkinsStreamService(
         return RawApiResponse(
             statusCode = res.statusCode,
             contentType = res.contentType,
-            body = res.bytes.toString(StandardCharsets.UTF_8),
+            body = res.bytes.decodeToString(),
         )
     }
 

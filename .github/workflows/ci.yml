@@ -21,6 +21,7 @@ jobs:
   check:
     name: Build & Test (JVM)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -41,6 +42,9 @@ jobs:
       - name: Run check, test report & coverage
         run: ./gradlew check testAggregateTestReport testCodeCoverageReport -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
+      - name: Verify read-only edition build & tests
+        run: ./gradlew :cli:test -PjksEdition=readonly -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
+
       - name: Upload test & coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -55,6 +59,7 @@ jobs:
   check-windows:
     name: Build & Test (JVM, Windows)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -76,6 +81,7 @@ jobs:
   qodana:
     name: Static Analysis (Qodana Community)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       checks: write
@@ -99,13 +105,14 @@ jobs:
       - name: Run Qodana JVM Community Scan
         uses: JetBrains/qodana-action@190c8a80ad0bd07a33eab63aa7f0c2f36ce6c623 # v2026.3.3
         with:
-          args: --linter,jetbrains/qodana-jvm-community:latest
+          args: --linter,jetbrains/qodana-jvm-community:2026.3
         env:
           QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
 
   native-linux:
     name: Native Build & Verify (Linux amd64)
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     needs: check
     steps:
       - name: Checkout

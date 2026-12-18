@@ -4,6 +4,11 @@ import io.jkscli.core.model.NodeWaitAnalysis
 import io.jkscli.core.model.NotFoundException
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.TimestampWaitParser
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Path
+import kotlin.io.path.inputStream
 
 /**
  * Shared executor/node wait analyzer (`COMMANDS-05`, `COMMANDS-07`) used by both `run view`
@@ -37,6 +42,36 @@ object NodeWaitResolver {
         rawConsoleText: String,
     ): NodeWaitAnalysis {
         val rawWait = TimestampWaitParser.parse(rawConsoleText)
+        return resolveFallbackIfMissingTimestamps(queries, jenkinsJobPath, child, buildNumber, rawWait)
+    }
+
+    suspend fun resolveFromConsoleFile(
+        queries: JenkinsQueryApi,
+        jenkinsJobPath: String,
+        child: String?,
+        buildNumber: Int,
+        consoleFile: Path,
+    ): NodeWaitAnalysis {
+        // IO-01 / COMMANDS-05: stream `console.txt` line-by-line in O(1) memory while replacing
+        // arbitrary non-UTF-8 bytes instead of throwing `MalformedInputException`.
+        val decoder =
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        val rawWait =
+            BufferedReader(InputStreamReader(consoleFile.inputStream(), decoder)).use { reader ->
+                TimestampWaitParser.parseLines(reader.lineSequence())
+            }
+        return resolveFallbackIfMissingTimestamps(queries, jenkinsJobPath, child, buildNumber, rawWait)
+    }
+
+    private suspend fun resolveFallbackIfMissingTimestamps(
+        queries: JenkinsQueryApi,
+        jenkinsJobPath: String,
+        child: String?,
+        buildNumber: Int,
+        rawWait: NodeWaitAnalysis,
+    ): NodeWaitAnalysis {
         if (rawWait.hasTimestamps) return rawWait
         val timestampedConsole =
             queries.getTimestampedConsole(

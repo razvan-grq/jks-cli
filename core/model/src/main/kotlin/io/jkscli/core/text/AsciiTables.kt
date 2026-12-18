@@ -11,9 +11,6 @@ object AsciiTables {
     /** Uppercase hexadecimal digits indexed by nibble value `0..15`. */
     val HEX_UPPER: CharArray = "0123456789ABCDEF".toCharArray()
 
-    /** Lowercase hexadecimal digits indexed by nibble value `0..15`. */
-    val HEX_LOWER: CharArray = "0123456789abcdef".toCharArray()
-
     /**
      * Maps ASCII code `0..127` to hex nibble `0..15`, or `-1` if not a hex digit.
      * Mirrors JDK `java.util.UUID.NIBBLES`.

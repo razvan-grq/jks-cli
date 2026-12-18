@@ -200,7 +200,8 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
             ctx.global.quiet -> echoMachine(profileName)
 
             else -> {
-                echo("Logged in as '$resolvedUser' on profile '$profileName' (${resolvedProfile.url}).")
+                val safeUser = TerminalSanitizer.sanitizeCell(resolvedUser)
+                echo("Logged in as '$safeUser' on profile '$profileName' (${resolvedProfile.url}).")
                 echo("Saved origin-bound token to $targetDescription.")
             }
         }
@@ -280,9 +281,10 @@ class AuthStatusCommand : JksSubcommand(name = "status") {
             ctx.global.quiet -> echoMachine("${profile.name} ${whoAmI.name}")
 
             else -> {
+                val safeUser = TerminalSanitizer.sanitizeCell(whoAmI.name)
                 echo("Profile:       ${profile.name}")
                 echo("URL:           ${profile.url}")
-                echo("User:          ${whoAmI.name} (configured: ${profile.user})")
+                echo("User:          $safeUser (configured: ${profile.user})")
                 echo("Authenticated: ${whoAmI.authenticated}")
             }
         }

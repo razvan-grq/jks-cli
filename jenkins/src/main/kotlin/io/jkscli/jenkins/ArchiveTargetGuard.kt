@@ -15,10 +15,17 @@ import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
-import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
+import kotlin.io.path.forEachDirectoryEntry
+import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.isSymbolicLink
+import kotlin.io.path.useDirectoryEntries
 
 /**
  * Enforces `IO-04` save-target safety (refusing symlinks, non-directories, and foreign non-empty
@@ -50,7 +57,7 @@ internal object ArchiveTargetGuard {
     ) {
         // IO-04: same refusal rules as `checkSaveTarget` (symlink, non-directory, foreign non-empty folder).
         if (inspectSaveTarget(targetDir, expectedRunId) == TargetState.ABSENT) {
-            Files.createDirectories(targetDir)
+            targetDir.createDirectories()
         }
         // IO-04: in-progress marker FIRST, so a retry of the same run recognises an interrupted archive.
         AtomicFileWriter.writeUtf8(
@@ -62,7 +69,7 @@ internal object ArchiveTargetGuard {
             ),
         )
         // IO-04: remove previous completion marker before cleaning so a failed re-save never appears complete.
-        Files.deleteIfExists(targetDir.resolve(METADATA_FILE))
+        targetDir.resolve(METADATA_FILE).deleteIfExists()
         cleanStaleOptionalFilesNoFollow(targetDir)
     }
 
@@ -80,14 +87,14 @@ internal object ArchiveTargetGuard {
 
     fun validateSaveRoot(saveRoot: Path) {
         val normalized = saveRoot.toAbsolutePath().normalize()
-        requireUsage(!Files.isSymbolicLink(normalized)) {
+        requireUsage(!normalized.isSymbolicLink()) {
             "Refusing to save into symlink directory '$normalized' (IO-04)"
         }
         var cursor: Path? = normalized
-        while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+        while (cursor != null && !cursor.exists(LinkOption.NOFOLLOW_LINKS)) {
             cursor = cursor.parent
         }
-        requireUsage(cursor == null || Files.isDirectory(cursor)) {
+        requireUsage(cursor == null || cursor.isDirectory()) {
             "Cannot save into '$normalized': '$cursor' is not a directory (IO-04)"
         }
     }
@@ -97,13 +104,13 @@ internal object ArchiveTargetGuard {
         expectedRunId: String?,
     ): TargetState =
         when {
-            Files.isSymbolicLink(dir) ->
+            dir.isSymbolicLink() ->
                 throw UsageException("Refusing symbolic link target directory '$dir' (IO-04)")
-            !Files.exists(dir, LinkOption.NOFOLLOW_LINKS) -> {
+            !dir.exists(LinkOption.NOFOLLOW_LINKS) -> {
                 requireDirectoryAncestor(dir)
                 TargetState.ABSENT
             }
-            !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) ->
+            !dir.isDirectory(LinkOption.NOFOLLOW_LINKS) ->
                 throw UsageException("Target path '$dir' exists and is not a directory (IO-04)")
             isEmptyDirectory(dir) -> TargetState.EMPTY
             expectedRunId == null ->
@@ -118,16 +125,16 @@ internal object ArchiveTargetGuard {
 
     private fun requireDirectoryAncestor(dir: Path) {
         var ancestor = dir.parent
-        while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+        while (ancestor != null && !ancestor.exists(LinkOption.NOFOLLOW_LINKS)) {
             ancestor = ancestor.parent
         }
         // Ancestors may be symlinks to directories (e.g. macOS `/var`); only the target itself must not be.
-        requireUsage(ancestor == null || Files.isDirectory(ancestor)) {
+        requireUsage(ancestor == null || ancestor.isDirectory()) {
             "Cannot create target directory '$dir': '$ancestor' exists and is not a directory (IO-04)"
         }
     }
 
-    private fun isEmptyDirectory(dir: Path): Boolean = Files.list(dir).use { !it.findFirst().isPresent }
+    private fun isEmptyDirectory(dir: Path): Boolean = dir.useDirectoryEntries { it.none() }
 
     private fun requireOwnArchive(
         dir: Path,
@@ -162,12 +169,12 @@ internal object ArchiveTargetGuard {
     ): String? {
         val file = dir.resolve(fileName)
         return when {
-            Files.isSymbolicLink(file) ->
+            file.isSymbolicLink() ->
                 throw UsageException("Refusing symbolic link '$fileName' in '$dir' (IO-04)")
-            !Files.exists(file, LinkOption.NOFOLLOW_LINKS) -> null
+            !file.exists(LinkOption.NOFOLLOW_LINKS) -> null
             else ->
                 try {
-                    require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                    require(file.isRegularFile(LinkOption.NOFOLLOW_LINKS))
                     decodeRunId(FileIo.readUtf8(file))
                 } catch (_: Exception) {
                     throw UsageException(
@@ -190,17 +197,15 @@ internal object ArchiveTargetGuard {
     }
 
     private fun deleteNoFollow(path: Path) {
-        if (Files.isSymbolicLink(path)) {
-            Files.deleteIfExists(path)
+        if (path.isSymbolicLink()) {
+            path.deleteIfExists()
             return
         }
-        if (!Files.exists(path)) return
-        if (Files.isDirectory(path)) {
-            Files.list(path).use { children ->
-                children.forEach { child -> deleteNoFollow(child) }
-            }
+        if (!path.exists()) return
+        if (path.isDirectory()) {
+            path.forEachDirectoryEntry(action = ::deleteNoFollow)
         }
-        Files.deleteIfExists(path)
+        path.deleteIfExists()
     }
 
     private fun filesystemFailure(

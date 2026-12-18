@@ -3,12 +3,13 @@ package io.jkscli.core.io
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Spec
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.fileAttributesViewOrNull
+import kotlin.io.path.isSymbolicLink
 
 /**
  * Cross-platform owner-only permission and symlink checks for credential files (`AUTH-01`, `RELEASE-04`):
@@ -31,14 +32,13 @@ object OwnerOnlyFileSecurity {
      * (`0600` on POSIX, owner-only NTFS ACL on Windows). Throws [AuthException] (exit 11) otherwise.
      */
     fun requireOwnerOnlyPermissions(path: Path) {
-        if (Files.isSymbolicLink(path)) {
+        if (path.isSymbolicLink()) {
             throw AuthException(
                 "Refusing to read '$path': symbolic links are not allowed for credentials",
             )
         }
 
-        val posixView =
-            Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        val posixView = path.fileAttributesViewOrNull<PosixFileAttributeView>(LinkOption.NOFOLLOW_LINKS)
         if (posixView == null) {
             WindowsAclSecurity.requireOwnerOnlyAcl(path)
             return

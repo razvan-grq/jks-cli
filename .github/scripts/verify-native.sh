@@ -40,7 +40,14 @@ if command -v ldd >/dev/null 2>&1; then
     exit 1
   fi
 elif command -v otool >/dev/null 2>&1; then
-  otool -L "$BIN"
+  OTOOL_OUT="$(otool -L "$BIN")"
+  echo "$OTOOL_OUT"
+  NON_SYSTEM_LIBS="$(echo "$OTOOL_OUT" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/|@)' || true)"
+  if [[ -n "$NON_SYSTEM_LIBS" ]]; then
+    echo "ERROR: Standalone macOS binary links non-system libraries:" >&2
+    echo "$NON_SYSTEM_LIBS" >&2
+    exit 1
+  fi
 fi
 
 echo "==> Checking --version (standalone, no companion .so files):"
@@ -270,6 +277,26 @@ try:
     parsed = json.loads(res_status.stdout)
     if parsed.get("schema_version") != 1 or parsed.get("authenticated") is not True:
         raise AssertionError(f"Unexpected auth status JSON: {parsed}")
+
+    # Check 5: Non-TTY `auth login` must fail cleanly with exit 11 (AUTH-05)
+    res_notty = subprocess.run(
+        [bin_path, "auth", "login", "-P", "ptytest"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, env=base_env,
+    )
+    print(f"    NON_TTY_LOGIN rc={res_notty.returncode}")
+    if res_notty.returncode != 11:
+        raise AssertionError(f"Expected exit 11 for non-TTY auth login, got {res_notty.returncode}: {res_notty.stderr}")
+
+    # Check 6: World-readable `0644` credentials.yaml must be refused with exit 11 (AUTH-01)
+    os.chmod(creds_path, 0o644)
+    res_perm = subprocess.run(
+        [bin_path, "auth", "status", "-P", "ptytest", "--json"],
+        capture_output=True, text=True, env=base_env,
+    )
+    print(f"    INSECURE_CREDS_0644 rc={res_perm.returncode}")
+    if res_perm.returncode != 11:
+        raise AssertionError(f"Expected exit 11 for 0644 credentials.yaml, got {res_perm.returncode}: {res_perm.stderr}")
 finally:
     httpd.shutdown()
     httpd.server_close()

@@ -12,8 +12,8 @@ import io.jkscli.core.model.UsageException
 import io.jkscli.core.text.matchesGlob
 import io.jkscli.jenkins.JenkinsClient
 import kotlinx.coroutines.runBlocking
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private sealed interface SingleDownloadOutcome {
     data class Downloaded(
@@ -45,7 +45,7 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
         val buildNum = requireBuildNumber(input, "Queued run '${input.runId.canonical()}' has no archived artifacts")
 
         val destRoot = resolveDestinationRoot(ctx, input, buildNum)
-        Files.createDirectories(destRoot)
+        destRoot.createDirectories()
 
         val outcome =
             ctx.openClient(input.profile).use { client ->

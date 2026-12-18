@@ -13,7 +13,6 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import java.net.URI
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 private sealed interface QueueLocationCheck {
     data class Valid(
@@ -213,7 +212,7 @@ internal class JenkinsTriggerService(
 
     private fun encodeFormParams(params: Map<String, String>): String =
         params.entries.joinToString("&") { (k, v) ->
-            "${URLEncoder.encode(k, StandardCharsets.UTF_8)}=${URLEncoder.encode(v, StandardCharsets.UTF_8)}"
+            "${URLEncoder.encode(k, Charsets.UTF_8)}=${URLEncoder.encode(v, Charsets.UTF_8)}"
         }
 
     companion object {

@@ -90,7 +90,9 @@ internal object RunCollector {
         target: MutableMap<JobBranchKey, MutableSet<String>>,
     ) {
         for (child in tree.children) {
-            val sourceBranch = child.changeRequest?.sourceBranch ?: continue
+            val cr = child.changeRequest ?: continue
+            if (cr.isFork) continue
+            val sourceBranch = cr.sourceBranch ?: continue
             target.getOrPut(JobBranchKey(jobDisplayName, sourceBranch)) { LinkedHashSet() }.add(child.decodedName)
         }
     }
@@ -169,7 +171,8 @@ internal object RunCollector {
         if (tree == null || tree.children.isEmpty()) return null
         val matchingChildren =
             tree.children.filter { child ->
-                child.decodedName == branch || child.changeRequest?.sourceBranch == branch
+                val cr = child.changeRequest
+                child.decodedName == branch || (cr != null && !cr.isFork && cr.sourceBranch == branch)
             }
         if (matchingChildren.isEmpty()) return null
         val childNames =

@@ -19,6 +19,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Ensure TLS 1.2 is enabled on Windows PowerShell 5.1 (GitHub rejects TLS 1.0/1.1).
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
 if ($Version -eq "latest") {
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "jks-installer" }
     $tag = $release.tag_name
@@ -45,39 +48,50 @@ try {
     Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
     Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath -UseBasicParsing
 
-    $expectedLine = Get-Content $checksumsPath | Where-Object { $_ -match ([regex]::Escape($archiveName) + '$') } | Select-Object -First 1
+    $checksumPattern = '^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archiveName) + '\s*$'
+    $expectedLine = Get-Content -LiteralPath $checksumsPath | Where-Object { $_ -match $checksumPattern } | Select-Object -First 1
     if (-not $expectedLine) {
         throw "Could not find checksum entry for $archiveName in checksums.txt"
     }
     $expectedHash = ($expectedLine.Trim() -split '\s+')[0].ToLowerInvariant()
-    $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualHash -ne $expectedHash) {
         throw "SHA-256 mismatch for ${archiveName}: expected $expectedHash, got $actualHash"
     }
     Write-Host "SHA-256 verified ($actualHash)."
 
-    Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $tmpDir -Force
     $extractedDir = Join-Path $tmpDir "jks-$tag-windows-x86_64"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -Path (Join-Path $extractedDir "jks.exe") -Destination (Join-Path $InstallDir "jks.exe") -Force
+    Copy-Item -LiteralPath (Join-Path $extractedDir "jks.exe") -Destination (Join-Path $InstallDir "jks.exe") -Force
     foreach ($doc in @("SKILL.md", "README.md", "LICENSE")) {
         $src = Join-Path $extractedDir $doc
-        if (Test-Path $src) {
-            Copy-Item -Path $src -Destination (Join-Path $InstallDir $doc) -Force
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $InstallDir $doc) -Force
         }
     }
 
-    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $segments = if ($userPath) { $userPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) } else { @() }
-    if ($segments -notcontains $InstallDir) {
-        $newPath = ($segments + $InstallDir) -join ';'
-        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-        Write-Host "Added $InstallDir to your User PATH (restart your terminal to pick it up)."
+    # Preserve REG_EXPAND_SZ in HKCU\Environment\Path so variables like %USERPROFILE% are not flattened.
+    $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+    try {
+        $rawUserPath = $envKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $segments = if ($rawUserPath) { $rawUserPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) } else { @() }
+        if ($segments -notcontains $InstallDir) {
+            $newPath = ($segments + $InstallDir) -join ';'
+            $envKey.SetValue("Path", $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            Write-Host "Added $InstallDir to your User PATH (restart your terminal to pick it up)."
+        }
+    } finally {
+        if ($null -ne $envKey) { $envKey.Close() }
     }
 
-    $ver = & (Join-Path $InstallDir "jks.exe") --version
-    Write-Host "Installed: $ver -> $InstallDir\jks.exe"
+    $installedExe = Join-Path $InstallDir "jks.exe"
+    $ver = & $installedExe --version
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed binary '$installedExe' failed to start (exit $LASTEXITCODE). If missing runtime DLLs, install the Microsoft Visual C++ Redistributable (x64)."
+    }
+    Write-Host "Installed: $ver -> $installedExe"
     Write-Host "Optional PowerShell completion: add 'jks completion powershell | Out-String | Invoke-Expression' to `$PROFILE"
 } finally {
-    Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

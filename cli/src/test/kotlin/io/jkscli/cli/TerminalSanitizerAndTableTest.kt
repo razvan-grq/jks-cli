@@ -98,6 +98,29 @@ class TerminalSanitizerAndTableTest {
         assertEquals("x", clean("⁦x⁩"))
     }
 
+    @Spec("IO-01", "CLI-06")
+    @Test
+    fun `TTY stream strips UTF-8 C1 controls and bidi overrides across chunk boundaries while keeping SGR and printable UTF-8`() {
+        val sample =
+            "\u001b[32mgreen\u001b[0m \u009b2J\u009d0;evil\u009c" +
+                "\u009d8;;https://bad\u001b\\ok \u0085" +
+                "abc\u202eevil\u202c \u2066iso\u2069 £©é 日本語 😀"
+        val expected = "\u001b[32mgreen\u001b[0m ok abc\u0000".removeSuffix("\u0000") + "evil iso £©é 日本語 😀"
+
+        // Single-write pass
+        assertEquals(expected, runThroughTtyStream(sample))
+
+        // Byte-by-byte write pass (exercises every multi-byte UTF-8 state transition across chunk splits)
+        val bytes = sample.encodeToByteArray()
+        val sink = ByteArrayOutputStream()
+        TtySanitizingOutputStream(sink).use { stream ->
+            for (b in bytes) {
+                stream.write(b.toInt() and 0xFF)
+            }
+        }
+        assertEquals(expected, sink.toByteArray().decodeToString())
+    }
+
     @Spec("CLI-06")
     @Test
     fun `cell sanitizer strips everything the TTY stream strips`() {

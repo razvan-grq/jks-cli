@@ -29,9 +29,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
-import java.nio.charset.StandardCharsets
-import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration.Companion.milliseconds
 
 internal data class PostOutcome(
@@ -68,9 +67,7 @@ internal class JenkinsHttpTransport(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AutoCloseable by httpClient {
     private val basicAuthHeader: String =
-        "Basic " +
-            Base64.getEncoder()
-                .encodeToString("${config.user}:${config.token}".toByteArray(StandardCharsets.UTF_8))
+        "Basic " + Base64.encode("${config.user}:${config.token}".encodeToByteArray())
 
     fun buildUrl(
         relativePath: String,
@@ -85,7 +82,7 @@ internal class JenkinsHttpTransport(
         return executeGetStreaming(url) { response ->
             val out = ByteArrayOutputStream()
             copyChannelWithIdleTimeout(response.bodyAsChannel(), out, url)
-            out.toString(StandardCharsets.UTF_8)
+            out.toString(Charsets.UTF_8)
         }
     }
 
@@ -206,7 +203,7 @@ internal class JenkinsHttpTransport(
                 total += read
             }
         }
-        return out.toString(StandardCharsets.UTF_8)
+        return out.toString(Charsets.UTF_8)
     }
 
     private fun verifyHopPolicy(
@@ -216,6 +213,13 @@ internal class JenkinsHttpTransport(
         redirectPolicy: RedirectPolicy,
     ): Boolean {
         val hopOrigin = JenkinsHttpSecurity.parseHopOrigin(currentUrl, isRedirect = hop > 0)
+        // AUTH-02: never downgrade an HTTPS profile to plain HTTP on any redirect hop, even when
+        // `allow_insecure_localhost: true` is configured.
+        if (hop > 0 && config.origin.isHttps && !hopOrigin.isHttps) {
+            throw AuthException(
+                "Refusing HTTPS-to-HTTP redirect downgrade to '$hopOrigin' for '${JenkinsHttpSecurity.sanitizeUrlForError(initialUrl)}' (AUTH-02)",
+            )
+        }
         LoopbackGuard.requireAllowedTransport(
             origin = hopOrigin,
             allowInsecureLocalhost = config.allowInsecureLocalhost,

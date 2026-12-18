@@ -8,8 +8,8 @@ import io.jkscli.core.model.UsageException
 import io.jkscli.core.model.requireUsage
 import io.jkscli.core.text.nullIfBlank
 import io.jkscli.core.text.trimmedOrNull
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isRegularFile
 
 private data class LayeredAliases<V>(
     val values: Map<String, V> = emptyMap(),
@@ -38,7 +38,7 @@ internal object ProfileResolver {
         IdentifierRules.validateProfileName(profileName)
         val context = ProfileDirectoryScanner.createContext(configDir, skipBrokenProfiles = false)
         val profilePath = ConfigPaths.profileFile(context.profilesDir, profileName)
-        requireUsage(Files.isRegularFile(profilePath)) {
+        requireUsage(profilePath.isRegularFile()) {
             val available = ConfigPaths.listProfileNames(context.configDir).joinToString(", ").ifEmpty { "(none)" }
             "Profile '$profileName' not found in '${context.profilesDir}'. Available profiles: $available"
         }
@@ -58,7 +58,7 @@ internal object ProfileResolver {
         val profileYaml = ConfigFilesStore.loadProfileYaml(profilePath)
         val overlayPath = ConfigPaths.overlayFile(context.profilesDir, profileName)
         val overlayYaml =
-            if (Files.isRegularFile(overlayPath)) {
+            if (overlayPath.isRegularFile()) {
                 ConfigFilesStore.loadAliasesOverlay(overlayPath)
             } else {
                 null

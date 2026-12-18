@@ -1,7 +1,6 @@
 package io.jkscli.core.model
 
-import java.time.Duration
-import java.time.Instant
+import kotlin.time.Instant
 
 data class NodeWaitAnalysis(
     val hasTimestamps: Boolean,
@@ -198,7 +197,7 @@ object TimestampWaitParser {
                 markScopeAmbiguous(pending.stageName)
                 return
             }
-            val waitMs = Duration.between(pending.startInstant, timestamp).toMillis().coerceAtLeast(0L)
+            val waitMs = (timestamp - pending.startInstant).inWholeMilliseconds.coerceAtLeast(0L)
             anyWaitRecorded = true
             totalWaitAccumulator += waitMs
             addWaitToScope(pending.stageName, waitMs)

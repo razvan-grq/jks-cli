@@ -127,7 +127,7 @@ class TriggerSafetyEdgeCaseTest : TriggerIntegrationHarness() {
         val (rc, out, err) = capture(d, "run", "start", "-j", "Platform", "-b", "CI-Service-A", "--queue-timeout", "0s")
         // Live 2.580.3: this POST starts a branch scan ("Started by user jdoe / Starting branch indexing") and answers 302.
         assertEquals(emptyList(), posts(mock), "a write was sent to the multibranch project itself (rc=$rc out=$out err=$err)")
-        assertTrue(rc == 10 || rc == 13, "rc=$rc")
+        assertEquals(10, rc)
     }
 
     // ---------------------------------------------------------------------------------------------------------

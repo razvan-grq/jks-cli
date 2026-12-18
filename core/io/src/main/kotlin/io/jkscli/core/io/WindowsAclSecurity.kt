@@ -4,13 +4,13 @@ import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.trimmedOrNull
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.AclEntry
 import java.nio.file.attribute.AclEntryPermission
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
+import kotlin.io.path.fileAttributesViewOrNull
 
 /**
  * Typed Windows NTFS security principal supporting owner and built-in system identity checks.
@@ -143,7 +143,7 @@ object WindowsAclSecurity {
             .toList()
 
     private fun Path.aclViewOrNull(): AclFileAttributeView? =
-        Files.getFileAttributeView(this, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        fileAttributesViewOrNull<AclFileAttributeView>(LinkOption.NOFOLLOW_LINKS)
 
     private fun readAclSnapshot(
         path: Path,

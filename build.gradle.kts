@@ -32,5 +32,24 @@ reporting {
         create<JacocoCoverageReport>("testCodeCoverageReport") {
             testSuiteName = "test"
         }
+        create<JacocoCoverageReport>("integrationTestCodeCoverageReport") {
+            testSuiteName = "integrationTest"
+        }
+    }
+}
+
+tasks.register<JacocoReport>("combinedCodeCoverageReport") {
+    group = "verification"
+    description = "Generates an aggregated JaCoCo coverage report combining unit and integration tests."
+    val unitReport = tasks.named<JacocoReport>("testCodeCoverageReport")
+    val integrationReport = tasks.named<JacocoReport>("integrationTestCodeCoverageReport")
+    dependsOn(unitReport, integrationReport)
+    executionData.from(unitReport.map { it.executionData })
+    executionData.from(integrationReport.map { it.executionData })
+    classDirectories.from(unitReport.map { it.classDirectories })
+    sourceDirectories.from(unitReport.map { it.sourceDirectories })
+    reports {
+        xml.required = true
+        html.required = true
     }
 }

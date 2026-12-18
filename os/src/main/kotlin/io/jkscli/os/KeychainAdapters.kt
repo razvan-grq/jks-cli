@@ -9,8 +9,8 @@ import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.trimmedOrNull
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.deleteIfExists
 
 private const val KEYCHAIN_SERVICE_NAME = "jkscli"
 
@@ -101,7 +101,7 @@ internal class LinuxSecretServiceAdapter(
         val result =
             runKeychainProcess(
                 processRunner = processRunner,
-                command = listOf(SECRET_TOOL, "lookup", ATTR_SERVICE, KEYCHAIN_SERVICE_NAME, ATTR_ACCOUNT, profileName),
+                command = listOf(SECRET_TOOL, "lookup", "--", ATTR_SERVICE, KEYCHAIN_SERVICE_NAME, ATTR_ACCOUNT, profileName),
                 timeoutMillis = timeoutMillis,
                 errorPrefix = "Unable to read Linux Secret Service entry for '$profileName' (is 'secret-tool' installed?)",
             )
@@ -127,6 +127,7 @@ internal class LinuxSecretServiceAdapter(
                         SECRET_TOOL,
                         "store",
                         "--label=$KEYCHAIN_SERVICE_NAME:$profileName",
+                        "--",
                         ATTR_SERVICE,
                         KEYCHAIN_SERVICE_NAME,
                         ATTR_ACCOUNT,
@@ -148,7 +149,7 @@ internal class LinuxSecretServiceAdapter(
         val result =
             runKeychainProcess(
                 processRunner = processRunner,
-                command = listOf(SECRET_TOOL, "clear", ATTR_SERVICE, KEYCHAIN_SERVICE_NAME, ATTR_ACCOUNT, profileName),
+                command = listOf(SECRET_TOOL, "clear", "--", ATTR_SERVICE, KEYCHAIN_SERVICE_NAME, ATTR_ACCOUNT, profileName),
                 timeoutMillis = timeoutMillis,
                 errorPrefix = "Unable to delete Linux Secret Service entry for '$profileName' (is 'secret-tool' installed?)",
             )
@@ -217,7 +218,7 @@ internal class WindowsDpapiKeychainAdapter(
                 return@withFileLock false
             }
             OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(blobPath)
-            Files.deleteIfExists(blobPath)
+            blobPath.deleteIfExists()
         }
     }
 
@@ -231,7 +232,7 @@ internal class WindowsDpapiKeychainAdapter(
     ): ProcessResult =
         runKeychainProcess(
             processRunner = processRunner,
-            command = listOf("powershell", "-NoProfile", "-NonInteractive", "-Command", script),
+            command = listOf(WindowsExecutableResolver.resolveWindowsPowerShell(), "-NoProfile", "-NonInteractive", "-Command", script),
             timeoutMillis = timeoutMillis,
             errorPrefix = "Unable to $action Windows DPAPI credential for '$profileName'",
             stdin = stdin,

@@ -29,8 +29,9 @@ internal class EnvProxySelector(
     override fun select(uri: URI?): List<Proxy> {
         if (uri == null) return DIRECT_ONLY
         val scheme = uri.scheme?.lowercase() ?: return DIRECT_ONLY
-        val host = uri.host?.lowercase()?.trim('[', ']') ?: return DIRECT_ONLY
-        val port = effectivePort(scheme, uri.port)
+        val (rawHost, rawPort) = extractHostAndPort(uri) ?: return DIRECT_ONLY
+        val host = rawHost.lowercase().trim('[', ']')
+        val port = effectivePort(scheme, rawPort)
 
         val configuredProxy =
             when (scheme) {
@@ -97,10 +98,22 @@ internal class EnvProxySelector(
             val trimmed = raw.trimmedOrNull() ?: return null
             val candidate = if ("://" in trimmed) trimmed else "http://$trimmed"
             val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
-            val host = uri.host.nullIfBlank() ?: return null
+            val (host, rawPort) = extractHostAndPort(uri) ?: return null
             val scheme = uri.scheme?.lowercase() ?: "http"
-            val port = effectivePort(scheme, uri.port)
+            val port = effectivePort(scheme, rawPort)
             return Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port))
+        }
+
+        private fun extractHostAndPort(uri: URI): Pair<String, Int>? {
+            val directHost = uri.host.nullIfBlank()
+            if (directHost != null) {
+                return directHost to uri.port
+            }
+            // Handle non-RFC internal hostnames containing underscores (e.g. `my_proxy:8080`) where URI.host is null.
+            val authority = uri.rawAuthority?.substringAfterLast('@').nullIfBlank() ?: return null
+            val (host, parsedPort) = splitHostAndOptionalPort(authority)
+            val cleanHost = host.nullIfBlank() ?: return null
+            return cleanHost to (parsedPort ?: -1)
         }
 
         private fun parseNoProxy(raw: String?): List<NoProxyRule> {

@@ -152,10 +152,12 @@ class GitContextResolver(
     companion object {
         // Require at least 2 chars for the SCP host so Windows drive letters (e.g. C:/repos/app) are not treated as SCP hosts.
         private val SCP_REMOTE_REGEX = Regex("""^(?:[^/@]+@)?([^/:]{2,}):(.+)$""")
+        private val IPV6_SCP_REMOTE_REGEX = Regex("""^(?:[^/@]+@)?(\[[0-9A-Fa-f:.]+]):(.+)$""")
 
         /**
-         * Normalizes any Git remote URL (HTTPS, HTTP, SSH, git://, SCP `git@host:org/repo`) into
-         * `<lowercase-host>/<path>` with scheme, credentials, port, trailing slashes, and `.git` stripped.
+         * Normalizes any Git remote URL (HTTPS, HTTP, SSH, git://, SCP `git@host:org/repo`,
+         * IPv6 SCP `[::1]:org/repo`) into `<lowercase-host>/<path>` with scheme, credentials,
+         * port, trailing slashes, and `.git` stripped.
          */
         fun normalizeRemoteUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim()
@@ -169,15 +171,26 @@ class GitContextResolver(
         private fun normalizeUriRemote(trimmed: String): String =
             try {
                 val uri = URI(trimmed)
-                val host = uri.host?.lowercase()
+                val host = extractHostFromUri(uri)?.lowercase()
                 val cleanPath = cleanRepoPath(uri.path ?: "")
                 combineHostAndPath(host, cleanPath)
             } catch (_: URISyntaxException) {
                 cleanRepoPath(trimmed.substringAfter("://").substringAfter('@'))
             }
 
+        private fun extractHostFromUri(uri: URI): String? {
+            uri.host?.let { return it }
+            // java.net.URI leaves `host` null for non-RFC hostnames containing underscores (e.g. `my_git.local`).
+            val authority = uri.rawAuthority?.substringAfterLast('@') ?: return null
+            if (authority.startsWith('[')) {
+                val end = authority.indexOf(']')
+                return if (end > 0) authority.substring(0, end + 1) else null
+            }
+            return authority.substringBefore(':').takeIf(String::isNotEmpty)
+        }
+
         private fun normalizeScpRemote(trimmed: String): String? {
-            val match = SCP_REMOTE_REGEX.matchEntire(trimmed) ?: return null
+            val match = IPV6_SCP_REMOTE_REGEX.matchEntire(trimmed) ?: SCP_REMOTE_REGEX.matchEntire(trimmed) ?: return null
             val host = match.groupValues[1].lowercase()
             val path = cleanRepoPath(match.groupValues[2])
             return combineHostAndPath(host, path)

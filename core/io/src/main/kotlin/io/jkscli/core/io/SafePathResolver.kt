@@ -7,8 +7,9 @@ import io.jkscli.core.model.requireUsage
 import io.jkscli.core.text.AsciiTables
 import io.jkscli.core.text.PathNormalizer
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.exists
+import kotlin.io.path.isSymbolicLink
 
 /**
  * Validates and resolves relative output paths (artifacts, saved run files) safely within a
@@ -106,7 +107,7 @@ object SafePathResolver {
         normalizedRoot: Path,
         segments: List<String>,
     ) {
-        if (!Files.exists(normalizedRoot)) return
+        if (!normalizedRoot.exists()) return
         val canonicalRoot = resolveRealPathOrThrow(normalizedRoot, "target directory")
 
         var cursor = normalizedRoot
@@ -120,11 +121,18 @@ object SafePathResolver {
         cursor: Path,
         canonicalRoot: Path,
     ) {
-        requireUsage(!Files.isSymbolicLink(cursor)) { "Refusing symbolic link in target path '$cursor'" }
-        if (!Files.exists(cursor)) return
+        requireUsage(!cursor.isSymbolicLink()) { "Refusing symbolic link in target path '$cursor'" }
+        if (!cursor.exists()) return
         val realCursor = resolveRealPathOrThrow(cursor, "path")
         requireUsage(realCursor.startsWith(canonicalRoot)) {
             "Path '$cursor' resolves outside target directory '$canonicalRoot'"
+        }
+        // IO-02: also reject canonical `.git` segments (e.g. Windows 8.3 short alias `GIT~1` resolving to `.git`).
+        val rel = canonicalRoot.relativize(realCursor)
+        for (part in rel) {
+            requireUsage(!part.toString().equals(".git", ignoreCase = true)) {
+                "Refusing path '$cursor': canonical path resolves into '.git' (IO-02)"
+            }
         }
     }
 

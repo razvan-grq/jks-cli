@@ -7,17 +7,22 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import okio.buffer
 import okio.source
-import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.UUID
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
+import kotlin.io.path.moveTo
+import kotlin.io.path.outputStream
+import kotlin.io.path.setPosixFilePermissions
+import kotlin.uuid.Uuid
 
 /**
  * Concurrency-safe atomic file writer (`IO-05`).
@@ -42,7 +47,7 @@ object AtomicFileWriter {
         ownerOnly: Boolean = false,
         replaceExisting: Boolean = true,
     ) {
-        writeBytes(target, content.toByteArray(Charsets.UTF_8), ownerOnly, replaceExisting)
+        writeBytes(target, content.encodeToByteArray(), ownerOnly, replaceExisting)
     }
 
     fun writeBytes(
@@ -51,7 +56,7 @@ object AtomicFileWriter {
         ownerOnly: Boolean = false,
         replaceExisting: Boolean = true,
     ) {
-        if (!replaceExisting && Files.exists(target)) {
+        if (!replaceExisting && target.exists()) {
             throw UsageException(
                 "Refusing to overwrite existing file '$target'. Pass --overwrite to replace existing files.",
             )
@@ -70,7 +75,7 @@ object AtomicFileWriter {
         ownerOnly: Boolean = false,
         replaceExisting: Boolean = true,
     ): Long {
-        if (!replaceExisting && Files.exists(target)) {
+        if (!replaceExisting && target.exists()) {
             throw UsageException(
                 "Refusing to overwrite existing file '$target'. Pass --overwrite to replace existing files.",
             )
@@ -98,7 +103,7 @@ object AtomicFileWriter {
         replaceExisting: Boolean = true,
     ): StagedAtomicFile {
         val normalized = target.toAbsolutePath().normalize()
-        if (!replaceExisting && Files.exists(normalized)) {
+        if (!replaceExisting && normalized.exists()) {
             throw UsageException(
                 "Refusing to overwrite existing file '$normalized'. Pass --overwrite to replace existing files.",
             )
@@ -108,14 +113,19 @@ object AtomicFileWriter {
                 ?: throw RuntimeJksException("Target path '$target' has no parent directory")
         return try {
             ensureParentDir(parent, ownerOnly)
-            val tmpFile = parent.resolve(".${normalized.fileName}.${UUID.randomUUID()}.tmp")
+            val tmpFile = parent.resolve(".${normalized.fileName}.${Uuid.random()}.tmp")
             val createdTemp = createTempFile(tmpFile, ownerOnly)
-            StagedAtomicFile(
-                tempPath = createdTemp,
-                targetPath = normalized,
-                ownerOnly = ownerOnly,
-                replaceExisting = replaceExisting,
-            )
+            try {
+                StagedAtomicFile(
+                    tempPath = createdTemp,
+                    targetPath = normalized,
+                    ownerOnly = ownerOnly,
+                    replaceExisting = replaceExisting,
+                )
+            } catch (t: Throwable) {
+                runCatching { createdTemp.deleteIfExists() }
+                throw t
+            }
         } catch (e: IOException) {
             throw RuntimeJksException("Failed to stage file '$normalized': ${e.message}", e)
         }
@@ -127,7 +137,7 @@ object AtomicFileWriter {
         private val ownerOnly: Boolean,
         private val replaceExisting: Boolean,
     ) : AutoCloseable {
-        val outputStream: OutputStream = BufferedOutputStream(Files.newOutputStream(tempPath))
+        val outputStream: OutputStream = tempPath.outputStream().buffered()
         private var committed: Boolean = false
         private var closed: Boolean = false
 
@@ -158,7 +168,7 @@ object AtomicFileWriter {
                 closed = true
             }
             if (!committed) {
-                runCatching { Files.deleteIfExists(tempPath) }
+                runCatching { tempPath.deleteIfExists() }
             }
         }
     }
@@ -176,7 +186,7 @@ object AtomicFileWriter {
 
         try {
             ensureParentDir(parent, ownerOnly)
-            val tmpName = ".${normalized.fileName}.${UUID.randomUUID()}.tmp"
+            val tmpName = ".${normalized.fileName}.${Uuid.random()}.tmp"
             val tmpFile = parent.resolve(tmpName)
 
             val createdTemp = createTempFile(tmpFile, ownerOnly)
@@ -187,7 +197,7 @@ object AtomicFileWriter {
                 }
                 moveToTarget(createdTemp, normalized, replaceExisting)
             } catch (t: Throwable) {
-                runCatching { Files.deleteIfExists(createdTemp) }
+                runCatching { createdTemp.deleteIfExists() }
                 throw t
             }
         } catch (e: java.nio.file.FileAlreadyExistsException) {
@@ -204,12 +214,12 @@ object AtomicFileWriter {
         parent: Path,
         ownerOnly: Boolean,
     ) {
-        if (Files.exists(parent)) return
+        if (parent.exists()) return
         val supportsPosix = parent.fileSystem.supportedFileAttributeViews().contains("posix")
         if (ownerOnly && supportsPosix) {
-            Files.createDirectories(parent, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR_PERMS))
+            parent.createDirectories(PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR_PERMS))
         } else {
-            Files.createDirectories(parent)
+            parent.createDirectories()
         }
     }
 
@@ -219,11 +229,16 @@ object AtomicFileWriter {
     ): Path {
         val supportsPosix = tmpFile.fileSystem.supportedFileAttributeViews().contains("posix")
         return if (ownerOnly && supportsPosix) {
-            Files.createFile(tmpFile, PosixFilePermissions.asFileAttribute(OWNER_ONLY_FILE_PERMS))
+            tmpFile.createFile(PosixFilePermissions.asFileAttribute(OWNER_ONLY_FILE_PERMS))
         } else {
-            val created = Files.createFile(tmpFile)
+            val created = tmpFile.createFile()
             if (ownerOnly) {
-                WindowsAclSecurity.applyOwnerOnlyAclIfSupported(created)
+                try {
+                    WindowsAclSecurity.applyOwnerOnlyAclIfSupported(created)
+                } catch (t: Throwable) {
+                    runCatching { created.deleteIfExists() }
+                    throw t
+                }
             }
             created
         }
@@ -231,7 +246,7 @@ object AtomicFileWriter {
 
     private fun applyOwnerOnlyPermissionsIfSupported(path: Path) {
         if (path.fileSystem.supportedFileAttributeViews().contains("posix")) {
-            Files.setPosixFilePermissions(path, OWNER_ONLY_FILE_PERMS)
+            path.setPosixFilePermissions(OWNER_ONLY_FILE_PERMS)
         } else {
             WindowsAclSecurity.applyOwnerOnlyAclIfSupported(path)
         }
@@ -244,13 +259,13 @@ object AtomicFileWriter {
     ) {
         if (!replaceExisting) {
             // Move without REPLACE_EXISTING so concurrent creation also fails cleanly.
-            Files.move(source, target)
+            source.moveTo(target)
             return
         }
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            source.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+            source.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }

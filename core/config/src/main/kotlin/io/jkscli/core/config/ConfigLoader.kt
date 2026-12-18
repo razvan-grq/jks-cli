@@ -4,8 +4,8 @@ import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.IdentifierRules
 import io.jkscli.core.model.Spec
 import io.jkscli.core.text.nullIfBlank
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isRegularFile
 
 data class ConfigLoadResult(
     val config: ResolvedConfig,
@@ -79,7 +79,7 @@ object ConfigLoader {
         profileName: String,
     ): Boolean {
         val valid = IdentifierRules.validateProfileName(profileName)
-        return Files.isRegularFile(ConfigPaths.profileFile(ConfigPaths.profilesDir(configDir), valid))
+        return ConfigPaths.profileFile(ConfigPaths.profilesDir(configDir), valid).isRegularFile()
     }
 
     // AUTH-08: keep profiles/<name>.yaml aligned when `jks auth login --store` changes an existing profile's backend.

@@ -4,8 +4,11 @@ import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.core.text.nullIfBlank
 import io.jkscli.core.text.trimmedOrNull
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.useDirectoryEntries
 
 /**
  * Config directory layout, profile file discovery, and `tls_trust` path resolution (`CONFIG-01`, `AUTH-04`).
@@ -46,17 +49,17 @@ internal object ConfigPaths {
 
     fun listProfileNames(configDir: Path): List<String> {
         val dir = profilesDir(configDir)
-        if (!Files.isDirectory(dir)) return emptyList()
+        if (!dir.isDirectory()) return emptyList()
         return listYamlFilesInDir(dir)
             .filterNot { it.endsWith(ALIASES_SUFFIX) }
             .map { it.removeSuffix(YAML_SUFFIX) }
     }
 
     fun listYamlFilesInDir(profilesDir: Path): List<String> =
-        Files.list(profilesDir).use { stream ->
-            stream
-                .filter { Files.isRegularFile(it) }
-                .map { it.fileName.toString() }
+        profilesDir.useDirectoryEntries { entries ->
+            entries
+                .filter { it.isRegularFile() }
+                .map(Path::name)
                 .filter { it.endsWith(YAML_SUFFIX) }
                 .sorted()
                 .toList()

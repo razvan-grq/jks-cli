@@ -1,9 +1,6 @@
 package io.jkscli.core.model
 
-import java.time.DateTimeException
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
+import kotlin.time.Instant
 
 /**
  * Single-pass, allocation-light ISO-8601 Jenkins Timestamper line scanner (`COMMANDS-05`).
@@ -60,25 +57,16 @@ internal object IsoTimestampScanner {
         start: Int,
     ): Pair<Instant, Int>? {
         if (!hasIsoDateTimeSeparators(s, start)) return null
-        val year = parseDigits(s, start, 4)
-        val month = parseDigits(s, start + 5, 2)
-        val day = parseDigits(s, start + 8, 2)
-        val hour = parseDigits(s, start + 11, 2)
-        val minute = parseDigits(s, start + 14, 2)
-        val second = parseDigits(s, start + 17, 2)
-        if ((year or month or day or hour or minute or second) < 0) return null
-
-        val (nanos, afterFrac) = parseFractionalNanos(s, start + 19) ?: return null
-        val (offsetSeconds, afterOffset) = parseZoneOffsetSeconds(s, afterFrac) ?: return null
-
-        val instant =
-            try {
-                LocalDate.of(year, month, day)
-                    .atTime(hour, minute, second, nanos)
-                    .toInstant(ZoneOffset.ofTotalSeconds(offsetSeconds))
-            } catch (_: DateTimeException) {
-                return null
+        val afterFrac = scanOptionalFraction(s, start + 19) ?: return null
+        val afterOffset = scanZoneOffset(s, afterFrac) ?: return null
+        val isoText =
+            if (afterOffset - afterFrac == 5) {
+                // Normalize colonless ISO-8601 offset (`+0200` -> `+02:00`) for `kotlin.time.Instant.parseOrNull`.
+                "${s.substring(start, afterFrac + 3)}:${s.substring(afterFrac + 3, afterOffset)}"
+            } else {
+                s.substring(start, afterOffset)
             }
+        val instant = Instant.parseOrNull(isoText) ?: return null
         return instant to afterOffset
     }
 
@@ -93,65 +81,41 @@ internal object IsoTimestampScanner {
         return dateSepsOk && timeSepsOk
     }
 
-    private fun parseFractionalNanos(
+    private fun scanOptionalFraction(
         s: String,
         pos: Int,
-    ): Pair<Int, Int>? {
-        if (pos >= s.length || s[pos] != '.') return 0 to pos
+    ): Int? {
+        if (pos >= s.length || s[pos] != '.') return pos
         var i = pos + 1
         val digitStart = i
-        var nanos = 0
-        var scale = 100_000_000
-        while (i < s.length && s[i] in '0'..'9') {
-            if (scale > 0) {
-                nanos += (s[i] - '0') * scale
-                scale /= 10
-            }
-            i++
-        }
-        return if (i == digitStart) null else nanos to i
+        while (i < s.length && s[i] in '0'..'9') i++
+        return if (i == digitStart) null else i
     }
 
-    private fun parseZoneOffsetSeconds(
+    private fun scanZoneOffset(
         s: String,
         pos: Int,
-    ): Pair<Int, Int>? {
+    ): Int? {
         if (pos >= s.length) return null
-        return when (val ch = s[pos]) {
-            'Z' -> 0 to (pos + 1)
-            '+', '-' -> parseNumericOffset(s, pos + 1, sign = if (ch == '+') 1 else -1)
+        return when (s[pos]) {
+            'Z' -> pos + 1
+            '+', '-' -> scanNumericOffset(s, pos + 1)
             else -> null
         }
     }
 
-    private fun parseNumericOffset(
+    private fun scanNumericOffset(
         s: String,
         pos: Int,
-        sign: Int,
-    ): Pair<Int, Int>? {
-        val hours = parseDigits(s, pos, 2)
-        if (hours < 0 || hours > 18) return null
+    ): Int? {
+        if (!hasTwoDigits(s, pos)) return null
         var next = pos + 2
         if (next < s.length && s[next] == ':') next++
-        val minutes = parseDigits(s, next, 2)
-        if (minutes < 0 || minutes > 59) return null
-        val totalSeconds = sign * (hours * 3600 + minutes * 60)
-        if (totalSeconds < -64800 || totalSeconds > 64800) return null
-        return totalSeconds to (next + 2)
+        return if (hasTwoDigits(s, next)) next + 2 else null
     }
 
-    private fun parseDigits(
+    private fun hasTwoDigits(
         s: String,
-        start: Int,
-        count: Int,
-    ): Int {
-        if (start + count > s.length) return -1
-        var value = 0
-        for (i in start until start + count) {
-            val d = s[i] - '0'
-            if (d < 0 || d > 9) return -1
-            value = value * 10 + d
-        }
-        return value
-    }
+        pos: Int,
+    ): Boolean = pos + 2 <= s.length && s[pos] in '0'..'9' && s[pos + 1] in '0'..'9'
 }

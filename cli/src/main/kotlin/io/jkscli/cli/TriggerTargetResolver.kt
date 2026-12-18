@@ -48,7 +48,7 @@ internal object TriggerTargetResolver {
         val canonicalParentPath = parentDetails.fullName.trim('/')
 
         if (!parentDetails.isMultibranch && options.explicitBranch == null) {
-            return resolveStandaloneOrDirectChild(profile, parentDetails, canonicalParentPath)
+            return resolveStandaloneOrDirectChild(queries, profile, parentDetails, canonicalParentPath)
         }
 
         val requestedBranch =
@@ -74,11 +74,12 @@ internal object TriggerTargetResolver {
         // TRIGGER-07: a multibranch project or folder container can never be a direct trigger target.
         requireBuildableJob(childDetails, canonicalChildFullPath)
 
-        // TRIGGER-06 / TRIGGER-07: if `<parent> -b <child>` resolves to a standalone configured job
-        // (not a multibranch branch child), rebind to that configured job so `triggerable: false` and job guards apply.
+        // TRIGGER-06 / TRIGGER-07: if `<parent> -b <child>` resolves to a non-branch job
+        // (e.g. a standalone job inside a folder), ALWAYS rebind to the child's own config (or null when unlisted)
+        // so a configured folder never grants triggerability to unlisted children.
         val matchedFullJob = profile.findJobByAliasOrPath(canonicalChildFullPath)
         val isBranchChild = childDetails.hasBranchProperty || childDetails.changeRequest != null || parentDetails.isMultibranch
-        if (matchedFullJob != null && !isBranchChild) {
+        if (!isBranchChild) {
             return CanonicalTriggerTarget(
                 canonicalJob = ResolvedJobTarget(jenkinsPath = canonicalChildFullPath, configuredJob = matchedFullJob),
                 child = null,
@@ -93,7 +94,8 @@ internal object TriggerTargetResolver {
             TriggerSafetyEvaluator.enforceTriggerability(profile, matchedFullJob, canonicalChildFullPath)
         }
 
-        val canonicalParentCfg = profile.findJobByAliasOrPath(canonicalParentPath) ?: initialJob.configuredJob ?: matchedFullJob
+        val parentCfg = profile.findJobByAliasOrPath(canonicalParentPath) ?: initialJob.configuredJob
+        val effectiveJobCfg = mergeBranchChildConfig(parentCfg, matchedFullJob)
         // TRIGGER-06: always use Jenkins' canonical child name (from childDetails.name/fullName), never the typed string.
         val canonicalChild =
             childDetails.name.nullIfBlank()?.let(PercentCodec::decodePreservingPlus)
@@ -104,7 +106,7 @@ internal object TriggerTargetResolver {
         val isCr = selection.isChangeRequest || cr != null
         val sourceBranch = if (isCr) cr?.sourceBranch else canonicalChild
         return CanonicalTriggerTarget(
-            canonicalJob = ResolvedJobTarget(jenkinsPath = canonicalParentPath, configuredJob = canonicalParentCfg),
+            canonicalJob = ResolvedJobTarget(jenkinsPath = canonicalParentPath, configuredJob = effectiveJobCfg),
             child = canonicalChild,
             isChangeRequest = isCr,
             sourceBranch = sourceBranch,
@@ -113,7 +115,8 @@ internal object TriggerTargetResolver {
         )
     }
 
-    private fun resolveStandaloneOrDirectChild(
+    private suspend fun resolveStandaloneOrDirectChild(
+        queries: JenkinsQueryApi,
         profile: ResolvedProfileConfig,
         details: JobInspection,
         canonicalFullPath: String,
@@ -122,11 +125,12 @@ internal object TriggerTargetResolver {
         requireBuildableJob(details, canonicalFullPath)
 
         // TRIGGER-06 / TRIGGER-07: a branch job is ALWAYS evaluated as `<parent>:<branch>`, whether listed in `jobs:` or not.
+        // A standalone job inside a configured folder is NEVER treated as a branch child of that folder.
         val parentMatch = profile.findParentJobForChildPath(canonicalFullPath)
         val isBranchJob = details.hasBranchProperty || details.changeRequest != null
         val treatAsBranchChild =
             (isBranchJob && '/' in canonicalFullPath) ||
-                (parentMatch != null && profile.findJobByAliasOrPath(canonicalFullPath) == null)
+                isUnlistedChildOfConfiguredMultibranch(queries, profile, canonicalFullPath, parentMatch)
         if (treatAsBranchChild) {
             return resolveBranchChildTarget(profile, details, canonicalFullPath, parentMatch)
         }
@@ -142,6 +146,16 @@ internal object TriggerTargetResolver {
         )
     }
 
+    private suspend fun isUnlistedChildOfConfiguredMultibranch(
+        queries: JenkinsQueryApi,
+        profile: ResolvedProfileConfig,
+        canonicalFullPath: String,
+        parentMatch: MatchedChildJob?,
+    ): Boolean {
+        if (parentMatch == null || profile.findJobByAliasOrPath(canonicalFullPath) != null) return false
+        return queries.getJobDetails(parentMatch.parentJob.path).isMultibranch
+    }
+
     private fun resolveBranchChildTarget(
         profile: ResolvedProfileConfig,
         details: JobInspection,
@@ -155,10 +169,8 @@ internal object TriggerTargetResolver {
         if (directCfg != null && !directCfg.triggerable) {
             TriggerSafetyEvaluator.enforceTriggerability(profile, directCfg, canonicalFullPath)
         }
-        val configuredJob =
-            parentMatch?.parentJob
-                ?: profile.findJobByAliasOrPath(canonicalParentPath)
-                ?: directCfg
+        val parentCfg = parentMatch?.parentJob ?: profile.findJobByAliasOrPath(canonicalParentPath)
+        val configuredJob = mergeBranchChildConfig(parentCfg, directCfg)
         val canonicalChild =
             details.name.nullIfBlank()?.let(PercentCodec::decodePreservingPlus)
                 ?: PercentCodec.decodePreservingPlus(rawChildSegment)
@@ -172,6 +184,20 @@ internal object TriggerTargetResolver {
             sourceBranch = sourceBranch,
             sourceBranchKnown = !isCr || sourceBranch != null,
             parameterDefinitions = details.parameterDefinitions,
+        )
+    }
+
+    private fun mergeBranchChildConfig(
+        parentCfg: ResolvedJobConfig?,
+        childCfg: ResolvedJobConfig?,
+    ): ResolvedJobConfig? {
+        if (parentCfg == null) return childCfg
+        if (childCfg == null) return parentCfg
+        val mergedSafety = parentCfg.safetyPolicy tightenedWith childCfg.safetyPolicy
+        return parentCfg.copy(
+            triggerable = parentCfg.triggerable && childCfg.triggerable,
+            protectedBranches = mergedSafety.protectedBranches,
+            protectedParams = mergedSafety.protectedParams,
         )
     }
 

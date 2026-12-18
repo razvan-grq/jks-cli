@@ -63,7 +63,16 @@ class RunParamsCommand : JksSubcommand(name = "params") {
                     jobDisplayName = input.jobDisplayName,
                 ).parameters
 
-            is RunRef.QueueId -> client.getQueueItem(ref.id).parameters
+            is RunRef.QueueId -> {
+                val item = client.getQueueItem(ref.id)
+                RunDiscovery.verifyQueueItemMatchesJob(
+                    item = item,
+                    jenkinsJobPath = input.jenkinsJobPath,
+                    child = input.runId.child,
+                    baseUrl = client.config.normalizedBaseUrl,
+                )
+                item.parameters
+            }
         }
 
     private fun filterParams(

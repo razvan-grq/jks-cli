@@ -31,6 +31,8 @@ curl -fsSL https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/ins
 
 Both installers verify the archive's SHA-256 against the release `checksums.txt` before installing (`~/.local/bin/jks` and `~/.local/share/jks/SKILL.md` on POSIX).
 
+> **macOS Gatekeeper note:** If macOS quarantines a manually downloaded binary from a browser, clear the quarantine attribute once with `xattr -d com.apple.quarantine ~/.local/bin/jks`.
+
 ### Windows (PowerShell, no admin required)
 
 ```powershell
@@ -41,7 +43,9 @@ irm https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.ps
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.ps1))) -All
 ```
 
-Installs `jks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jks` and adds it to your User `PATH`.
+Installs `jks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jks` and adds it to your User `PATH` (preserving `REG_EXPAND_SZ`).
+
+> **Windows prerequisite:** Native binaries compiled on Windows require the Microsoft Visual C++ Redistributable (`vc_redist.x64.exe`, preinstalled on most developer machines).
 
 ### Verify Release Provenance (Optional)
 
@@ -56,9 +60,11 @@ gh attestation verify jks-v0.3.0-macos-arm64.tar.gz --repo razvan-grq/jks-cli
 ## Quickstart
 
 ```sh
-# 1. Authenticate (prompts for API token without echoing; writes owner-only credentials)
-jks auth login -P work
+# 1. Authenticate (hidden prompt; supports file 0600/ACL, OS keychain, or dynamic token_cmd)
+jks auth login -P work                     # saves to credentials.yaml (default)
+jks auth login -P work --store keychain    # saves to macOS Keychain / Linux secret-tool / Windows DPAPI
 jks auth status
+jks auth logout -P work                    # removes stored credential from active backend
 
 # 2. List, inspect, and watch runs (auto-infers job/branch from your git repo)
 jks run list --mine
@@ -120,7 +126,7 @@ For agent workflows, copy [SKILL.md](SKILL.md) into your project or personal age
 - `:core:io` — YAML/JSON codecs (`kaml`, `kotlinx.serialization`), atomic writes, POSIX `0600` & Windows NTFS ACL security
 - `:core:config` — Profile/alias loading, alias expansion, parameter validation, and safety policy merging
 - `:jenkins` — Ktor HTTP client (`EnvProxySelector`, manual redirects, allowlist), Jenkins DTOs, archive writer, and `testFixtures`
-- `:os` — Process execution, git context inference, and origin-bound file credential store
+- `:os` — Process execution, git context inference, origin-bound file/OS-keychain/DPAPI credential stores, and `token_cmd` provider
 - `:cli` — Clikt subcommands, read-only & full entrypoints, and GraalVM Native Image target (`jks`)
 
 ---

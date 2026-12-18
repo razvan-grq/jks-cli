@@ -211,4 +211,52 @@ class CredentialBackendsTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `detects platforms, rejects malformed payloads, and handles adapter error and symlink paths`() {
+        assertEquals(KeychainPlatform.MACOS, KeychainPlatform.detect("Mac OS X"))
+        assertEquals(KeychainPlatform.MACOS, KeychainPlatform.detect("Darwin"))
+        assertEquals(KeychainPlatform.WINDOWS, KeychainPlatform.detect("Windows 11"))
+        assertEquals(KeychainPlatform.LINUX, KeychainPlatform.detect("Linux"))
+        assertEquals(KeychainPlatform.UNSUPPORTED, KeychainPlatform.detect("FreeBSD"))
+
+        // OriginBoundPayload malformed inputs
+        assertFailsWith<AuthException> { OriginBoundPayload.decodeAndVerify("work", workOrigin, "!!!not-base64!!!") }
+        assertFailsWith<AuthException> {
+            OriginBoundPayload.decodeAndVerify("work", workOrigin, Base64.getEncoder().encodeToString("not-json".toByteArray()))
+        }
+
+        val tempDir = Files.createTempDirectory("jks-kc-errors")
+        try {
+            // macOS non-44 error exits throw AuthException on read, write, and delete
+            val macErrRunner = ScriptedProcessRunner { _, _ -> ProcessResult(36, "", "keychain locked") }
+            val macStore = OsKeychainCredentialStore(tempDir, macErrRunner, platform = KeychainPlatform.MACOS)
+            assertFailsWith<AuthException> { macStore.load("work", workOrigin) }
+            assertFailsWith<AuthException> { macStore.save("work", Credential(workOrigin, "tok")) }
+            assertFailsWith<AuthException> { macStore.delete("work") }
+
+            // Linux secret-tool passes `--` and treats exit 1 WITH stderr as an error (not missing)
+            val linuxErrRunner = ScriptedProcessRunner { _, _ -> ProcessResult(1, "", "Cannot autolaunch D-Bus") }
+            val linuxStore = OsKeychainCredentialStore(tempDir, linuxErrRunner, platform = KeychainPlatform.LINUX)
+            assertFailsWith<AuthException> { linuxStore.load("work", workOrigin) }
+            assertTrue("--" in linuxErrRunner.invocations.first().command)
+            assertFailsWith<AuthException> { linuxStore.save("work", Credential(workOrigin, "tok")) }
+
+            // Windows DPAPI uses absolute powershell.exe path and surfaces encrypt/decrypt failures
+            val winErrRunner = ScriptedProcessRunner { _, _ -> ProcessResult(1, "", "DPAPI failure") }
+            val winStore = OsKeychainCredentialStore(tempDir, winErrRunner, platform = KeychainPlatform.WINDOWS, homeDir = tempDir)
+            assertFailsWith<AuthException> { winStore.save("work", Credential(workOrigin, "tok")) }
+            assertTrue(winErrRunner.invocations.first().command.first().endsWith("powershell.exe"))
+
+            // Windows DPAPI refuses symlinked blob file
+            val kcDir = Files.createDirectories(tempDir.resolve(".keychain"))
+            val target = Files.writeString(tempDir.resolve("target.txt"), "cipher")
+            val symLink = kcDir.resolve("linked.dpapi")
+            runCatching { Files.createSymbolicLink(symLink, target) }.onSuccess {
+                assertFailsWith<AuthException> { winStore.load("linked", workOrigin) }
+            }
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
 }

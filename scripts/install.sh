@@ -101,9 +101,9 @@ download() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL -H "User-Agent: jks-installer" "$url" -o "$dest"
+        curl --proto '=https' --tlsv1.2 -fsSL -H "User-Agent: jks-installer" "$url" -o "$dest"
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dest" --header="User-Agent: jks-installer" "$url"
+        wget --https-only --secure-protocol=TLSv1_2 -qO "$dest" --header="User-Agent: jks-installer" "$url"
     else
         echo "Error: either curl or wget is required" >&2
         exit 1
@@ -122,13 +122,27 @@ sha256_file() {
     fi
 }
 
+resolve_latest_tag() {
+    meta_file="$1"
+    # Prefer the non-API /releases/latest redirect (not subject to GitHub's 60 req/hr unauthenticated API limit).
+    if command -v curl >/dev/null 2>&1; then
+        effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' -H "User-Agent: jks-installer" "https://github.com/$REPO/releases/latest" || true)"
+        case "$effective_url" in
+            */releases/tag/*)
+                printf '%s' "${effective_url##*/releases/tag/}"
+                return 0
+                ;;
+        esac
+    fi
+    download "https://api.github.com/repos/$REPO/releases/latest" "$meta_file"
+    sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta_file" | head -n 1
+}
+
 resolve_tag() {
     if [ "$VERSION" = "latest" ]; then
-        meta_file="$1"
-        download "https://api.github.com/repos/$REPO/releases/latest" "$meta_file"
-        tag="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta_file" | head -n 1)"
+        tag="$(resolve_latest_tag "$1")"
         if [ -z "$tag" ]; then
-            echo "Error: could not determine latest release tag from GitHub API" >&2
+            echo "Error: could not determine latest release tag from GitHub" >&2
             exit 1
         fi
     else
@@ -150,7 +164,12 @@ resolve_tag() {
 
 TARGET="$(detect_target)"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jks-install.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+trap 'cleanup; trap - INT; kill -INT $$' INT
+trap 'cleanup; trap - TERM; kill -TERM $$' TERM
 
 TAG="$(resolve_tag "$TMP_DIR/release.json")"
 ARCHIVE="jks-${TAG}-${TARGET}.tar.gz"
@@ -160,7 +179,7 @@ echo "Downloading ${ARCHIVE} (${TAG})..."
 download "${BASE_URL}/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
 download "${BASE_URL}/checksums.txt" "${TMP_DIR}/checksums.txt"
 
-EXPECTED_HASH="$(awk -v file="$ARCHIVE" '$2 == file || $2 == "*" file {print tolower($1); exit}' "${TMP_DIR}/checksums.txt")"
+EXPECTED_HASH="$(tr -d '\r' < "${TMP_DIR}/checksums.txt" | awk -v file="$ARCHIVE" '$2 == file || $2 == "*" file {print tolower($1); exit}')"
 if [ -z "$EXPECTED_HASH" ]; then
     echo "Error: checksum entry for ${ARCHIVE} not found in checksums.txt" >&2
     exit 1

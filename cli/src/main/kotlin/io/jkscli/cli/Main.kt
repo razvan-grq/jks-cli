@@ -90,10 +90,10 @@ fun executeWithExitTrap(
         command.echoFormattedHelp(e)
         ExitCode.USAGE_OR_VALIDATION.code
     } catch (e: JksException) {
-        command.echo("Error: ${e.message}", err = true)
+        command.echo("Error: ${TerminalSanitizer.sanitizeCell(e.message)}", err = true)
         e.exitCode.code
     } catch (t: Throwable) {
-        command.echo("Error: ${t.displayMessage("unexpected error")}", err = true)
+        command.echo("Error: ${TerminalSanitizer.sanitizeCell(t.displayMessage("unexpected error"))}", err = true)
         ExitCode.RUNTIME_ERROR.code
     }
 

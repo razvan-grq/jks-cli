@@ -10,7 +10,6 @@ import io.jkscli.core.model.requireUsage
 import io.jkscli.jenkins.JenkinsClient
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 @Spec("IO-01")
@@ -93,7 +92,7 @@ class RunLogCommand : JksSubcommand(name = "log") {
             if (hasOutput && !endsWithNewline) {
                 out.write('\n'.code)
             }
-            val headerBytes = "\n=== Downstream: ${ds.ref.runId} ===\n".toByteArray(StandardCharsets.UTF_8)
+            val headerBytes = "\n=== Downstream: ${ds.ref.runId} ===\n".encodeToByteArray()
             val trimmedDs = applyTailBytes(dsConsole, tailLines)
             out.writeBytes(headerBytes)
             out.writeBytes(trimmedDs)

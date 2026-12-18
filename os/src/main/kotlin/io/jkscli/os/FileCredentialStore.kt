@@ -15,8 +15,8 @@ import io.jkscli.core.model.Spec
 import io.jkscli.core.model.UsageException
 import io.jkscli.core.text.nullIfBlank
 import kotlinx.serialization.Serializable
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
 
 @Serializable
 internal data class CredentialEntryYaml(
@@ -117,7 +117,7 @@ class FileCredentialStore(
 
         val normalized = credentialsPath.toAbsolutePath().normalize()
         val parent = normalized.parent ?: return
-        if (!Files.isDirectory(parent)) return
+        if (!parent.isDirectory()) return
 
         val result =
             try {

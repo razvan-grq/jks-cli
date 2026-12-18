@@ -25,6 +25,7 @@ import io.jkscli.os.TokenCommandCredentialStore
 import kotlinx.coroutines.delay
 import java.io.OutputStream
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 
 data class GlobalOptions(
@@ -69,9 +70,26 @@ class CliDependencies(
     val nowMillis: () -> Long = { System.currentTimeMillis() },
     val minPollIntervalMillis: Long = 5_000L,
     val rawOut: OutputStream = System.out,
-    val isStdoutTty: () -> Boolean = { System.console() != null },
+    val isStdoutTty: () -> Boolean = ::detectStdoutTty,
     val terminalWidth: () -> Int? = { null },
 )
+
+private val cachedStdoutTty: Boolean by lazy {
+    if (System.console() != null) return@lazy true
+    val osName = System.getProperty("os.name").orEmpty().lowercase()
+    if ("win" in osName) return@lazy false
+    // CLI-06: when stdin is redirected (e.g. `jks run log foo#1 < /dev/null`), System.console() is null
+    // even though stdout is still an interactive terminal; probe FD 1 directly via POSIX `test -t 1`.
+    runCatching {
+        val proc =
+            ProcessBuilder("/bin/sh", "-c", "test -t 1")
+                .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        proc.waitFor(500L, TimeUnit.MILLISECONDS) && proc.exitValue() == 0
+    }.getOrDefault(false)
+}
+
+internal fun detectStdoutTty(): Boolean = cachedStdoutTty
 
 data class ResolvedRunInput(
     val profile: ResolvedProfileConfig,

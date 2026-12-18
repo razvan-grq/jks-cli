@@ -3,8 +3,9 @@ package io.jkscli.jenkins
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.inputStream
+import kotlin.io.path.isRegularFile
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.cert.CertificateException
@@ -27,13 +28,13 @@ import javax.net.ssl.X509TrustManager
 object TlsContextFactory {
     fun buildSslContext(pemPath: Path): SSLContext {
         val normalized = pemPath.toAbsolutePath().normalize()
-        if (!Files.isRegularFile(normalized)) {
+        if (!normalized.isRegularFile()) {
             throw RuntimeJksException("TLS CA bundle not found: '$normalized'")
         }
 
         val pemCerts =
             try {
-                Files.newInputStream(normalized).use { input ->
+                normalized.inputStream().use { input ->
                     val cf = CertificateFactory.getInstance("X.509")
                     cf.generateCertificates(input).filterIsInstance<X509Certificate>()
                 }

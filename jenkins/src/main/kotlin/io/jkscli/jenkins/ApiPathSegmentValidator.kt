@@ -60,14 +60,17 @@ internal object ApiPathSegmentValidator {
     }
 
     /**
-     * API-01: checks one `/`-delimited segment raw, decoded once, and decoded twice.
+     * API-01: checks one `/`-delimited segment raw, decoded once (rejecting malformed `%` escapes),
+     * and decoded twice (leniently, so trailing malformed `%` cannot mask earlier encoded traversal).
      */
     private fun validateSegment(
         segment: String,
         rawPath: String,
     ) {
-        val decodedOnce = PercentCodec.decodePreservingPlus(segment)
-        val decodedTwice = PercentCodec.decodePreservingPlus(decodedOnce)
+        val decodedOnce =
+            PercentCodec.decodePreservingPlusOrNull(segment)
+                ?: throw UsageException("Refusing malformed percent-encoding in API path '$rawPath' (API-01)")
+        val decodedTwice = PercentCodec.decodePreservingPlusLenient(decodedOnce)
         when {
             hasDotOrBackslash(segment) || hasDotOrBackslash(decodedOnce) || hasDotOrBackslash(decodedTwice) ->
                 throw UsageException("Refusing path traversal in API path '$rawPath' (API-01)")

@@ -1,7 +1,6 @@
 package io.jkscli.core.model
 
 import io.jkscli.core.text.AsciiTables
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /**
@@ -95,19 +94,8 @@ object Slugger {
         input: String,
         hexChars: Int = 6,
     ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
-        return buildString(hexChars) {
-            var i = 0
-            while (length < hexChars && i < bytes.size) {
-                val b = bytes[i].toInt() and 0xFF
-                append(AsciiTables.HEX_LOWER[b ushr 4])
-                if (length < hexChars) {
-                    append(AsciiTables.HEX_LOWER[b and 0x0F])
-                }
-                i++
-            }
-        }
+        val bytes = MessageDigest.getInstance("SHA-256").digest(input.encodeToByteArray())
+        return bytes.toHexString().take(hexChars)
     }
 
     private fun cleanReadablePart(raw: String): String {

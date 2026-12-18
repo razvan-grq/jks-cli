@@ -18,6 +18,7 @@ jobs:
   check:
     name: Build & Test (JVM)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -61,6 +62,7 @@ jobs:
             os: windows-latest
             archive_ext: zip
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -81,6 +83,10 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Invalid release tag '$RELEASE_TAG'" >&2
+            exit 1
+          fi
           # Default `vX.Y.Z` tags ship the read-only edition; `vX.Y.Z-all` tags opt in to full trigger/api commands.
           if [[ "$RELEASE_TAG" == *-all ]]; then
             JKS_EDITION="all"
@@ -99,6 +105,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$($env:RELEASE_TAG)'"
+          }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           $ver = $env:RELEASE_TAG.TrimStart('v')
           Write-Host "Building jks.exe edition=$edition for tag=$($env:RELEASE_TAG)"
@@ -116,11 +125,12 @@ jobs:
           .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
           ACTUAL_VER=$(cli/build/native/nativeCompile/jks --version)
           echo "Release binary version: $ACTUAL_VER"
-          [[ "$ACTUAL_VER" == *"${RELEASE_TAG#v}"* ]]
+          EXPECTED_BASE="jks version ${RELEASE_TAG#v}"
           if [[ "$RELEASE_TAG" == *-all ]]; then
+            [[ "$ACTUAL_VER" == "$EXPECTED_BASE" ]]
             cli/build/native/nativeCompile/jks run start --help >/dev/null
           else
-            [[ "$ACTUAL_VER" == *"(read-only)"* ]]
+            [[ "$ACTUAL_VER" == "$EXPECTED_BASE (read-only)" ]]
             set +e
             cli/build/native/nativeCompile/jks run start >/dev/null 2>&1
             RC_START=$?
@@ -137,14 +147,18 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$($env:RELEASE_TAG)'"
+          }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           pwsh -File .github/scripts/verify-native.ps1 `
             -BinaryPath "cli\build\native\nativeCompile\jks.exe" `
             -ExpectedEdition $edition
-          $actualVer = & "cli\build\native\nativeCompile\jks.exe" --version
-          $expectedVer = $env:RELEASE_TAG.TrimStart('v')
-          if ($actualVer -notlike "*$expectedVer*") {
-            throw "Expected version '$expectedVer' in '$actualVer'"
+          $actualVer = (& "cli\build\native\nativeCompile\jks.exe" --version).Trim()
+          $ver = $env:RELEASE_TAG.TrimStart('v')
+          $expectedVer = if ($edition -eq "all") { "jks version $ver" } else { "jks version $ver (read-only)" }
+          if ($actualVer -ne $expectedVer) {
+            throw "Expected exact version '$expectedVer', got '$actualVer'"
           }
 
       - name: Package release tarball & checksum (POSIX)
@@ -162,7 +176,7 @@ jobs:
           cp LICENSE README.md SKILL.md "$STAGE/"
 
           ARCHIVE="jks-${RELEASE_TAG}-${TARGET}.tar.gz"
-          tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
 
           (
             cd dist
@@ -192,7 +206,7 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath $archivePath -Force
 
           $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $archive" | Set-Content -Path "$archivePath.sha256" -Encoding Ascii
+          [System.IO.File]::WriteAllText("$archivePath.sha256", "$hash  $archive`n", [System.Text.UTF8Encoding]::new($false))
           Get-Content "$archivePath.sha256"
 
       - name: Upload release bundle
@@ -210,6 +224,7 @@ jobs:
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -225,11 +240,18 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
-      - name: Combine checksums
+      - name: Combine checksums & verify 5 release archives
         run: |
           set -euo pipefail
           cd release-assets
-          cat *.sha256 | sort -k2 > checksums.txt
+          ARCHIVE_COUNT=$(ls -1 *.tar.gz *.zip | wc -l | tr -d ' ')
+          if [[ "$ARCHIVE_COUNT" -ne 5 ]]; then
+            echo "ERROR: Expected 5 release archives, found $ARCHIVE_COUNT" >&2
+            ls -la
+            exit 1
+          fi
+          cat *.sha256 | tr -d '\r' | LC_ALL=C sort -k2 > checksums.txt
+          sha256sum -c checksums.txt
           cat checksums.txt
 
       - name: Attest build provenance
@@ -238,6 +260,7 @@ jobs:
           subject-path: |
             release-assets/*.tar.gz
             release-assets/*.zip
+            release-assets/checksums.txt
 
       - name: Create GitHub Release
         env:

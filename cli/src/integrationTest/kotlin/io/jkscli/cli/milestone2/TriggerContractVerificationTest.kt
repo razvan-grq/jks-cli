@@ -116,10 +116,8 @@ class TriggerContractVerificationTest {
         val (rc, out, _) =
             capture(deps(home, mock), "run", "start", "service-a:feature/x", "--save", file.resolve("sub").toString(), "--json")
         val posts = mock.recordedRequests.count { it.method == "POST" }
-        assertTrue(
-            (posts == 0 && rc == 10) || (rc == 15 && "\"failure\"" in out.lowercase()),
-            "Expected pre-POST exit 10 or post-save exit 15 with true status FAILURE, got rc=$rc posts=$posts out='$out'",
-        )
+        assertEquals(0, posts, "Invalid --save root must fail before POSTing")
+        assertEquals(10, rc, "Expected pre-POST exit 10 for non-directory --save root, got out='$out'")
     }
 
     private fun prParent(originClass: String?): String {
@@ -206,6 +204,6 @@ class TriggerContractVerificationTest {
         assertEquals(13, rcMr)
         val (rcCrumb, _, _) = capture(d, "run", "start", "service-a:feature/x", "--queue-timeout", "0s")
         assertEquals(0, mock.recordedRequests.count { "evil" in it.url })
-        assertTrue(rcCrumb != 0)
+        assertEquals(15, rcCrumb)
     }
 }

@@ -1,6 +1,5 @@
 package io.jkscli.jenkins
 
-import io.jkscli.core.io.FileIo
 import io.jkscli.core.model.NodeWaitAnalysis
 import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.SavedRunSummary
@@ -18,12 +17,12 @@ internal object ArchivePayloadBuilder {
         target: ArchiveTarget,
         consoleFile: Path,
     ): NodeWaitAnalysis =
-        NodeWaitResolver.resolveFromConsoleText(
+        NodeWaitResolver.resolveFromConsoleFile(
             queries = queries,
             jenkinsJobPath = target.jenkinsJobPath,
             child = target.child,
             buildNumber = target.buildNumber,
-            rawConsoleText = FileIo.readUtf8(consoleFile),
+            consoleFile = consoleFile,
         )
 
     fun buildSummary(

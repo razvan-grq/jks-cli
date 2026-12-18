@@ -2,7 +2,6 @@ package io.jkscli.core.text
 
 import io.jkscli.core.model.Spec
 import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 
 /**
  * Single-pass, table-driven UTF-8 percent encoding & decoding utilities (`NAMING-02`, `API-01`).
@@ -18,7 +17,24 @@ object PercentCodec {
      * If [raw] contains no `%` or contains a malformed escape sequence, returns [raw] unchanged
      * (matching safe-decode semantics).
      */
-    fun decodePreservingPlus(raw: String): String {
+    fun decodePreservingPlus(raw: String): String = decodePreservingPlusOrNull(raw) ?: raw
+
+    /**
+     * Strict variant of [decodePreservingPlus] returning `null` if [raw] contains any malformed `%`
+     * escape sequence (truncated `%` or non-hex digits).
+     */
+    fun decodePreservingPlusOrNull(raw: String): String? = decodeCore(raw, strict = true)
+
+    /**
+     * Security-inspection variant that decodes every valid `%XX` sequence in [raw] and preserves
+     * malformed `%` literally, preventing trailing `%ZZ` from masking earlier encoded traversal bytes.
+     */
+    fun decodePreservingPlusLenient(raw: String): String = decodeCore(raw, strict = false) ?: raw
+
+    private fun decodeCore(
+        raw: String,
+        strict: Boolean,
+    ): String? {
         val firstPercent = raw.indexOf('%')
         if (firstPercent == -1) return raw
 
@@ -28,26 +44,47 @@ object PercentCodec {
         }
         var i = firstPercent
         while (i < raw.length) {
-            val ch = raw[i]
-            when {
-                ch == '%' -> {
-                    val decoded = decodePercentByteAt(raw, i)
-                    if (decoded < 0) return raw
-                    bytes.write(decoded)
-                    i += 3
-                }
-                ch.code < 0x80 -> {
-                    bytes.write(ch.code)
-                    i++
-                }
-                else -> {
-                    val end = scanNonAsciiRun(raw, i)
-                    appendUtf8Slice(bytes, raw, i, end)
-                    i = end
-                }
+            val next = decodeStep(raw, i, bytes, strict) ?: return null
+            i = next
+        }
+        return bytes.toString(Charsets.UTF_8)
+    }
+
+    private fun decodeStep(
+        raw: String,
+        index: Int,
+        bytes: ByteArrayOutputStream,
+        strict: Boolean,
+    ): Int? {
+        val ch = raw[index]
+        return when {
+            ch == '%' -> decodePercentStep(raw, index, bytes, strict)
+            ch.code < 0x80 -> {
+                bytes.write(ch.code)
+                index + 1
+            }
+            else -> {
+                val end = scanNonAsciiRun(raw, index)
+                appendUtf8Slice(bytes, raw, index, end)
+                end
             }
         }
-        return bytes.toString(StandardCharsets.UTF_8)
+    }
+
+    private fun decodePercentStep(
+        raw: String,
+        index: Int,
+        bytes: ByteArrayOutputStream,
+        strict: Boolean,
+    ): Int? {
+        val decoded = decodePercentByteAt(raw, index)
+        if (decoded >= 0) {
+            bytes.write(decoded)
+            return index + 3
+        }
+        if (strict) return null
+        bytes.write('%'.code)
+        return index + 1
     }
 
     private fun decodePercentByteAt(
@@ -81,7 +118,7 @@ object PercentCodec {
 
         val sb = StringBuilder(segment.length + 12)
         sb.append(segment, 0, firstUnsafe)
-        val tailBytes = segment.substring(firstUnsafe).toByteArray(StandardCharsets.UTF_8)
+        val tailBytes = segment.encodeToByteArray(startIndex = firstUnsafe)
         for (b in tailBytes) {
             val unsigned = b.toInt() and 0xFF
             if (unsigned < 128 && AsciiTables.URL_PATH_SAFE[unsigned]) {
@@ -146,7 +183,7 @@ object PercentCodec {
         start: Int,
         end: Int,
     ) {
-        val bytes = source.substring(start, end).toByteArray(StandardCharsets.UTF_8)
+        val bytes = source.encodeToByteArray(startIndex = start, endIndex = end)
         out.write(bytes, 0, bytes.size)
     }
 }

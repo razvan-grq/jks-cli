@@ -14,7 +14,6 @@ import io.ktor.client.engine.java.Java
 import io.ktor.http.HttpStatusCode
 import java.net.URI
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.time.Duration
 
 internal data class RedirectPolicy(
@@ -72,8 +71,8 @@ internal object JenkinsHttpSecurity {
         if (queryParams.isEmpty()) return base
         val encodedQuery =
             queryParams.entries.joinToString("&") { (k, v) ->
-                val ek = URLEncoder.encode(k, StandardCharsets.UTF_8)
-                if (v.isEmpty()) ek else "$ek=${URLEncoder.encode(v, StandardCharsets.UTF_8)}"
+                val ek = URLEncoder.encode(k, Charsets.UTF_8)
+                if (v.isEmpty()) ek else "$ek=${URLEncoder.encode(v, Charsets.UTF_8)}"
             }
         return "$base?$encodedQuery"
     }
