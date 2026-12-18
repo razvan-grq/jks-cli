@@ -60,6 +60,24 @@ class WindowsAclSecurityTest {
     }
 
     @Test
+    fun `permits current Windows user when elevated admin ownership defaults to BUILTIN Administrators`() {
+        val entries =
+            listOf(
+                allowEntry("""RUNNER-VM\runneradmin""", AclEntryPermission.READ_DATA, AclEntryPermission.WRITE_DATA),
+                allowEntry("""\Everyone""", AclEntryPermission.READ_DATA),
+                allowEntry("""RUNNER-VM\otheruser""", AclEntryPermission.READ_DATA),
+            )
+        assertEquals(
+            listOf("""\Everyone""", """RUNNER-VM\otheruser"""),
+            WindowsAclSecurity.findDisallowedAllowPrincipals(
+                ownerName = """BUILTIN\Administrators""",
+                entries = entries,
+                currentUserName = "runneradmin",
+            ),
+        )
+    }
+
+    @Test
     fun `handles case-insensitive owner matching and live NTFS enforcement when running on Windows`() {
         val entries = listOf(allowEntry("corp\\JDOE"))
         assertTrue(WindowsAclSecurity.findDisallowedAllowPrincipals("CORP\\jdoe", entries).isEmpty())

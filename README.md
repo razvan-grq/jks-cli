@@ -1,51 +1,155 @@
 # jks (`jkscli`)
 
-A standalone, open-source command-line client for Jenkins — designed with `gh`/`glab` ergonomics for developers and AI agent sessions.
+A standalone, fast, native command-line client for Jenkins — built with `gh`/`glab` ergonomics for developers and AI agent sessions.
 
-See [spec/INDEX.md](spec/INDEX.md) for the multi-axis specification catalog and [spike/stack-gates.md](spike/stack-gates.md) for the Phase 0 GraalVM/TLS verification results.
+- **No JVM required for end users:** ships as a single GraalVM native binary (~10 ms warm startup) for macOS (`arm64`, `x86_64`), Linux (`amd64`, `arm64`), and Windows (`x86_64`).
+- **Safe by default for AI agents:** default releases (`vX.Y.Z`) are **compile-time read-only** (`run start` and `api` are omitted completely). Full editions with triggering, aliases, and safety guards ship as `vX.Y.Z-all`.
+- **Byte-exact & scriptable:** raw byte streaming for logs/artifacts, deterministic exit codes (`CLI-01`), structured `--json` (`schema_version: 1`), and a companion [SKILL.md](SKILL.md) for AI coding agents.
 
-> **Release status (`0.1.x`):** Read, Watch, Save (`auth`, `profile`, `completion`, `api`, `run list/view/watch/log/params/artifacts/download/save`) is implemented and verified on macOS arm64 + Linux amd64 native binaries and live Jenkins `2.580.3` LTS. Triggering, aliases, safety guards, and MR/PR support (`COMMANDS-02`, `TRIGGER-01`..`TRIGGER-08`) target `0.2.0`.
+---
 
-## Repository layout
+## Editions: Read-Only Default vs `-all`
+
+| Edition | Release Tag | Included Commands | Intended Audience |
+|---|---|---|---|
+| **Read-Only** *(default)* | `v0.3.0` | `auth`, `profile`, `completion`, `job`, `alias`, `run list/view/watch/log/params/artifacts/download/save` | AI coding agents, CI observers, shared read-only setups |
+| **Full (`-all`)** | `v0.3.0-all` | Everything above **plus** `run start` (guarded trigger) and `api` (read-only allowlisted GET) | Developers triggering & inspecting builds from their laptop |
+
+---
+
+## Install
+
+### macOS & Linux
+
+```sh
+# Read-only default (latest)
+curl -fsSL https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.sh | sh
+
+# Full edition (-all)
+curl -fsSL https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.sh | sh -s -- --all
+```
+
+Both installers verify the archive's SHA-256 against the release `checksums.txt` before installing (`~/.local/bin/jks` and `~/.local/share/jks/SKILL.md` on POSIX).
+
+### Windows (PowerShell, no admin required)
+
+```powershell
+# Read-only default (latest)
+irm https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.ps1 | iex
+
+# Full edition (-all)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.ps1))) -All
+```
+
+Installs `jks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jks` and adds it to your User `PATH`.
+
+### Verify Release Provenance (Optional)
+
+Release archives are published with GitHub SLSA build provenance attestations:
+
+```sh
+gh attestation verify jks-v0.3.0-macos-arm64.tar.gz --repo razvan-grq/jks-cli
+```
+
+---
+
+## Quickstart
+
+```sh
+# 1. Authenticate (prompts for API token without echoing; writes owner-only credentials)
+jks auth login -P work
+jks auth status
+
+# 2. List, inspect, and watch runs (auto-infers job/branch from your git repo)
+jks run list --mine
+jks run view service-a#14
+jks run watch --save ./runs/latest
+jks run log service-a#14 --tail 200
+
+# 3. Inspect jobs, parameters, and aliases
+jks job list
+jks job params service-a
+jks alias list
+
+# 4. Trigger a build with safety guards (-all edition only)
+jks run start --alias smoke --dry-run
+jks run start --alias smoke --watch
+```
+
+### Shell Completion
+
+```sh
+# zsh
+eval "$(jks completion zsh)"
+
+# bash
+eval "$(jks completion bash)"
+
+# fish
+jks completion fish | source
+```
+
+```powershell
+# PowerShell ($PROFILE)
+jks completion powershell | Out-String | Invoke-Expression
+```
+
+---
+
+## Running Safely With AI Agents
+
+A read-only CLI binary removes mutating subcommands, **and** pairing it with a dedicated read-only Jenkins account enforces the permission boundary on the Jenkins server itself (so even direct `curl` calls using the stored API token cannot trigger deploys or read secrets).
+
+Recommended minimal Jenkins Role-Based Authorization (`role-strategy`) setup for an agent user:
+- **Global Role:** `Overall/Read` only (do **not** grant `Overall/SystemRead`, `Credentials/*`, or `Overall/Administer`).
+- **Item Role (scoped regex to your team's folders/jobs):** `Job/Read` (plus `View/Read` if desired). Do **not** grant `Job/Build`, `Job/Cancel`, `Job/Configure`, `Job/Workspace`, or `Job/ExtendedRead`.
+
+For agent workflows, copy [SKILL.md](SKILL.md) into your project or personal agent skills directory.
+
+---
+
+## Architecture & Specifications
+
+- **Specifications:** [spec/INDEX.md](spec/INDEX.md) — multi-axis spec catalog (`AUTH`, `CONFIG`, `NAMING`, `COMMANDS`, `IO`, `API`, `TRIGGER`, `CLI`, `RELEASE`) and [spec/TRACEABILITY.md](spec/TRACEABILITY.md).
+- **Empirical Spikes:** [spike/stack-gates.md](spike/stack-gates.md) (GraalVM CE 25 & TLS) and [spike/jenkins-api.md](spike/jenkins-api.md) (live Jenkins LTS verification).
+
+### Modules
 
 - `build-logic/` — Gradle convention plugins (`jks.kotlin`, `jks.library`, `jks.serialization`, `jks.native`)
-- `:core:model` — Pure Kotlin domain models, parsers, exit codes, and interfaces
-- `:core:io` — YAML/JSON codecs (`kaml`, `kotlinx.serialization`) and atomic/safe file I/O (`okio`)
-- `:core:config` — Profile/alias loading, alias expansion, parameter validation, and safety rules
-- `:jenkins` — Ktor HTTP client, TLS/redirect handling, Jenkins DTOs, archive writer, and `testFixtures`
-- `:os` — Process execution, git context inference, and credential stores
-- `:cli` — Clikt CLI entrypoint and GraalVM Native Image target (`jks`)
+- `:core:model` — Pure Kotlin domain models, parsers, exit codes, and ports
+- `:core:io` — YAML/JSON codecs (`kaml`, `kotlinx.serialization`), atomic writes, POSIX `0600` & Windows NTFS ACL security
+- `:core:config` — Profile/alias loading, alias expansion, parameter validation, and safety policy merging
+- `:jenkins` — Ktor HTTP client (`EnvProxySelector`, manual redirects, allowlist), Jenkins DTOs, archive writer, and `testFixtures`
+- `:os` — Process execution, git context inference, and origin-bound file credential store
+- `:cli` — Clikt subcommands, read-only & full entrypoints, and GraalVM Native Image target (`jks`)
 
-## Local development
+---
 
-```bash
-# Build and run tests across all modules
+## Local Development
+
+```sh
+# Full JVM build, unit & integration tests, and Detekt
 ./gradlew check
 
-# Run aggregated test and coverage reports
+# Aggregated test and JaCoCo coverage reports
 ./gradlew testAggregateTestReport testCodeCoverageReport
+
+# Spec traceability check
+python3 .github/scripts/spec-traceability.py --check
 
 # Run the CLI on the JVM
 ./gradlew :cli:run --args="--version"
 
-# Optional Develocity Build Scan
-./gradlew check --scan
-```
-
-### Building the native binary (`jks`)
-
-Releases ship standalone GraalVM native binaries (no Java runtime required by end users).
-
-```bash
+# Build the standalone native binary (default: full; pass -PjksEdition=readonly for read-only)
 ./gradlew :cli:nativeCompile
-./cli/build/native/nativeCompile/jks --version
+.github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
 ```
 
 > **macOS GraalVM note (`gradle/gradle#28583`):** Gradle's Foojay tarball unpacker can flatten GraalVM's internal `bin/native-image` symlink into a 0-byte file on macOS.
 > - **Recommended locally:** install GraalVM CE 25 via SDKMAN (`sdk install java 25.0.2-graalce` or latest patched 25 CE) or Homebrew/tarball so Gradle detects it directly.
 > - **In GitHub Actions:** use `graalvm/setup-graalvm`.
 > - **If Foojay already unpacked it into `~/.gradle/jdks/`:** repair the symlink once:
->   ```bash
+>   ```sh
 >   ln -sf ../lib/svm/bin/native-image <graalvm-home>/bin/native-image
 >   ```
 

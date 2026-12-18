@@ -25,18 +25,34 @@ internal value class WindowsPrincipal(val raw: String) {
     private val hasDomainPrefix: Boolean
         get() = '\\' in raw
 
-    fun matchesOwner(owner: WindowsPrincipal): Boolean {
-        if (raw.equals(owner.raw, ignoreCase = true)) return true
-        // Handle domain-prefixed vs unqualified owner comparisons (e.g. `HOST\user` vs `user`).
-        return owner.accountName.isNotEmpty() &&
-            hasDomainPrefix != owner.hasDomainPrefix &&
-            accountName.equals(owner.accountName, ignoreCase = true)
+    val isBuiltInAdministrators: Boolean
+        get() = normalized in ADMINISTRATOR_PRINCIPALS
+
+    fun matchesIdentity(other: WindowsPrincipal): Boolean {
+        if (raw.equals(other.raw, ignoreCase = true)) return true
+        // Handle domain-prefixed vs unqualified comparisons (e.g. `HOST\user` vs `user`).
+        return other.accountName.isNotEmpty() &&
+            hasDomainPrefix != other.hasDomainPrefix &&
+            accountName.equals(other.accountName, ignoreCase = true)
     }
 
     fun isPermittedAlongside(
         owner: WindowsPrincipal,
+        currentUser: WindowsPrincipal?,
         allowedSystemPrincipals: Set<String>,
-    ): Boolean = matchesOwner(owner) || normalized in allowedSystemPrincipals
+    ): Boolean {
+        if (matchesIdentity(owner) || normalized in allowedSystemPrincipals) return true
+        // Elevated Windows sessions assign new files to `BUILTIN\Administrators`; still allow the current OS user.
+        return owner.isBuiltInAdministrators && currentUser != null && matchesIdentity(currentUser)
+    }
+
+    companion object {
+        private val ADMINISTRATOR_PRINCIPALS: Set<String> =
+            setOf(
+                """BUILTIN\ADMINISTRATORS""",
+                "ADMINISTRATORS",
+            )
+    }
 }
 
 private data class WindowsAclSnapshot(
@@ -96,7 +112,7 @@ object WindowsAclSecurity {
             val principals = disallowed.joinToString(", ")
             throw AuthException(
                 """Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). """ +
-                    """Run: icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)".""",
+                    """Run: icacls "$path" /reset && icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)".""",
             )
         }
     }
@@ -104,11 +120,13 @@ object WindowsAclSecurity {
     internal fun findDisallowedAllowPrincipals(
         ownerName: String,
         entries: List<AclEntry>,
+        currentUserName: String? = System.getProperty("user.name"),
     ): List<String> {
         val owner = WindowsPrincipal(ownerName)
+        val currentUser = currentUserName?.trim()?.takeIf { it.isNotEmpty() }?.let(::WindowsPrincipal)
         return entries
             .mapNotNull { it.allowedPrincipalOrNull() }
-            .filterNot { it.isPermittedAlongside(owner, ALLOWED_SYSTEM_PRINCIPALS) }
+            .filterNot { it.isPermittedAlongside(owner, currentUser, ALLOWED_SYSTEM_PRINCIPALS) }
             .map { it.raw }
             .distinct()
     }

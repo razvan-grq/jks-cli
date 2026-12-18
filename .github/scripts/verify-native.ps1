@@ -176,8 +176,9 @@ try:
     if res_loose.returncode != 11:
         raise AssertionError(f"Expected exit 11 for Everyone:R ACL, got {res_loose.returncode}: {res_loose.stderr}")
 
-    # 2. Tighten ACL to owner-only
+    # 2. Reset explicit ACEs (removes Everyone:R) and tighten ACL to current user only
     user = os.environ["USERNAME"]
+    subprocess.check_call(["icacls", creds_path, "/reset"], stdout=subprocess.DEVNULL)
     subprocess.check_call(["icacls", creds_path, "/inheritance:r", "/grant:r", f"{user}:(R,W)"], stdout=subprocess.DEVNULL)
 
     # 3. Untrusted CA must fail with exit 15
