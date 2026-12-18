@@ -300,20 +300,14 @@ object TimestampWaitParser {
         s: String,
         start: Int,
     ): Pair<Instant, Int>? {
-        // Minimum length: `YYYY-MM-DDTHH:MM:SSZ` = 20 chars
-        if (start + 20 > s.length) return null
-        if (s[start + 4] != '-' || s[start + 7] != '-' || s[start + 10] != 'T' ||
-            s[start + 13] != ':' || s[start + 16] != ':'
-        ) {
-            return null
-        }
+        if (!hasIsoDateTimeSeparators(s, start)) return null
         val year = parseDigits(s, start, 4)
         val month = parseDigits(s, start + 5, 2)
         val day = parseDigits(s, start + 8, 2)
         val hour = parseDigits(s, start + 11, 2)
         val minute = parseDigits(s, start + 14, 2)
         val second = parseDigits(s, start + 17, 2)
-        if (year < 0 || month < 0 || day < 0 || hour < 0 || minute < 0 || second < 0) return null
+        if ((year or month or day or hour or minute or second) < 0) return null
 
         val frac = parseFractionalNanos(s, start + 19) ?: return null
         val offset = parseZoneOffsetSeconds(s, frac.second) ?: return null
@@ -327,6 +321,17 @@ object TimestampWaitParser {
                 return null
             }
         return instant to offset.second
+    }
+
+    private fun hasIsoDateTimeSeparators(
+        s: String,
+        start: Int,
+    ): Boolean {
+        // Minimum length: `YYYY-MM-DDTHH:MM:SSZ` = 20 chars
+        if (start + 20 > s.length) return false
+        val dateSepsOk = s[start + 4] == '-' && s[start + 7] == '-' && s[start + 10] == 'T'
+        val timeSepsOk = s[start + 13] == ':' && s[start + 16] == ':'
+        return dateSepsOk && timeSepsOk
     }
 
     private fun parseFractionalNanos(

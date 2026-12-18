@@ -7,6 +7,7 @@ plugins {
     `jvm-test-suite`
     jacoco
     id("org.jetbrains.kotlin.jvm")
+    id("dev.detekt")
 }
 
 group = "io.jkscli"
@@ -17,6 +18,18 @@ val jdkVersion = libs.findVersion("jdk").get().requiredVersion.toInt()
 
 kotlin {
     jvmToolchain(jdkVersion)
+    compilerOptions {
+        extraWarnings = true
+    }
+}
+
+@Suppress("UnstableApiUsage")
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    config.setFrom(isolated.rootProject.projectDirectory.file("config/detekt/detekt.yml"))
+    parallel = true
+    ignoreFailures = true
 }
 
 @Suppress("UnstableApiUsage")

@@ -1,0 +1,16 @@
+version: "1.0"
+linter: jetbrains/qodana-jvm-community:latest
+
+profile:
+  name: qodana.recommended
+
+# Report-only for now; add failThreshold once quality-gate metrics are defined.
+
+exclude:
+  - name: All
+    paths:
+      - build
+      - .gradle
+      - spike
+      - cross-agent
+      - memory

@@ -252,26 +252,35 @@ object TriggerSafetyEvaluator {
     ) {
         val defsByName = request.parameterDefinitions.associateBy { it.name }
         for ((paramName, safeValues) in protectedParams) {
-            if (paramName !in effectiveParams && paramName !in defsByName) {
-                continue
-            }
-            val isPassword = paramName in passwordParamNames
-            if (paramName !in effectiveParams && paramName !in request.requestedParams) {
-                // TRIGGER-06: Jenkins masks password defaults and omits non-scalar defaults (e.g. RunParameterDefinition);
-                // fail closed instead of coercing an unknown server-side default to "".
-                val kindLabel = if (isPassword) "protected password parameter" else "protected parameter"
-                violations.add(
-                    "$kindLabel '$paramName' has an unverifiable server-side default",
-                )
-                continue
-            }
-            val effectiveVal = effectiveParams[paramName] ?: ""
-            if (effectiveVal !in safeValues) {
-                val displayVal = if (isPassword) REDACTED_VALUE else effectiveVal
-                val allowed = safeValues.sorted().joinToString(", ") { "'$it'" }.ifEmpty { "(none)" }
-                violations.add("parameter '$paramName'='$displayVal' is outside safe_values [$allowed]")
-            }
+            if (paramName !in effectiveParams && paramName !in defsByName) continue
+            evaluateProtectedParam(
+                paramName = paramName,
+                safeValues = safeValues,
+                isPassword = paramName in passwordParamNames,
+                effectiveParams = effectiveParams,
+                requestedParams = request.requestedParams,
+            )?.let(violations::add)
         }
+    }
+
+    private fun evaluateProtectedParam(
+        paramName: String,
+        safeValues: Set<String>,
+        isPassword: Boolean,
+        effectiveParams: Map<String, String>,
+        requestedParams: Map<String, String>,
+    ): String? {
+        if (paramName !in effectiveParams && paramName !in requestedParams) {
+            // TRIGGER-06: Jenkins masks password defaults and omits non-scalar defaults (e.g. RunParameterDefinition);
+            // fail closed instead of coercing an unknown server-side default to "".
+            val kindLabel = if (isPassword) "protected password parameter" else "protected parameter"
+            return "$kindLabel '$paramName' has an unverifiable server-side default"
+        }
+        val effectiveVal = effectiveParams[paramName] ?: ""
+        if (effectiveVal in safeValues) return null
+        val displayVal = if (isPassword) REDACTED_VALUE else effectiveVal
+        val allowed = safeValues.sorted().joinToString(", ") { "'$it'" }.ifEmpty { "(none)" }
+        return "parameter '$paramName'='$displayVal' is outside safe_values [$allowed]"
     }
 
     private fun enforceProtectedOverride(

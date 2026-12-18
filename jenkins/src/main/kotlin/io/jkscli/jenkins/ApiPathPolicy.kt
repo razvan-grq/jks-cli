@@ -27,6 +27,7 @@ import io.jkscli.core.text.PercentCodec
  */
 @Spec("API-01", "API-02", "AUTH-03")
 object ApiPathPolicy {
+    private const val ARTIFACT_SEGMENT = "artifact"
     private val BUILD_PERMALINKS =
         setOf(
             "lastBuild",
@@ -269,8 +270,8 @@ object ApiPathPolicy {
                 isApiFormat(rest[0], rest[1]) ||
                     (rest[0] == "wfapi" && (rest[1] == "describe" || rest[1] == "artifacts")) ||
                     (rest[0] == "logText" && (rest[1] == "progressiveText" || rest[1] == "progressiveHtml")) ||
-                    rest[0] == "artifact"
-            3 -> (rest[0] == "testReport" && isApiFormat(rest[1], rest[2])) || rest[0] == "artifact"
+                    rest[0] == ARTIFACT_SEGMENT
+            3 -> (rest[0] == "testReport" && isApiFormat(rest[1], rest[2])) || rest[0] == ARTIFACT_SEGMENT
             5 ->
                 (
                     rest[0] == "execution" &&
@@ -278,8 +279,8 @@ object ApiPathPolicy {
                         AsciiTables.isAsciiDigits(rest[2]) &&
                         rest[3] == "wfapi" &&
                         (rest[4] == "describe" || rest[4] == "log")
-                ) || rest[0] == "artifact"
-            else -> rest.size >= 2 && rest[0] == "artifact"
+                ) || rest[0] == ARTIFACT_SEGMENT
+            else -> rest.size >= 2 && rest[0] == ARTIFACT_SEGMENT
         }
 
     private fun enforceConfiguredJobScope(

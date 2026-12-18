@@ -182,39 +182,75 @@ class RunStartCommand : JksSubcommand(name = "start") {
         }
 
         // TRIGGER-06 / TRIGGER-07: POST strictly to Jenkins' canonical path and child name, never the raw typed string.
-        val triggerResult =
-            try {
-                client.triggerBuild(
-                    jenkinsJobPath = targetJob.jenkinsPath,
-                    child = resolvedTarget.child,
-                    params = evaluation.effectiveParams,
-                    hasParameterDefinitions = evaluation.useBuildWithParameters,
-                )
-            } catch (e: TriggerAcceptedLocationException) {
-                handleAcceptedTriggerLocationError(
-                    ctx = ctx,
-                    profile = profile,
-                    targetJob = targetJob,
-                    resolvedTarget = resolvedTarget,
-                    evaluation = evaluation,
-                    redactedParams = redactedParams,
-                    error = e,
-                )
-            }
+        val triggerResult = executeTriggerPost(ctx, client, profile, targetJob, resolvedTarget, evaluation, redactedParams)
+        awaitAndFinishTrigger(
+            ctx = ctx,
+            client = client,
+            profile = profile,
+            targetJob = targetJob,
+            resolvedTarget = resolvedTarget,
+            evaluation = evaluation,
+            redactedParams = redactedParams,
+            queueId = triggerResult.queueId,
+            queueTimeoutMs = queueTimeoutMs,
+            shouldWatch = shouldWatch,
+            watchIntervalMs = watchIntervalMs,
+            watchDeadlineMs = watchDeadlineMs,
+        )
+    }
 
+    private suspend fun executeTriggerPost(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        targetJob: ResolvedJobTarget,
+        resolvedTarget: ResolvedTriggerTarget,
+        evaluation: TriggerEvaluationResult,
+        redactedParams: Map<String, String>,
+    ): io.jkscli.core.model.TriggerResult =
+        try {
+            client.triggerBuild(
+                jenkinsJobPath = targetJob.jenkinsPath,
+                child = resolvedTarget.child,
+                params = evaluation.effectiveParams,
+                hasParameterDefinitions = evaluation.useBuildWithParameters,
+            )
+        } catch (e: TriggerAcceptedLocationException) {
+            handleAcceptedTriggerLocationError(
+                ctx = ctx,
+                profile = profile,
+                targetJob = targetJob,
+                resolvedTarget = resolvedTarget,
+                evaluation = evaluation,
+                redactedParams = redactedParams,
+                error = e,
+            )
+        }
+
+    private suspend fun awaitAndFinishTrigger(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        targetJob: ResolvedJobTarget,
+        resolvedTarget: ResolvedTriggerTarget,
+        evaluation: TriggerEvaluationResult,
+        redactedParams: Map<String, String>,
+        queueId: Long,
+        queueTimeoutMs: Long,
+        shouldWatch: Boolean,
+        watchIntervalMs: Long,
+        watchDeadlineMs: Long?,
+    ) {
         val watched =
             WatchedTarget(
                 jenkinsJobPath = targetJob.jenkinsPath,
                 jobDisplayName = targetJob.displayName,
                 child = resolvedTarget.child,
-                currentRef = RunRef.QueueId(triggerResult.queueId),
+                currentRef = RunRef.QueueId(queueId),
             )
         // TRIGGER-05: emit canonical `#q<id>` to stderr immediately after acceptance, BEFORE any wait/poll,
         // so SIGINT/SIGTERM/tool-timeout never loses the triggered run identifier in any output mode.
-        echo(
-            "Triggered ${TerminalSanitizer.sanitizeCell(watched.canonicalRunId())} (queue_id=${triggerResult.queueId})",
-            err = true,
-        )
+        echo("Triggered ${TerminalSanitizer.sanitizeCell(watched.canonicalRunId())} (queue_id=$queueId)", err = true)
         val poller =
             RunPoller(
                 ctx = ctx,
@@ -229,7 +265,7 @@ class RunStartCommand : JksSubcommand(name = "start") {
             val handoff =
                 poller.waitForQueueHandoff(
                     target = watched,
-                    queueId = triggerResult.queueId,
+                    queueId = queueId,
                     queueTimeoutMillis = queueTimeoutMs,
                     maxDeadlineMillis = if (shouldWatch) watchDeadlineMs else null,
                 )
@@ -240,7 +276,7 @@ class RunStartCommand : JksSubcommand(name = "start") {
                 resolvedTarget = resolvedTarget,
                 evaluation = evaluation,
                 redactedParams = redactedParams,
-                queueId = triggerResult.queueId,
+                queueId = queueId,
                 watched = watched,
                 poller = poller,
                 handoff = handoff,
@@ -258,7 +294,7 @@ class RunStartCommand : JksSubcommand(name = "start") {
                 resolvedTarget = resolvedTarget,
                 evaluation = evaluation,
                 redactedParams = redactedParams,
-                queueId = triggerResult.queueId,
+                queueId = queueId,
                 watched = watched,
                 error = t,
             )
@@ -565,19 +601,15 @@ class RunStartCommand : JksSubcommand(name = "start") {
             renderStartOutcome(
                 ctx = ctx,
                 payload =
-                    RunStartJson(
-                        profile = profile.name,
-                        url = profile.url,
-                        job = targetJob.displayName,
-                        jenkinsPath = targetJob.jenkinsPath,
-                        child = resolvedTarget.child,
-                        changeRequest = resolvedTarget.isChangeRequest,
-                        sourceBranch = resolvedTarget.sourceBranch,
+                    buildStartPayload(
+                        profile = profile,
+                        targetJob = targetJob,
+                        resolvedTarget = resolvedTarget,
+                        evaluation = evaluation,
+                        redactedParams = redactedParams,
                         runId = cancelledId,
                         queueId = queueId,
                         status = RunStatus.ABORTED,
-                        parameters = redactedParams,
-                        warnings = evaluation.warnings,
                     ),
             )
             throw ProgramResult(ExitCode.QUEUE_CANCELLED.code)
@@ -591,20 +623,16 @@ class RunStartCommand : JksSubcommand(name = "start") {
             renderStartOutcome(
                 ctx = ctx,
                 payload =
-                    RunStartJson(
-                        profile = profile.name,
-                        url = profile.url,
-                        job = targetJob.displayName,
-                        jenkinsPath = targetJob.jenkinsPath,
-                        child = resolvedTarget.child,
-                        changeRequest = resolvedTarget.isChangeRequest,
-                        sourceBranch = resolvedTarget.sourceBranch,
+                    buildStartPayload(
+                        profile = profile,
+                        targetJob = targetJob,
+                        resolvedTarget = resolvedTarget,
+                        evaluation = evaluation,
+                        redactedParams = redactedParams,
                         runId = runId,
                         queueId = queueId,
                         number = assignedNum,
                         status = initialStatus,
-                        parameters = redactedParams,
-                        warnings = evaluation.warnings,
                     ),
             )
             return
@@ -625,20 +653,16 @@ class RunStartCommand : JksSubcommand(name = "start") {
         val entry = watchOutcome.results.firstOrNull()
         if (ctx.global.json) {
             val payload =
-                RunStartJson(
-                    profile = profile.name,
-                    url = profile.url,
-                    job = targetJob.displayName,
-                    jenkinsPath = targetJob.jenkinsPath,
-                    child = resolvedTarget.child,
-                    changeRequest = resolvedTarget.isChangeRequest,
-                    sourceBranch = resolvedTarget.sourceBranch,
+                buildStartPayload(
+                    profile = profile,
+                    targetJob = targetJob,
+                    resolvedTarget = resolvedTarget,
+                    evaluation = evaluation,
+                    redactedParams = redactedParams,
                     runId = entry?.runId ?: runId,
                     queueId = queueId,
                     number = (watched.currentRef as? RunRef.BuildNumber)?.number ?: assignedNum,
                     status = entry?.status ?: initialStatus,
-                    parameters = redactedParams,
-                    warnings = evaluation.warnings,
                     watchResult = entry,
                 )
             echoMachine(JsonCodec.encode(RunStartJson.serializer(), payload))
@@ -647,6 +671,35 @@ class RunStartCommand : JksSubcommand(name = "start") {
             throw ProgramResult(watchOutcome.exitCode)
         }
     }
+
+    private fun buildStartPayload(
+        profile: ResolvedProfileConfig,
+        targetJob: ResolvedJobTarget,
+        resolvedTarget: ResolvedTriggerTarget,
+        evaluation: TriggerEvaluationResult,
+        redactedParams: Map<String, String>,
+        runId: String,
+        queueId: Long,
+        number: Int? = null,
+        status: RunStatus,
+        watchResult: WatchResultEntryJson? = null,
+    ): RunStartJson =
+        RunStartJson(
+            profile = profile.name,
+            url = profile.url,
+            job = targetJob.displayName,
+            jenkinsPath = targetJob.jenkinsPath,
+            child = resolvedTarget.child,
+            changeRequest = resolvedTarget.isChangeRequest,
+            sourceBranch = resolvedTarget.sourceBranch,
+            runId = runId,
+            queueId = queueId,
+            number = number,
+            status = status,
+            parameters = redactedParams,
+            warnings = evaluation.warnings,
+            watchResult = watchResult,
+        )
 
     private fun renderDryRun(
         ctx: CliContext,

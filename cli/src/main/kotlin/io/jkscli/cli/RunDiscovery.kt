@@ -197,41 +197,15 @@ internal object RunDiscovery {
             if (path == jenkinsJobPath) jobDisplayName else profile.aliasForJobPath(path)
         }
         if (branch == null) {
-            val tree =
-                fetchTreeOrNull(
-                    client = client,
-                    jenkinsPath = jenkinsJobPath,
-                    buildsPerJob = limit,
-                    profile = profile,
-                    jobAliasResolver = aliasResolver,
-                    allowNotFound = allowNotFound,
-                )
+            val tree = fetchTreeOrNull(client, jenkinsJobPath, limit, profile, aliasResolver, allowNotFound)
             val all = if (tree != null) tree.builds + tree.children.flatMap { it.builds } else emptyList()
             return all to emptySet()
         }
 
         // COMMANDS-02: inspect multibranch tree so branch listings include both the branch child
         // and any associated GitLab/GitHub MR/PR child whose sourceBranch matches `branch`.
-        val tree =
-            fetchTreeOrNull(
-                client = client,
-                jenkinsPath = jenkinsJobPath,
-                buildsPerJob = limit,
-                profile = profile,
-                jobAliasResolver = aliasResolver,
-                allowNotFound = true,
-            )
-        if (tree != null && tree.children.isNotEmpty()) {
-            val matchingChildren =
-                tree.children.filter { child ->
-                    child.decodedName == branch || child.changeRequest?.sourceBranch == branch
-                }
-            if (matchingChildren.isNotEmpty()) {
-                val childNames = matchingChildren.mapTo(LinkedHashSet()) { it.decodedName }
-                childNames.add(branch)
-                return matchingChildren.flatMap { it.builds } to childNames
-            }
-        }
+        val tree = fetchTreeOrNull(client, jenkinsJobPath, limit, profile, aliasResolver, allowNotFound = true)
+        extractMatchingBranchBuilds(tree, branch)?.let { return it }
 
         val fallback =
             try {
@@ -246,6 +220,21 @@ internal object RunDiscovery {
                 if (allowNotFound) emptyList() else throw e
             }
         return fallback to setOf(branch)
+    }
+
+    private fun extractMatchingBranchBuilds(
+        tree: JobTreeItem?,
+        branch: String,
+    ): Pair<List<RunSummary>, Set<String>>? {
+        if (tree == null || tree.children.isEmpty()) return null
+        val matchingChildren =
+            tree.children.filter { child ->
+                child.decodedName == branch || child.changeRequest?.sourceBranch == branch
+            }
+        if (matchingChildren.isEmpty()) return null
+        val childNames = matchingChildren.mapTo(LinkedHashSet()) { it.decodedName }
+        childNames.add(branch)
+        return matchingChildren.flatMap { it.builds } to childNames
     }
 
     private suspend fun collectActiveQueueRuns(

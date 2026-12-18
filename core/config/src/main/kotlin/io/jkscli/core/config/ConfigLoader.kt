@@ -19,6 +19,7 @@ data class ConfigLoadResult(
 object ConfigLoader {
     const val CONFIG_DIR_ENV: String = "JKS_CONFIG_DIR"
     private const val CONFIG_FILE_NAME = "config.yaml"
+    private const val PROFILES_DIR_NAME = "profiles"
     private const val ALIASES_SUFFIX = ".aliases.yaml"
     private const val YAML_SUFFIX = ".yaml"
     private val TOP_LEVEL_DEFAULT_PROFILE_REGEX = Regex("""^(default_profile\s*:\s*)([^#]*?)(#.*)?$""")
@@ -49,7 +50,7 @@ object ConfigLoader {
         val globalProtectedParams =
             globalYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
 
-        val profilesDir = normalizedDir.resolve("profiles")
+        val profilesDir = normalizedDir.resolve(PROFILES_DIR_NAME)
         val profilePath = profilesDir.resolve("$profileName$YAML_SUFFIX")
         if (!Files.isRegularFile(profilePath)) {
             val available = listProfileNames(normalizedDir).joinToString(", ").ifEmpty { "(none)" }
@@ -68,7 +69,7 @@ object ConfigLoader {
     }
 
     fun listProfileNames(configDir: Path = defaultConfigDir()): List<String> {
-        val profilesDir = configDir.toAbsolutePath().normalize().resolve("profiles")
+        val profilesDir = configDir.toAbsolutePath().normalize().resolve(PROFILES_DIR_NAME)
         if (!Files.isDirectory(profilesDir)) return emptyList()
         return Files.list(profilesDir).use { stream ->
             stream
@@ -128,7 +129,7 @@ object ConfigLoader {
         if (profile.user.isBlank()) {
             throw UsageException("Profile '$profileName' user cannot be blank")
         }
-        val profileFile = configDir.resolve("profiles").resolve("$profileName.yaml")
+        val profileFile = configDir.resolve(PROFILES_DIR_NAME).resolve("$profileName.yaml")
         AtomicFileWriter.writeUtf8(
             profileFile,
             YamlCodec.encode(ProfileConfigYaml.serializer(), profile),
@@ -182,7 +183,7 @@ object ConfigLoader {
         val globalProtectedParams =
             globalYaml.protectedParams.mapValues { (_, rule) -> rule.safeValues.toSet() }
 
-        val profilesDir = normalizedDir.resolve("profiles")
+        val profilesDir = normalizedDir.resolve(PROFILES_DIR_NAME)
         val (profiles, warnings) =
             if (Files.isDirectory(profilesDir)) {
                 loadProfilesDirectory(normalizedDir, profilesDir, globalYaml, globalProtectedParams, skipBrokenProfiles)

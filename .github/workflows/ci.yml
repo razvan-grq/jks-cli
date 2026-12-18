@@ -50,6 +50,37 @@ jobs:
           path: |
             build/reports/tests/test/aggregated-results
             build/reports/jacoco/testCodeCoverageReport/html
+            **/build/reports/detekt/detekt.html
+
+  qodana:
+    name: Static Analysis (Qodana Community)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup GraalVM CE 25
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
+        with:
+          java-version: "25"
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Run Qodana JVM Community Scan
+        uses: JetBrains/qodana-action@190c8a80ad0bd07a33eab63aa7f0c2f36ce6c623 # v2026.3.3
+        with:
+          args: --linter,jetbrains/qodana-jvm-community:latest
+        env:
+          QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
 
   native-linux:
     name: Native Build & Verify (Linux amd64)

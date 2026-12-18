@@ -1,0 +1,77 @@
+# Detekt 2.x local & CI quality gate for jkscli.
+# Mirrors AGENTS.md & Sonar rules (cognitive complexity <= 15, string literal duplication,
+# unused code, equals/hashCode hygiene) without noisy false positives on CLI/protocol code.
+
+complexity:
+  CognitiveComplexMethod:
+    active: true
+    allowedComplexity: 15
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+  CyclomaticComplexMethod:
+    active: false
+  LargeClass:
+    active: false
+  LongMethod:
+    active: true
+    allowedLines: 80
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+  LongParameterList:
+    active: false
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 4
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+  StringLiteralDuplication:
+    active: true
+    allowedDuplications: 3
+    ignoreAnnotation: true
+    allowedWithLengthLessThan: 5
+    ignoreStringsRegex: '$^'
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+  TooManyFunctions:
+    active: false
+
+exceptions:
+  SwallowedException:
+    active: false
+  TooGenericExceptionCaught:
+    active: false
+  TooGenericExceptionThrown:
+    active: true
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+
+naming:
+  FunctionNaming:
+    active: true
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']
+  MatchingDeclarationName:
+    active: false
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: false
+  ReturnCount:
+    active: false
+  ThrowsCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+  WildcardImport:
+    active: false
+  NewLineAtEndOfFile:
+    active: false
+  DestructuringDeclarationWithTooManyEntries:
+    active: false
+  UnusedPrivateFunction:
+    active: true
+  UnusedPrivateProperty:
+    active: true
+  UnusedParameter:
+    active: true
+  ForbiddenComment:
+    active: false
+  StringShouldBeRawString:
+    active: true
+    excludes: ['**/src/test/**', '**/src/integrationTest/**', '**/src/testFixtures/**']

@@ -5,6 +5,7 @@ plugins {
 
 application {
     mainClass.set("io.jkscli.cli.MainKt")
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 val cliVersionProvider = providers.gradleProperty("jksVersion").orElse("0.1.0-SNAPSHOT")
@@ -54,6 +55,10 @@ testing {
             }
         }
     }
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 tasks.named("check") {
