@@ -58,7 +58,7 @@ profiles:
 - **Verified by:** `FileCredentialStoreTest`
 
 ### AUTH-08 — Pluggable credential backends (`token_cmd`, OS Keychains)
-- **Axes:** `contract` | `0.4` | `later` | `verified-test`
+- **Axes:** `contract` | `0.4` | `must` | `verified-live`
 - **Rule:** Support per-profile `token_cmd` argv lists (no shell interpolation, rejected in repo `.aliases.yaml` overlays) and native OS stores (`credential_store: keychain`: macOS Keychain via `/usr/bin/security -i`, Linux Secret Service via `secret-tool`, Windows DPAPI `CurrentUser`) behind `CredentialStore`, streaming secrets strictly over stdin (never argv).
 - **Done when:** Configuring `token_cmd` or `credential_store: keychain` supplies tokens with the same `AUTH-01` origin-binding invariants and redaction guarantees as `FileCredentialStore`.
-- **Verified by:** `CredentialBackendsTest`, `AuthBackendsIntegrationTest`
+- **Verified by:** `CredentialBackendsTest`, `AuthBackendsIntegrationTest`, `spike/jenkins/README.md` (live native macOS Keychain and token-command round-trip)

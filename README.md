@@ -16,8 +16,8 @@ A standalone, fast, native command-line client for Jenkins — built with `gh`/`
 
 | Edition | Release Tag | Included Commands | Intended Audience |
 |---|---|---|---|
-| **Read-Only** *(default)* | `v0.3.0` | `auth`, `profile`, `completion`, `job`, `alias`, `run list/view/watch/log/params/artifacts/download/save` | AI coding agents, CI observers, shared read-only setups |
-| **Full (`-all`)** | `v0.3.0-all` | Everything above **plus** `run start` (guarded trigger) and `api` (read-only allowlisted GET) | Developers triggering & inspecting builds from their laptop |
+| **Read-Only** *(default)* | `v0.4.0` | `auth`, `profile`, `completion`, `job`, `alias`, `run list/view/watch/log/params/artifacts/download/save` | AI coding agents, CI observers, shared read-only setups |
+| **Full (`-all`)** | `v0.4.0-all` | Everything above **plus** `run start` (guarded trigger) and `api` (read-only allowlisted GET) | Developers triggering & inspecting builds from their laptop |
 
 ---
 
@@ -56,7 +56,7 @@ Installs `jks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jks` and adds it
 Release archives are published with GitHub SLSA build provenance attestations:
 
 ```sh
-gh attestation verify jks-v0.3.0-macos-arm64.tar.gz --repo razvan-grq/jks-cli
+gh attestation verify jks-v0.4.0-macos-arm64.tar.gz --repo razvan-grq/jks-cli
 ```
 
 ---
@@ -141,8 +141,8 @@ For agent workflows, copy [SKILL.md](SKILL.md) into your project or personal age
 # Full JVM build, unit & integration tests, and Detekt
 ./gradlew check
 
-# Aggregated test and JaCoCo coverage reports
-./gradlew testAggregateTestReport testCodeCoverageReport
+# Aggregated test and combined JaCoCo coverage reports (unit + integration)
+./gradlew testAggregateTestReport combinedCodeCoverageReport
 
 # Spec traceability check
 python3 .github/scripts/spec-traceability.py --check
