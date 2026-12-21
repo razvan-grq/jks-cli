@@ -49,17 +49,17 @@ private sealed interface HopResult<out T> {
     ) : HopResult<Nothing>
 }
 
+internal data class CsrfCrumb(
+    val headerName: String,
+    val value: String,
+)
+
 /**
  * Core HTTP transport enforcing `AUTH-02`, `AUTH-03`, `API-03`, and `IO-01`:
  * manual redirects (max 5 hops, credential stripping across origins), header & idle timeouts,
  * and bounded/streaming body transfer.
  */
 @Spec("AUTH-02", "AUTH-03", "API-03", "IO-01")
-internal data class CsrfCrumb(
-    val headerName: String,
-    val value: String,
-)
-
 internal class JenkinsHttpTransport(
     val config: JenkinsConnectionConfig,
     private val hostResolver: HostResolver,

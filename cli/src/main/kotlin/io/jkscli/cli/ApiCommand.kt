@@ -15,8 +15,8 @@ class ApiCommand : JksSubcommand(name = "api") {
 
     override fun run() {
         val ctx = effectiveContext()
-        val profile = ctx.resolveProfile()
         val queryMap = parseQueryParams(queries)
+        val profile = ctx.resolveProfile()
         val configuredJobPaths = profile.jobs.values.map(ResolvedJobConfig::path)
 
         ctx.openClient(profile).use { client ->
@@ -33,7 +33,14 @@ class ApiCommand : JksSubcommand(name = "api") {
     }
 
     private fun parseQueryParams(rawQueries: List<String>): Map<String, String> =
-        rawQueries.associate(::parseSingleQueryEntry)
+        buildMap {
+            for (raw in rawQueries) {
+                val (key, value) = parseSingleQueryEntry(raw)
+                if (put(key, value) != null) {
+                    throw UsageException("Duplicate --query key '$key': repeated keys are not supported yet")
+                }
+            }
+        }
 
     private fun parseSingleQueryEntry(entry: String): Pair<String, String> {
         val eqIdx = entry.indexOf('=')

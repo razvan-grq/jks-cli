@@ -22,9 +22,42 @@ $ErrorActionPreference = "Stop"
 # Ensure TLS 1.2 is enabled on Windows PowerShell 5.1 (GitHub rejects TLS 1.0/1.1).
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+function Resolve-LatestReleaseTag {
+    param([string]$Repository)
+    # Prefer the non-API /releases/latest redirect (avoids GitHub's 60 req/hr unauthenticated API limit behind shared NATs).
+    try {
+        $req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repository/releases/latest")
+        $req.Method = "HEAD"
+        $req.AllowAutoRedirect = $false
+        $req.UserAgent = "jks-installer"
+        $resp = $null
+        try {
+            $resp = $req.GetResponse()
+            $location = $resp.Headers["Location"]
+        } catch [System.Net.WebException] {
+            $errResp = $_.Exception.Response
+            if ($null -ne $errResp) {
+                $location = $errResp.Headers["Location"]
+                $errResp.Close()
+            }
+        } finally {
+            if ($null -ne $resp) { $resp.Close() }
+        }
+        if ($location -match '/releases/tag/([^/?#]+)') {
+            return $Matches[1]
+        }
+    } catch {
+        # Fall back to GitHub REST API below if redirect probe is unavailable.
+    }
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers @{ "User-Agent" = "jks-installer" }
+    return $release.tag_name
+}
+
 if ($Version -eq "latest") {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "jks-installer" }
-    $tag = $release.tag_name
+    $tag = Resolve-LatestReleaseTag -Repository $Repo
+    if (-not $tag) {
+        throw "Could not determine latest release tag from GitHub"
+    }
     if ($All -and $tag -notlike "*-all") {
         $tag = "$tag-all"
     }

@@ -9,7 +9,7 @@ import io.jkscli.core.model.Spec
 import io.jkscli.core.model.requireUsage
 import io.jkscli.jenkins.JenkinsClient
 import kotlinx.coroutines.runBlocking
-import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.nio.file.Path
 
 @Spec("IO-01")
@@ -30,44 +30,51 @@ class RunLogCommand : JksSubcommand(name = "log") {
 
         ctx.openClient(input.profile).use { client ->
             runBlocking {
-                if (!includeDownstream && tailLines == null) {
-                    streamSingleLog(ctx, client, input, buildNum)
-                } else {
-                    val combinedLog = fetchCombinedLog(client, input, buildNum, tailLines)
-                    writeOutput(ctx, combinedLog)
+                if (!includeDownstream && tailLines == null && outputFile != null) {
+                    client.streamConsoleToFile(input.jenkinsJobPath, input.runId.child, buildNum, Path.of(outputFile!!))
+                    if (!ctx.global.quiet) {
+                        echo("Saved console log to $outputFile", err = true)
+                    }
+                    return@runBlocking
                 }
+                writeStreamingOutput(ctx, client, input, buildNum, tailLines)
             }
         }
     }
 
-    private suspend fun streamSingleLog(
+    private suspend fun writeStreamingOutput(
         ctx: CliContext,
         client: JenkinsClient,
         input: ResolvedRunInput,
         buildNum: Int,
+        tailLines: Int?,
     ) {
         val out = outputFile
         if (out != null) {
-            client.streamConsoleToFile(input.jenkinsJobPath, input.runId.child, buildNum, Path.of(out))
+            AtomicFileWriter.beginStagedWrite(Path.of(out)).use { staged ->
+                streamLogsTo(client, input, buildNum, tailLines, staged.outputStream)
+                staged.commit()
+            }
             if (!ctx.global.quiet) {
                 echo("Saved console log to $out", err = true)
             }
         } else {
             val targetStream =
                 if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else ctx.deps.rawOut
-            client.streamConsoleTo(input.jenkinsJobPath, input.runId.child, buildNum, targetStream)
+            streamLogsTo(client, input, buildNum, tailLines, targetStream)
+            targetStream.flush()
         }
     }
 
-    private suspend fun fetchCombinedLog(
+    private suspend fun streamLogsTo(
         client: JenkinsClient,
         input: ResolvedRunInput,
         buildNum: Int,
         tailLines: Int?,
-    ): ByteArray {
-        val parentConsole = client.getConsoleBytes(input.jenkinsJobPath, input.runId.child, buildNum)
-        val trimmedParent = applyTailBytes(parentConsole, tailLines)
-        if (!includeDownstream) return trimmedParent
+        target: OutputStream,
+    ) {
+        var parentState = streamOneRun(client, input.jenkinsJobPath, input.runId.child, buildNum, tailLines, target)
+        if (!includeDownstream) return
 
         val downstream =
             RunDiscovery.discoverDownstream(
@@ -77,72 +84,72 @@ class RunLogCommand : JksSubcommand(name = "log") {
                 parentChild = input.runId.child,
                 parentNumber = buildNum,
             )
-        val lf = '\n'.code.toByte()
-        val out = ByteArrayOutputStream(trimmedParent.size + 1024)
-        out.writeBytes(trimmedParent)
-        var hasOutput = trimmedParent.isNotEmpty()
-        var endsWithNewline = trimmedParent.isNotEmpty() && trimmedParent.last() == lf
+        var hasOutput = parentState.bytesWritten > 0L
+        var endsWithNewline = parentState.endsWithNewline
         for (ds in downstream) {
-            val dsConsole =
-                client.getConsoleBytes(
+            if (hasOutput && !endsWithNewline) {
+                target.write('\n'.code)
+            }
+            target.write("\n=== Downstream: ${ds.ref.runId} ===\n".encodeToByteArray())
+            parentState =
+                streamOneRun(
+                    client = client,
                     jenkinsJobPath = ds.archiveTarget.jenkinsJobPath,
                     child = ds.archiveTarget.child,
                     buildNumber = ds.archiveTarget.buildNumber,
+                    tailLines = tailLines,
+                    target = target,
                 )
-            if (hasOutput && !endsWithNewline) {
-                out.write('\n'.code)
-            }
-            val headerBytes = "\n=== Downstream: ${ds.ref.runId} ===\n".encodeToByteArray()
-            val trimmedDs = applyTailBytes(dsConsole, tailLines)
-            out.writeBytes(headerBytes)
-            out.writeBytes(trimmedDs)
             hasOutput = true
-            endsWithNewline = if (trimmedDs.isNotEmpty()) trimmedDs.last() == lf else true
-        }
-        return out.toByteArray()
-    }
-
-    private fun writeOutput(
-        ctx: CliContext,
-        content: ByteArray,
-    ) {
-        val out = outputFile
-        if (out != null) {
-            AtomicFileWriter.writeBytes(Path.of(out), content)
-            if (!ctx.global.quiet) {
-                echo("Saved console log to $out", err = true)
-            }
-        } else {
-            val targetStream =
-                if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else ctx.deps.rawOut
-            targetStream.write(content)
-            targetStream.flush()
+            endsWithNewline = if (parentState.bytesWritten > 0L) parentState.endsWithNewline else true
         }
     }
 
-    /**
-     * Byte-exact tail preserving ANSI escapes, tabs, and non-UTF-8 bytes verbatim (`IO-01`).
-     */
-    private fun applyTailBytes(
-        bytes: ByteArray,
-        lines: Int?,
-    ): ByteArray {
-        if (lines == null || bytes.isEmpty()) return bytes
-        val lf = '\n'.code.toByte()
-        var idx = bytes.size - 1
-        if (bytes[idx] == lf) {
-            idx -= 1
+    private suspend fun streamOneRun(
+        client: JenkinsClient,
+        jenkinsJobPath: String,
+        child: String?,
+        buildNumber: Int,
+        tailLines: Int?,
+        target: OutputStream,
+    ): TailWriteResult {
+        if (tailLines != null) {
+            val ring = TailLineRingBuffer(tailLines)
+            client.streamConsoleTo(jenkinsJobPath, child, buildNumber, ring)
+            return ring.writeTo(target)
         }
-        var remaining = lines
-        while (idx >= 0) {
-            if (bytes[idx] == lf) {
-                remaining -= 1
-                if (remaining == 0) {
-                    return bytes.copyOfRange(idx + 1, bytes.size)
-                }
-            }
-            idx -= 1
+        val tracker = ByteTrackingOutputStream(target)
+        val written = client.streamConsoleTo(jenkinsJobPath, child, buildNumber, tracker)
+        return TailWriteResult(bytesWritten = written, endsWithNewline = tracker.lastByte == LF)
+    }
+
+    private class ByteTrackingOutputStream(
+        private val delegate: OutputStream,
+    ) : OutputStream() {
+        var lastByte: Byte? = null
+            private set
+
+        override fun write(b: Int) {
+            delegate.write(b)
+            lastByte = b.toByte()
         }
-        return bytes
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            if (len == 0) return
+            delegate.write(b, off, len)
+            lastByte = b[off + len - 1]
+        }
+
+        override fun flush() {
+            delegate.flush()
+        }
+    }
+
+    private companion object {
+        const val LF: Byte = '\n'.code.toByte()
     }
 }

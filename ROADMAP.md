@@ -7,19 +7,19 @@ Start with two questions developers ask after a push.
 - **What happened to my change?** Find the right build, tell me when it finishes and take me to the failure.
 - **What changed between builds?** Did the cache help, or did Jenkins find an executor sooner? Save the evidence once so a colleague or agent can check the answer offline.
 
-## Proposed release sequence
+## Release sequence
 
-| Target | Capability | What a developer can do |
-|---|---|---|
-| 0.5.0 | Interactive setup | Go from a fresh install to the first build list without editing YAML |
-| 0.6.0 | Desktop notifications | Get back to work until a watched build finishes |
-| 1.0.0 | Stable CLI and JSON contracts | Rely on workflows verified in daily use |
-| After 1.0 | Jenkins URLs, live logs and failed tests | Follow a shared build link through to the failing test |
-| After 1.0 | Offline comparison and terminal dashboard | Explain changes between runs and monitor multiple jobs |
+| Target | Capability | Status | What a developer can do |
+|---|---|---|---|
+| 0.5.0 | Interactive setup (`jks init`, `CONFIG-07`) | Shipped in `v0.6.0` | Go from a fresh install to the first build list without editing YAML |
+| 0.6.0 | Desktop notifications (`CLI-08`/`09`, `COMMANDS-10`, `RELEASE-05`) & `jks status` (`COMMANDS-11`) | Shipped in `v0.6.0` | Watch active runs/failures and get notified when builds finish |
+| 1.0.0 | Stable CLI and JSON contracts | Next (dogfooding) | Rely on workflows verified in daily use |
+| After 1.0 | Jenkins URLs, live logs and failed tests | Proposed | Follow a shared build link through to the failing test |
+| After 1.0 | Offline comparison (`COMMANDS-09`) | Proposed | Explain changes between saved runs offline |
 
-All seven features should work in the read-only edition. Syntax outside adopted cards is illustrative. The existing 1.0 gates still apply.
+All shipped features above work in the read-only edition. Syntax outside adopted cards is illustrative. The existing 1.0 gates still apply.
 
-## 0.5.0 — interactive setup
+## 0.5.0 — interactive setup *(shipped in `v0.6.0`, `CONFIG-07`)*
 
 Keep the first release focused on one repository and one job. Accept a job URL during setup. General support for pasted build URLs in run commands can ship independently.
 
@@ -43,7 +43,7 @@ Use a disposable read-only demo profile with an isolated config directory and pr
 
 Before the wizard ships, rehearse with a preconfigured mapping and start at minute 2. Keep a sanitized saved run available if Jenkins is unreachable.
 
-## 0.6.0 — desktop notifications
+## 0.6.0 — desktop notifications *(shipped in `v0.6.0`, `CLI-08`, `CLI-09`, `COMMANDS-10`, `RELEASE-05`)*
 
 See the [0.6.0 implementation brief and acceptance matrix](docs/0.6.0-notifications.md). Notifications are opt-in and stop when the watch ends.
 
@@ -125,9 +125,9 @@ Prioritize **`jks run compare <baseline-dir> <candidate-dir>`** within [COMMANDS
 
 Start with a pure comparison in `:core:model`, archive reads in `:core:io` and rendering in `:cli`. Keep inputs unchanged. Specify archive compatibility, matching rules, exit codes and JSON examples before writing code. A difference between builds is a successful comparison. An unreadable archive is a tool error.
 
-## After 1.0 — terminal dashboard
+## Terminal dashboard — `jks status` *(shipped in `v0.6.0`, `COMMANDS-11`)*
 
-Start with `jks status` for a single snapshot and `jks status --watch` for refreshes. Show the selected profile, queued and running builds, current stage, elapsed time and recent failures in configured jobs. Reuse existing polling and run selection. Keep the last known result visibly stale when refresh fails. Verify narrow terminals, clean interruption and plain output without terminal controls when piped. Defer keyboard navigation until the snapshot proves useful.
+`jks status` (single snapshot) and `jks status --watch` (refresh loop with NDJSON under `--json`) are implemented in both editions. They show the selected profile, queued and running builds, current stage, elapsed time and recent failures across configured jobs, keep the last snapshot visibly `STALE` on transient refresh errors, truncate only `TITLE` on narrow terminals, and exit `130` cleanly on interruption. Keyboard navigation remains deferred until the snapshot proves whether it's needed.
 
 ## Later — let investigations determine scope
 

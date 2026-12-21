@@ -16,7 +16,12 @@ import io.jkscli.core.text.displayMessage
 import io.jkscli.core.text.nullIfBlank
 import io.jkscli.jenkins.JenkinsClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Snapshot and optional refresh view of the selected profile's active runs and recent failures
@@ -148,7 +153,7 @@ class StatusCommand : JksSubcommand(name = "status") {
         val ordered = RunDiscovery.sortNewestFirst(runs)
         val activeRuns = ordered.filter { it.status.isActive }
         val failureRuns = ordered.filter { it.status in FAILURE_STATUSES }.take(limit)
-        val activeEntries = activeRuns.map { toActiveEntry(client, profile, it, nowMillis) }
+        val activeEntries = fetchActiveEntriesConcurrently(client, profile, activeRuns, nowMillis)
         val failureEntries = failureRuns.map { toFailureEntry(it, nowMillis) }
         return StatusSnapshotJson(
             profile = profile.name,
@@ -157,6 +162,25 @@ class StatusCommand : JksSubcommand(name = "status") {
             active = activeEntries,
             recentFailures = failureEntries,
         )
+    }
+
+    private suspend fun fetchActiveEntriesConcurrently(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        activeRuns: List<RunSummary>,
+        nowMillis: Long,
+    ): List<StatusRunJson> {
+        if (activeRuns.isEmpty()) return emptyList()
+        val semaphore = Semaphore(MAX_CONCURRENT_STAGE_FETCHES)
+        return coroutineScope {
+            activeRuns.map { run ->
+                async {
+                    semaphore.withPermit {
+                        toActiveEntry(client, profile, run, nowMillis)
+                    }
+                }
+            }.awaitAll()
+        }
     }
 
     private suspend fun toActiveEntry(
@@ -339,6 +363,7 @@ class StatusCommand : JksSubcommand(name = "status") {
         const val DEFAULT_FAILURE_LIMIT: Int = 5
         const val MAX_FAILURE_LIMIT: Int = 50
         const val DEFAULT_SCAN_BUILDS: Int = 10
+        const val MAX_CONCURRENT_STAGE_FETCHES: Int = 4
         const val EXIT_INTERRUPTED: Int = 130
         val FAILURE_STATUSES: Set<RunStatus> = setOf(RunStatus.FAILURE, RunStatus.UNSTABLE, RunStatus.ABORTED)
         val ACTIVE_STAGE_STATUSES: Set<String> = setOf("IN_PROGRESS", "PAUSED_PENDING_INPUT")

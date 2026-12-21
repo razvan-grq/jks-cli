@@ -29,7 +29,7 @@ internal data class RedirectPolicy(
 @Spec("AUTH-02", "AUTH-03", "API-01")
 internal object JenkinsHttpSecurity {
     const val MAX_REDIRECT_HOPS: Int = 5
-    const val USER_AGENT: String = "jkscli/0.2"
+    const val USER_AGENT: String = "jkscli/0.6.1"
     val REDIRECT_STATUS_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
 
     private const val CONNECT_TIMEOUT_SECONDS: Long = 15L

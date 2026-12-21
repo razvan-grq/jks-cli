@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.jkscli"
-version = "0.1.0-SNAPSHOT"
+version = "0.6.1-SNAPSHOT"
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val jdkVersion = libs.findVersion("jdk").get().requiredVersion.toInt()

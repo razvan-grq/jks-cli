@@ -121,4 +121,15 @@ class JksCommandTest {
         assertTrue(!roRes.stdout.contains("'run start'"))
         assertTrue(!roRes.stdout.contains("'api'"))
     }
+
+    @Test
+    @Spec("API-01")
+    fun `api command rejects duplicate query keys with exit 10`() {
+        val code =
+            executeWithExitTrap(
+                JksCommand(readOnly = false),
+                arrayOf("api", "/whoAmI/api/json", "--query", "tree=a", "--query", "tree=b"),
+            )
+        assertEquals(ExitCode.USAGE_OR_VALIDATION.code, code)
+    }
 }
