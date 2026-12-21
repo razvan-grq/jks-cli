@@ -1,5 +1,7 @@
 # `jkscli` — Agent & Contributor Guide
 
+For Kotlin implementation, refactoring, tests and review, use [`jkscli-development`](.agents/skills/jkscli-development/SKILL.md). The root [`SKILL.md`](SKILL.md) covers operating the installed CLI.
+
 ## Source of Truth
 - **Specifications:** [`spec/INDEX.md`](spec/INDEX.md) — organized by semantic domain (`AUTH`, `CONFIG`, `NAMING`, `COMMANDS`, `IO`, `API`, `TRIGGER`, `CLI`, `RELEASE`) and four orthogonal axes (`Domain · Kind · Scope · Evidence`).
 - **Empirical Evidence:** [`spike/stack-gates.md`](spike/stack-gates.md) (GraalVM CE 25 native builds & TLS) and [`spike/jenkins-api.md`](spike/jenkins-api.md) (live Jenkins `2.580.3` LTS API & multibranch verification).

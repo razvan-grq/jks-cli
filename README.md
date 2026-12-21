@@ -120,6 +120,7 @@ For agent workflows, copy [SKILL.md](SKILL.md) into your project or personal age
 
 ## Architecture & Specifications
 
+- [Roadmap](ROADMAP.md) — interactive setup, everyday Jenkins workflows and 1.0 verification.
 - **Specifications:** [spec/INDEX.md](spec/INDEX.md) — multi-axis spec catalog (`AUTH`, `CONFIG`, `NAMING`, `COMMANDS`, `IO`, `API`, `TRIGGER`, `CLI`, `RELEASE`) and [spec/TRACEABILITY.md](spec/TRACEABILITY.md).
 - **Empirical Spikes:** [spike/stack-gates.md](spike/stack-gates.md) (GraalVM CE 25 & TLS) and [spike/jenkins-api.md](spike/jenkins-api.md) (live Jenkins LTS verification).
 
