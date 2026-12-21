@@ -118,4 +118,18 @@ class DownstreamAndQueueMatcherTest {
             QueueTaskMatcher.verifyQueueItemMatchesJob(nestedCollision, "Service", null, baseUrl)
         }
     }
+
+    @Test
+    fun `QueueTaskMatcher rejects non-matching context paths on root-context and relative task URLs`() {
+        val rootBaseUrl = "https://jenkins.example.com"
+        val otherContextAbs = QueueItem(id = 60L, jobUrl = "https://jenkins.example.com/other/job/Service/")
+        val otherContextRel = QueueItem(id = 61L, jobUrl = "/other/job/Service/")
+        val rootRel = QueueItem(id = 62L, jobUrl = "/job/Service/")
+
+        assertNull(QueueTaskMatcher.queueItemToRunSummary(otherContextAbs, "work", lookup, rootBaseUrl))
+        assertNull(QueueTaskMatcher.queueItemToRunSummary(otherContextRel, "work", lookup, rootBaseUrl))
+        val matched = QueueTaskMatcher.queueItemToRunSummary(rootRel, "work", lookup, rootBaseUrl)
+        assertNotNull(matched)
+        assertEquals("deploy#q62", matched.runId)
+    }
 }

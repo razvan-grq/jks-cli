@@ -116,7 +116,8 @@ object WindowsAclSecurity {
         val aclView = path.aclViewOrNull() ?: return
         val snapshot = readAclSnapshot(path, aclView)
         val currentUser = System.getProperty("user.name").trimmedOrNull()?.let(::WindowsPrincipal)
-        val currentUserDomain = System.getenv("USERDOMAIN").trimmedOrNull() ?: System.getenv("COMPUTERNAME").trimmedOrNull()
+        // Prefer USERDOMAIN only (avoid falling back to COMPUTERNAME on domain-joined sessions with stripped env).
+        val currentUserDomain = System.getenv("USERDOMAIN").trimmedOrNull()
         val disallowed = findDisallowedAllowPrincipals(snapshot.owner, snapshot.entries, currentUser, currentUserDomain)
         if (disallowed.isNotEmpty()) {
             val principals = disallowed.joinToString(", ", transform = WindowsPrincipal::raw)
@@ -132,7 +133,7 @@ object WindowsAclSecurity {
         ownerName: String,
         entries: List<AclEntry>,
         currentUserName: String? = System.getProperty("user.name"),
-        currentUserDomain: String? = System.getenv("USERDOMAIN").trimmedOrNull() ?: System.getenv("COMPUTERNAME").trimmedOrNull(),
+        currentUserDomain: String? = System.getenv("USERDOMAIN").trimmedOrNull(),
     ): List<String> =
         findDisallowedAllowPrincipals(
             owner = WindowsPrincipal(ownerName),

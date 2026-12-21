@@ -91,6 +91,17 @@ class TimestampWaitParserTest {
         assertTrue(result.hasTimestamps)
         assertNull(result.totalWaitMillis)
         assertNull(result.stageWaitMillis["Build"])
+
+        // Untimestamped `[Pipeline] node` before any timestamped node also taints later waits (empty queue).
+        val leadingUntimestamped =
+            """
+            [Pipeline] node
+            [2026-12-16T06:20:04.000Z] [Pipeline] node
+            [2026-12-16T06:20:05.000Z] Running on agent-1 in /workspace
+            """.trimIndent()
+        val leadingRes = TimestampWaitParser.parse(leadingUntimestamped)
+        assertTrue(leadingRes.hasTimestamps)
+        assertNull(leadingRes.totalWaitMillis)
     }
 
     @Test

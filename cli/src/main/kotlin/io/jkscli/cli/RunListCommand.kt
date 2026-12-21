@@ -143,14 +143,16 @@ class RunListCommand : JksSubcommand(name = "list") {
             )
         if (targetRuns.isEmpty()) return emptyList()
 
-        // COMMANDS-01: exclude resolvedJob (already fetched above) when scanning remaining configured jobs.
+        // COMMANDS-01: only exclude resolvedJob when targetBranch is null (whole job tree already fetched);
+        // when scoped to a branch, sibling branches of the same multibranch job may still be downstream targets.
+        val excludedPaths = if (targetBranch == null) setOf(resolvedJob.jenkinsPath) else emptySet()
         val allConfigured =
             RunDiscovery.collectAllConfiguredRuns(
                 client = client,
                 profile = profile,
                 buildsPerJob = limit,
                 includeQueue = false,
-                excludeJobPaths = setOf(resolvedJob.jenkinsPath),
+                excludeJobPaths = excludedPaths,
                 onWarning = ctx::warn,
             )
         val deduped = LinkedHashMap<String, RunSummary>()

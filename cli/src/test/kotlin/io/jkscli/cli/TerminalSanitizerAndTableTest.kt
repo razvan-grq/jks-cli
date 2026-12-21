@@ -38,6 +38,7 @@ class TerminalSanitizerAndTableTest {
         oscStream.write("\u001b]0;title\u001b\u001b\\ok".encodeToByteArray())
         oscStream.finish()
         assertEquals("ok", oscOut.toString(StandardCharsets.UTF_8))
+        assertEquals("ok", clean("\u001b]0;title\u001b\u001b\\ok"))
         // finish() flushes a trailing lone UTF-8 prefix without closing the delegate.
         val utfOut = ByteArrayOutputStream()
         val utfStream = TtySanitizingOutputStream(utfOut)

@@ -280,7 +280,7 @@ jobs:
           set -euo pipefail
           FLAGS=(--generate-notes --title "jks ${RELEASE_TAG}")
           # Only treat actual prerelease qualifiers as prereleases (`vX.Y.Z-all` is a full stable release).
-          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev)([.-]|$) ]]; then
+          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev)([0-9.-]|$) ]]; then
             FLAGS+=(--prerelease)
           fi
           # Keep the default read-only tag (`vX.Y.Z`) as GitHub's "Latest" release.

@@ -45,8 +45,8 @@ internal object RunCollector {
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
         val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
-        val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/').lowercase() }
-        val jobs = profile.jobs.values.filterNot { it.path.trim('/').lowercase() in excludedNormalized }
+        val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/') }
+        val jobs = profile.jobs.values.filterNot { it.path.trim('/') in excludedNormalized }
         val fetched =
             if (jobs.isEmpty()) {
                 emptyList()

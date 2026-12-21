@@ -74,22 +74,31 @@ PY
 echo "==> Checking --help exits 0:"
 "$BIN" --help >/dev/null
 
+if [[ -n "$EXPECTED_EDITION" && "$EXPECTED_EDITION" != "readonly" && "$EXPECTED_EDITION" != "all" ]]; then
+  echo "ERROR: Invalid expected edition '$EXPECTED_EDITION' (expected 'readonly' or 'all')" >&2
+  exit 1
+fi
+
 if [[ "$EXPECTED_EDITION" == "readonly" ]]; then
   if [[ "$VERSION_OUT" != *"(read-only)"* ]]; then
     echo "ERROR: Expected '(read-only)' in version output, got: $VERSION_OUT" >&2
     exit 1
   fi
   set +e
-  "$BIN" run start >/dev/null 2>&1
+  START_ERR="$("$BIN" run start 2>&1 >/dev/null)"
   RC_START=$?
-  "$BIN" api /whoAmI/api/json >/dev/null 2>&1
+  API_ERR="$("$BIN" api 2>&1 >/dev/null)"
   RC_API=$?
   set -e
   if [[ "$RC_START" -ne 10 || "$RC_API" -ne 10 ]]; then
     echo "ERROR: Expected exit 10 on run start ($RC_START) and api ($RC_API) in read-only edition" >&2
     exit 1
   fi
-  echo "==> Verified read-only edition restrictions (rc=10 on run start & api)."
+  if [[ "$START_ERR" != *"no such subcommand"* || "$API_ERR" != *"no such subcommand"* ]]; then
+    echo "ERROR: Expected 'no such subcommand' on omitted readonly commands (got: start='$START_ERR', api='$API_ERR')" >&2
+    exit 1
+  fi
+  echo "==> Verified read-only edition restrictions (rc=10, omitted subcommands)."
 elif [[ "$EXPECTED_EDITION" == "all" ]]; then
   "$BIN" run start --help >/dev/null
   echo "==> Verified full (-all) edition includes run start."

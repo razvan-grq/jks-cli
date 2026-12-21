@@ -69,7 +69,12 @@ internal object TerminalSanitizer {
                     State.ESC -> onEsc(cp)
                     State.CSI -> if (cp in CSI_FINAL) State.NORMAL else State.CSI
                     State.OSC -> onOsc(cp)
-                    State.OSC_ESC -> if (cp == '\\'.code) State.NORMAL else State.OSC
+                    State.OSC_ESC ->
+                        when (cp) {
+                            '\\'.code -> State.NORMAL
+                            ESC -> State.OSC_ESC
+                            else -> State.OSC
+                        }
                 }
         }
 

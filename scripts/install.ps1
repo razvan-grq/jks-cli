@@ -34,6 +34,7 @@ function Resolve-LatestReleaseTag {
         $req.AllowAutoRedirect = $false
         $req.UserAgent = "jks-installer"
         $resp = $null
+        $location = $null
         try {
             $resp = $req.GetResponse()
             $location = $resp.Headers["Location"]
@@ -131,17 +132,20 @@ try {
                 }
             }
             if (-not $alreadyPresent) {
-                $newPath = ($segments + $InstallDir) -join ';'
+                $newPath = ($segments + $normalizedInstallDir) -join ';'
                 $envKey.SetValue("Path", $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
-                Write-Host "Added $InstallDir to your User PATH (restart existing terminals to pick it up)."
+                Write-Host "Added $normalizedInstallDir to your User PATH (restart existing terminals to pick it up)."
             }
         } finally {
             $envKey.Close()
         }
     }
-    $sessionSegments = $env:Path.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_.TrimEnd('\') }
+    $rawSessionPath = if ($env:Path) { $env:Path } else { "" }
+    $sessionSegments =
+        $rawSessionPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) |
+            ForEach-Object { [System.Environment]::ExpandEnvironmentVariables($_.Trim('"')).TrimEnd('\') }
     if ($sessionSegments -notcontains $normalizedInstallDir) {
-        $env:Path = "$InstallDir;$env:Path"
+        $env:Path = if ($rawSessionPath) { "$normalizedInstallDir;$rawSessionPath" } else { $normalizedInstallDir }
     }
 
     $installedExe = Join-Path $InstallDir "jks.exe"

@@ -91,6 +91,8 @@ class RunLogCommand : JksSubcommand(name = "log") {
         var hasOutput = parentState.bytesWritten > 0L
         var endsWithNewline = parentState.endsWithNewline
         for (ds in downstream) {
+            // CLI-06: finish any incomplete escape/UTF-8 state from the previous run before emitting the separator.
+            (target as? TtySanitizingOutputStream)?.finish()
             if (hasOutput && !endsWithNewline) {
                 target.write('\n'.code)
             }

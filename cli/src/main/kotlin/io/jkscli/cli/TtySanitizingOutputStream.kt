@@ -75,6 +75,9 @@ internal class TtySanitizingOutputStream(
 
     fun finish() {
         flushPendingUtf8Prefix()
+        csiLen = 0
+        csiSgrValid = true
+        state = State.NORMAL
         flush()
     }
 

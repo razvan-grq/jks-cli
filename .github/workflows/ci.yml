@@ -47,13 +47,15 @@ jobs:
           ./gradlew :cli:installDist -PjksEdition=readonly -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
           ./cli/build/install/cli/bin/cli --version | grep -q "(read-only)"
           set +e
-          ./cli/build/install/cli/bin/cli run start >/dev/null 2>&1
+          START_ERR="$(./cli/build/install/cli/bin/cli run start 2>&1 >/dev/null)"
           RC_START=$?
-          ./cli/build/install/cli/bin/cli api >/dev/null 2>&1
+          API_ERR="$(./cli/build/install/cli/bin/cli api 2>&1 >/dev/null)"
           RC_API=$?
           set -e
           test "$RC_START" -eq 10
           test "$RC_API" -eq 10
+          echo "$START_ERR" | grep -qi "no such subcommand"
+          echo "$API_ERR" | grep -qi "no such subcommand"
 
       - name: Upload test & coverage reports
         if: always()

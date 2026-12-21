@@ -77,6 +77,7 @@ object TimestampWaitParser {
         private val parallelStagesSeen = LinkedHashSet<String>()
         private var parallelBranchCount = 0
 
+        private var unpairedUntimestampedNode = false
         private val pendingNodes = ArrayDeque<PendingNode>()
         private val stageWaits = LinkedHashMap<String, Long>()
         private val ambiguousStages = LinkedHashSet<String>()
@@ -156,12 +157,14 @@ object TimestampWaitParser {
 
         private fun recordNodeRequest(timestamp: Instant?) {
             if (timestamp == null) {
-                // An untimestamped `[Pipeline] node` cannot be paired safely; taint any active queue so
-                // its later `Running on` line can never steal a subsequent timestamped node request.
-                if (hasTimestamps && pendingNodes.isNotEmpty()) {
-                    anyAmbiguousWait = true
-                    markUnmarkedPendingAmbiguous(pendingNodes.last())
-                }
+                // An untimestamped `[Pipeline] node` cannot be paired safely; push an ambiguous sentinel
+                // and taint active requests so no later `Running on` can ever steal a timestamped wait.
+                unpairedUntimestampedNode = true
+                anyAmbiguousWait = true
+                val enclosingStage = scopes.asReversed().firstNotNullOfOrNull { (it as? Scope.Stage)?.name }
+                val sentinel = PendingNode(startInstant = Instant.DISTANT_PAST, stageName = enclosingStage, ambiguous = true)
+                pendingNodes.addLast(sentinel)
+                markUnmarkedPendingAmbiguous(sentinel)
                 return
             }
             val enclosingStage = scopes.asReversed().firstNotNullOfOrNull { (it as? Scope.Stage)?.name }
@@ -170,10 +173,10 @@ object TimestampWaitParser {
                 PendingNode(
                     startInstant = timestamp,
                     stageName = enclosingStage,
-                    ambiguous = inMultiBranchParallel,
+                    ambiguous = inMultiBranchParallel || unpairedUntimestampedNode,
                 )
             pendingNodes.addLast(newNode)
-            if (inMultiBranchParallel || pendingNodes.size > 1) {
+            if (inMultiBranchParallel || unpairedUntimestampedNode || pendingNodes.size > 1) {
                 markUnmarkedPendingAmbiguous(newNode)
             }
         }
