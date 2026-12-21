@@ -7,6 +7,11 @@ import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.JobTreeItem
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal data class ConfiguredRunsSnapshot(
     val runs: List<RunSummary>,
@@ -28,6 +33,8 @@ internal data class JobRunQuery(
  */
 @Spec("API-03", "COMMANDS-02", "COMMANDS-07")
 internal object RunCollector {
+    private const val MAX_CONCURRENT_JOB_FETCHES: Int = 4
+
     suspend fun collectAllConfiguredSnapshot(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
@@ -37,22 +44,40 @@ internal object RunCollector {
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
         val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
-        for (job in profile.jobs.values) {
-            val tree =
-                fetchTreeOrNull(
-                    client = client,
-                    jenkinsPath = job.path,
-                    buildsPerJob = buildsPerJob,
-                    profile = profile,
-                    jobAliasResolver = profile::aliasForJobPath,
-                    allowNotFound = true,
-                    onNotFoundWarning = {
-                        onWarning?.invoke(
-                            "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
-                                "verify 'path' in profile '${profile.name}'.",
-                        )
-                    },
-                ) ?: continue
+        val jobs = profile.jobs.values.toList()
+        val fetched =
+            if (jobs.isEmpty()) {
+                emptyList()
+            } else {
+                val semaphore = Semaphore(MAX_CONCURRENT_JOB_FETCHES)
+                coroutineScope {
+                    jobs.map { job ->
+                        async {
+                            semaphore.withPermit {
+                                val warning = mutableListOf<String>()
+                                val tree =
+                                    fetchTreeOrNull(
+                                        client = client,
+                                        jenkinsPath = job.path,
+                                        buildsPerJob = buildsPerJob,
+                                        profile = profile,
+                                        jobAliasResolver = profile::aliasForJobPath,
+                                        allowNotFound = true,
+                                        onNotFoundWarning = {
+                                            warning +=
+                                                "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
+                                                "verify 'path' in profile '${profile.name}'."
+                                        },
+                                    )
+                                Triple(job, tree, warning)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+        for ((job, tree, warnings) in fetched) {
+            warnings.forEach { onWarning?.invoke(it) }
+            if (tree == null) continue
             tree.builds.forEach { byId.putIfAbsent(it.runId, it) }
             tree.children.forEach { child -> child.builds.forEach { byId.putIfAbsent(it.runId, it) } }
             indexChangeRequests(tree, job.alias, crIndex)

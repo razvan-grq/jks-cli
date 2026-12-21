@@ -111,12 +111,12 @@ internal fun readCliVersion(readOnly: Boolean = false): String {
     val stream = JksCommand::class.java.getResourceAsStream("/jks-version.properties")
     val baseVersion =
         if (stream == null) {
-            "0.6.1-SNAPSHOT"
+            "0.6.2-SNAPSHOT"
         } else {
             stream.use { input ->
                 val props = Properties()
                 props.load(input)
-                props.getProperty("version").nullIfBlank() ?: "0.6.1-SNAPSHOT"
+                props.getProperty("version").nullIfBlank() ?: "0.6.2-SNAPSHOT"
             }
         }
     return if (readOnly && "(read-only)" !in baseVersion) "$baseVersion (read-only)" else baseVersion

@@ -100,27 +100,54 @@ internal object DownstreamAndMineResolver {
     fun attachDownstreamRefs(
         runs: List<RunSummary>,
         profile: ResolvedProfileConfig,
-    ): List<RunSummary> =
-        runs.map { parent ->
-            if (parent.number == null) {
-                parent
-            } else {
-                val linked = findLinkedDownstreamRefs(runs, parent, profile)
-                if (linked.isEmpty()) parent else parent.copy(downstream = linked)
+    ): List<RunSummary> {
+        val index = indexByUpstreamCause(runs)
+        return runs.map { parent ->
+            val parentKey = toUpstreamBuildKey(parent, profile) ?: return@map parent
+            val linked = lookupDownstreamRefs(index, parent, parentKey, profile)
+            if (linked.isEmpty()) parent else parent.copy(downstream = linked)
+        }
+    }
+
+    private fun indexByUpstreamCause(runs: List<RunSummary>): Map<Pair<String, Int>, List<RunSummary>> {
+        val index = HashMap<Pair<String, Int>, MutableList<RunSummary>>()
+        for (run in runs) {
+            for (cause in run.causes) {
+                val project = cause.upstreamProject ?: continue
+                val build = cause.upstreamBuild ?: continue
+                if (cause.kind != CauseKind.UPSTREAM) continue
+                val key = DownstreamMatcher.normalizeUpstreamProject(project) to build
+                index.getOrPut(key) { ArrayList(2) }.add(run)
             }
         }
+        return index
+    }
 
-    private fun findLinkedDownstreamRefs(
-        runs: List<RunSummary>,
-        parent: RunSummary,
-        profile: ResolvedProfileConfig,
-    ): List<DownstreamRunRef> {
-        val parentKey = toUpstreamBuildKey(parent, profile) ?: return emptyList()
-        return runs.mapNotNull { candidate ->
-            val buildNumber = candidate.number ?: return@mapNotNull null
-            if (candidate.runId == parent.runId || !(candidate triggeredBy parentKey)) {
-                return@mapNotNull null
+    private fun lookupDownstreamRuns(
+        index: Map<Pair<String, Int>, List<RunSummary>>,
+        parentKey: UpstreamBuildKey,
+    ): List<RunSummary> {
+        val seen = LinkedHashSet<String>()
+        return buildList {
+            for (project in parentKey.expectedProjects) {
+                for (candidate in index[project to parentKey.number].orEmpty()) {
+                    if (seen.add(candidate.runId)) {
+                        add(candidate)
+                    }
+                }
             }
+        }
+    }
+
+    private fun lookupDownstreamRefs(
+        index: Map<Pair<String, Int>, List<RunSummary>>,
+        parent: RunSummary,
+        parentKey: UpstreamBuildKey,
+        profile: ResolvedProfileConfig,
+    ): List<DownstreamRunRef> =
+        lookupDownstreamRuns(index, parentKey).mapNotNull { candidate ->
+            val buildNumber = candidate.number ?: return@mapNotNull null
+            if (candidate.runId == parent.runId) return@mapNotNull null
             DownstreamRunRef(
                 runId = candidate.runId,
                 jobPath = profile.fullPathForJobRef(candidate.job),
@@ -129,7 +156,6 @@ internal object DownstreamAndMineResolver {
                 url = candidate.url,
             )
         }
-    }
 
     private fun isDirectMineRun(
         run: RunSummary,
@@ -153,22 +179,22 @@ internal object DownstreamAndMineResolver {
         selectedIds: MutableSet<String>,
         profile: ResolvedProfileConfig,
     ) {
-        var addedAny = true
-        while (addedAny) {
-            val seedKeys =
-                allRuns
-                    .asSequence()
-                    .filter { it.runId in selectedIds }
-                    .mapNotNull { toUpstreamBuildKey(it, profile) }
-                    .toList()
-            val newlyTriggered =
-                allRuns
-                    .asSequence()
-                    .filter { it.runId !in selectedIds }
-                    .filter { candidate -> seedKeys.any { seed -> candidate triggeredBy seed } }
-                    .map(RunSummary::runId)
-                    .toList()
-            addedAny = selectedIds.addAll(newlyTriggered)
+        if (selectedIds.isEmpty()) return
+        val index = indexByUpstreamCause(allRuns)
+        val queue = ArrayDeque<RunSummary>()
+        for (run in allRuns) {
+            if (run.runId in selectedIds) {
+                queue.addLast(run)
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val parentKey = toUpstreamBuildKey(current, profile) ?: continue
+            for (downstream in lookupDownstreamRuns(index, parentKey)) {
+                if (selectedIds.add(downstream.runId)) {
+                    queue.addLast(downstream)
+                }
+            }
         }
     }
 

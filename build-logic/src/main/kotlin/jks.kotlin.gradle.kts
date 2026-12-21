@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.jkscli"
-version = "0.6.1-SNAPSHOT"
+version = "0.6.2-SNAPSHOT"
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val jdkVersion = libs.findVersion("jdk").get().requiredVersion.toInt()
@@ -20,6 +20,7 @@ kotlin {
     jvmToolchain(jdkVersion)
     compilerOptions {
         extraWarnings = true
+        allWarningsAsErrors = true
     }
 }
 
@@ -29,7 +30,7 @@ detekt {
     allRules = false
     config.setFrom(isolated.rootProject.projectDirectory.file("config/detekt/detekt.yml"))
     parallel = true
-    ignoreFailures = true
+    ignoreFailures = false
 }
 
 @Suppress("UnstableApiUsage")

@@ -27,11 +27,13 @@ internal class TailLineRingBuffer(
 
     private val lines = ArrayDeque<ByteArrayOutputStream>(maxLines.coerceAtMost(1024))
     private var currentLine: ByteArrayOutputStream? = null
+    private var lastByteWritten: Byte? = null
 
     override fun write(b: Int) {
         val byte = b.toByte()
         val line = ensureCurrentLine()
         line.write(b)
+        lastByteWritten = byte
         if (byte == LF) {
             currentLine = null
         }
@@ -50,9 +52,11 @@ internal class TailLineRingBuffer(
             val line = ensureCurrentLine()
             if (lfIdx == -1) {
                 line.write(b, pos, end - pos)
+                lastByteWritten = b[end - 1]
                 return
             }
             line.write(b, pos, lfIdx - pos + 1)
+            lastByteWritten = LF
             currentLine = null
             pos = lfIdx + 1
         }
@@ -60,14 +64,12 @@ internal class TailLineRingBuffer(
 
     fun writeTo(target: OutputStream): TailWriteResult {
         var total = 0L
-        var lastByte: Byte? = null
         for (line in lines) {
             if (line.size() == 0) continue
             line.writeTo(target)
             total += line.size().toLong()
-            lastByte = line.lastByteOrNull()
         }
-        return TailWriteResult(bytesWritten = total, endsWithNewline = lastByte == LF)
+        return TailWriteResult(bytesWritten = total, endsWithNewline = total > 0L && lastByteWritten == LF)
     }
 
     private fun ensureCurrentLine(): ByteArrayOutputStream {
@@ -90,12 +92,6 @@ internal class TailLineRingBuffer(
             if (buf[i] == LF) return i
         }
         return -1
-    }
-
-    private fun ByteArrayOutputStream.lastByteOrNull(): Byte? {
-        if (size() == 0) return null
-        val bytes = toByteArray()
-        return bytes[bytes.lastIndex]
     }
 
     private companion object {

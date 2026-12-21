@@ -158,21 +158,23 @@ object TimestampWaitParser {
             if (timestamp == null) return
             val enclosingStage = scopes.asReversed().firstNotNullOfOrNull { (it as? Scope.Stage)?.name }
             val inMultiBranchParallel = parallelDepth > 0 && (parallelBranchCount > 1 || parallelStagesSeen.size > 1)
-            pendingNodes.addLast(
+            val newNode =
                 PendingNode(
                     startInstant = timestamp,
                     stageName = enclosingStage,
                     ambiguous = inMultiBranchParallel,
-                ),
-            )
+                )
+            pendingNodes.addLast(newNode)
             if (inMultiBranchParallel || pendingNodes.size > 1) {
-                markAllPendingAmbiguous()
+                markUnmarkedPendingAmbiguous(newNode)
             }
         }
 
-        private fun markAllPendingAmbiguous() {
+        private fun markUnmarkedPendingAmbiguous(newNode: PendingNode) {
             anyAmbiguousWait = true
-            for (p in pendingNodes) {
+            // Only scan pending nodes that are not already marked ambiguous (keeps overlapping bursts O(1) amortized).
+            for (p in pendingNodes.asReversed()) {
+                if (p !== newNode && p.ambiguous) break
                 p.ambiguous = true
                 markScopeAmbiguous(p.stageName)
             }
