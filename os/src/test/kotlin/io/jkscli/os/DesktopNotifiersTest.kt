@@ -108,6 +108,22 @@ class DesktopNotifiersTest {
             notifyRunner.calls.single().command,
         )
 
+        // notify-send passes --icon=<path> when jks-logo.png exists.
+        val iconRunner = RecordingProcessRunner()
+        val fakeIcon = java.nio.file.Path.of("/opt/jks/jks-logo.png")
+        val iconNotify =
+            LinuxDesktopNotifier(
+                processRunner = iconRunner,
+                env = mapOf("DISPLAY" to ":0"),
+                executableLookup = { name -> if (name == "notify-send") "/usr/bin/notify-send" else null },
+                iconPathResolver = { fakeIcon },
+            )
+        assertEquals(NotificationDeliveryResult.Delivered, iconNotify.send(DesktopNotification("jks", "ok")))
+        assertEquals(
+            listOf("/usr/bin/notify-send", "--app-name=jks", "--icon=/opt/jks/jks-logo.png", "--", "jks", "ok"),
+            iconRunner.calls.single().command,
+        )
+
         // notify-send failure is NOT retried via gdbus.
         val failingNotifyRunner = RecordingProcessRunner { _, _, _ -> ProcessResult(1, "", "dbus error secret-xyz") }
         val failingNotify =
@@ -195,7 +211,24 @@ class DesktopNotifiersTest {
         assertTrue(script.contains("CreateTextNode"))
         assertFalse(script.contains("whoami"))
         assertFalse(script.contains("<toast>"))
-        assertEquals("jks\n$body\n", call.stdin)
+        assertTrue(script.contains("appLogoOverride"))
+        assertEquals("jks\n$body\n\n", call.stdin)
+
+        // Icon URI is passed on the third stdin line when logo exists.
+        val iconWinRunner = RecordingProcessRunner()
+        val winIcon = java.nio.file.Files.createTempFile("jks-logo", ".png")
+        try {
+            val winWithIcon =
+                WindowsDesktopNotifier(
+                    processRunner = iconWinRunner,
+                    env = mapOf("SystemRoot" to """C:\Windows"""),
+                    iconPathResolver = { winIcon },
+                )
+            assertEquals(NotificationDeliveryResult.Delivered, winWithIcon.send(DesktopNotification("jks", "ok")))
+            assertEquals("jks\nok\n${winIcon.toUri().toASCIIString()}\n", iconWinRunner.calls.single().stdin)
+        } finally {
+            java.nio.file.Files.deleteIfExists(winIcon)
+        }
 
         // Non-zero exit and relative SystemRoot fallback.
         val failingWin = WindowsDesktopNotifier(RecordingProcessRunner { _, _, _ -> ProcessResult(1, "", "win-secret") }, env = mapOf("SystemRoot" to "relative\\dir"))

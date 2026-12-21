@@ -134,7 +134,7 @@ class WatchNotificationOptionAndDispatcherTest {
         ordered.submitPass(listOf(sampleEvent(11, NotificationOutcome.SUCCESS)))
         ordered.close()
         assertEquals(1, factoryCalls.get())
-        assertEquals(listOf("svc #10 · FAILURE", "svc #11 · SUCCESS"), sent.map(DesktopNotification::body))
+        assertEquals(listOf("Build #10 on project svc failed", "Build #11 on project svc passed"), sent.map(DesktopNotification::body))
         assertTrue(warnings.isEmpty())
 
         // First failure disables further attempts and warns once with fixed message (no raw backend error).
@@ -322,7 +322,7 @@ class WatchNotificationOptionAndDispatcherTest {
         assertFalse(body.contains("\u202E"))
         assertFalse(body.contains("52;c;evil"))
         assertFalse(body.contains("\n"))
-        assertEquals("ab c #42 · FAILURE", body)
+        assertEquals("Build #42 on project ab c failed", body)
 
         // Review #1: Error / LinkageError / CancellationException from backend disables delivery and warns once without leaking message.
         val errorWarnings = CopyOnWriteArrayList<String>()

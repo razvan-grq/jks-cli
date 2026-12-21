@@ -173,7 +173,7 @@ jobs:
           mkdir -p "$STAGE"
           cp cli/build/native/nativeCompile/jks "$STAGE/jks"
           chmod +x "$STAGE/jks"
-          cp LICENSE README.md SKILL.md "$STAGE/"
+          cp LICENSE README.md SKILL.md docs/assets/jks-logo.png "$STAGE/"
 
           ARCHIVE="jks-${RELEASE_TAG}-${TARGET}.tar.gz"
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
@@ -199,7 +199,7 @@ jobs:
           $stage = Join-Path "dist" $stageName
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "cli\build\native\nativeCompile\jks.exe" (Join-Path $stage "jks.exe")
-          Copy-Item "LICENSE", "README.md", "SKILL.md" $stage
+          Copy-Item "LICENSE", "README.md", "SKILL.md", "docs/assets/jks-logo.png" $stage
 
           $archive = "$stageName.zip"
           $archivePath = Join-Path "dist" $archive

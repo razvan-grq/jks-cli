@@ -7,12 +7,12 @@ Detailed notes moved out of the top-level [README.md](../README.md) so the landi
 `jks run watch` supports opt-in local desktop alerts in both editions via `--notify`, `--notify=all`, or `--notify=failure` (lowercase, attached with `=`; bare `--notify` means `all`). Omitting it disables notifications and OS probing completely. Not supported on `run start --watch`.
 
 - **Foreground lifetime only:** alerts stop when `jks run watch` exits; there is no background daemon or persistent subscription.
-- **Lock-screen visibility:** notifications use title `jks` and include only a configured job alias (or `Build`), build/queue number, outcome, and duration (or aggregate counts when multiple builds complete in one polling pass) — never branch names, PR titles, parameters, URLs, logs, or tokens. OS banners may still appear on lock screens depending on OS privacy settings.
+- **Lock-screen visibility & formatting:** notifications use title `jks` and show `Build #<n> on project <alias> <passed|failed|unstable|aborted|not built> (<duration>)` (or `Queue #q<id> on project <alias> cancelled`, or aggregate counts when multiple builds complete in one pass) — never branch names, PR titles, parameters, URLs, logs, or tokens. Plain text is used across all OSes (inline red/green colors and bold spans are not reliably supported by native helpers). OS banners may still appear on lock screens depending on OS privacy settings.
 - **Best-effort & non-blocking:** on unavailable/headless backends, permission denial, or timeout, `jks` warns once on stderr (even with `-q`/`--quiet`) and leaves stdout, JSON, archives, and exit codes unchanged.
-- **System helpers & permissions:**
-  - **macOS:** built-in `/usr/bin/osascript` (Notification Center permission for Terminal / Script Editor may be required).
-  - **Linux:** `notify-send` (`libnotify-bin`) or `gdbus` (`glib2`) with an active desktop session (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, or `WAYLAND_DISPLAY`).
-  - **Windows:** built-in Windows PowerShell WinRT toast notifications (respects Windows notification / Focus Assist settings).
+- **System helpers, icons & permissions:**
+  - **macOS:** built-in `/usr/bin/osascript` (Notification Center permission for Terminal / Script Editor may be required; macOS `osascript` always displays Script Editor's icon).
+  - **Linux:** `notify-send` (`libnotify-bin`) or `gdbus` (`glib2`) with an active desktop session (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, or `WAYLAND_DISPLAY`); automatically attaches `jks-logo.png` when installed under `$XDG_DATA_HOME/jks/` or `~/.local/share/jks/`.
+  - **Windows:** built-in Windows PowerShell WinRT toast notifications (respects Windows notification / Focus Assist settings); automatically attaches `jks-logo.png` when installed under `%LOCALAPPDATA%\Programs\jks\`.
 
 ## Running Safely With AI Agents
 

@@ -131,19 +131,19 @@ class NotificationsTest {
                 sanitizeText = { it },
                 formatDuration = { "2m 14s" },
             )
-        assertEquals(DesktopNotification("jks", "service-a #42 · SUCCESS · 2m 14s"), renderedSingle)
+        assertEquals(DesktopNotification("jks", "Build #42 on project service-a passed (2m 14s)"), renderedSingle)
 
         // 0ms duration included; blank formatted duration omitted.
         assertEquals(
-            DesktopNotification("jks", "service-a #42 · SUCCESS · 0ms"),
+            DesktopNotification("jks", "Build #42 on project service-a passed (0ms)"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(durationMillis = 0L)), { it }, { "0ms" }),
         )
         assertEquals(
-            DesktopNotification("jks", "service-a #42 · SUCCESS"),
+            DesktopNotification("jks", "Build #42 on project service-a passed"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(durationMillis = 5_000L)), { it }, { "   " }),
         )
 
-        // Unmapped job falls back to "Build", negative/null duration omitted.
+        // Unmapped job omits `on project ...`, negative/null duration omitted.
         val unmapped =
             WatchCompletionEvent(
                 key = WatchEventKey("work", "Secret/Folder/Job", "secret-branch", RunRef.BuildNumber(7)),
@@ -153,14 +153,14 @@ class NotificationsTest {
                 durationMillis = -5L,
             )
         assertEquals(
-            DesktopNotification("jks", "Build #7 · FAILURE"),
+            DesktopNotification("jks", "Build #7 failed"),
             NotificationMessageFormatter.formatBatch(listOf(unmapped), { it }, { "bad" }),
         )
 
-        // Control-only alias falls back to "Build".
+        // Control-only alias omits `on project ...`.
         val blankAlias = single.copy(configuredJobAlias = "   ", durationMillis = null)
         assertEquals(
-            DesktopNotification("jks", "Build #42 · SUCCESS"),
+            DesktopNotification("jks", "Build #42 passed"),
             NotificationMessageFormatter.formatBatch(listOf(blankAlias), { "" }, { "0ms" }),
         )
 
@@ -174,20 +174,20 @@ class NotificationsTest {
                 durationMillis = 12_000L,
             )
         assertEquals(
-            DesktopNotification("jks", "service-a #q7 · Queue cancelled"),
+            DesktopNotification("jks", "Queue #q7 on project service-a cancelled"),
             NotificationMessageFormatter.formatBatch(listOf(cancelledQueue), { it }, { "12s" }),
         )
 
         // Exact alias boundary: 64 code points kept verbatim; 65 truncated to 63 + ellipsis.
         val exact64 = "a".repeat(NotificationMessageFormatter.MAX_ALIAS_CODE_POINTS)
         assertEquals(
-            DesktopNotification("jks", "$exact64 #42 · SUCCESS"),
+            DesktopNotification("jks", "Build #42 on project $exact64 passed"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(configuredJobAlias = exact64, durationMillis = null)), { it }, { "" }),
         )
         val over65 = "🚀".repeat(65)
         val truncatedAliasBody =
             NotificationMessageFormatter.formatBatch(listOf(single.copy(configuredJobAlias = over65, durationMillis = null)), { it }, { "" })!!.body
-        assertTrue(truncatedAliasBody.startsWith("🚀".repeat(63) + "\u2026 #42 · SUCCESS"))
+        assertTrue(truncatedAliasBody.startsWith("Build #42 on project " + "🚀".repeat(63) + "\u2026 passed"))
 
         // Forced body truncation past 240 code points preserves valid UTF-16 surrogate pairs.
         val hugeDuration = "🚀".repeat(250)

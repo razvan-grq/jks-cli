@@ -184,6 +184,7 @@ internal class LinuxDesktopNotifier(
     private val processRunner: ProcessRunner,
     private val env: Map<String, String> = System.getenv(),
     private val executableLookup: (String) -> String? = { name -> findPosixExecutableOnPath(name, env) },
+    private val iconPathResolver: () -> Path? = { resolveLinuxIconPath(env) },
 ) : DesktopNotifier {
     override fun send(
         notification: DesktopNotification,
@@ -194,12 +195,22 @@ internal class LinuxDesktopNotifier(
         }
         val (title, body) = sanitizeNotification(notification)
         val escapedBody = NotificationPayloadEncoder.escapeXmlMarkup(body)
+        val iconPath = iconPathResolver()?.toString()?.takeIf(::isSafeIconPathString)
 
         val notifySend = executableLookup(NOTIFY_SEND_BIN)
         if (notifySend != null) {
+            val command =
+                buildList {
+                    add(notifySend)
+                    add("--app-name=jks")
+                    if (iconPath != null) add("--icon=$iconPath")
+                    add("--")
+                    add(title)
+                    add(escapedBody)
+                }
             return executeNotificationCommand(
                 processRunner = processRunner,
-                command = listOf(notifySend, "--app-name=jks", "--", title, escapedBody),
+                command = command,
                 timeoutMillis = timeoutMillis,
                 backendName = NOTIFY_SEND_BIN,
             )
@@ -216,7 +227,7 @@ internal class LinuxDesktopNotifier(
                 "--method=org.freedesktop.Notifications.Notify",
                 NotificationPayloadEncoder.escapeGVariantString("jks"),
                 "0",
-                NotificationPayloadEncoder.escapeGVariantString(""),
+                NotificationPayloadEncoder.escapeGVariantString(iconPath.orEmpty()),
                 NotificationPayloadEncoder.escapeGVariantString(title),
                 NotificationPayloadEncoder.escapeGVariantString(escapedBody),
                 "[]",
@@ -250,19 +261,21 @@ internal class LinuxDesktopNotifier(
 internal class WindowsDesktopNotifier(
     private val processRunner: ProcessRunner,
     private val env: Map<String, String> = System.getenv(),
+    private val iconPathResolver: () -> Path? = { resolveWindowsIconPath(env) },
 ) : DesktopNotifier {
     override fun send(
         notification: DesktopNotification,
         timeoutMillis: Long,
     ): NotificationDeliveryResult {
         val (title, body) = sanitizeNotification(notification)
+        val iconUri = iconPathResolver()?.let { runCatching { it.toUri().toASCIIString() }.getOrNull() }.orEmpty()
         val powerShell = WindowsExecutableResolver.resolveWindowsPowerShell(env)
         val command = listOf(powerShell, "-NoProfile", "-NonInteractive", "-Command", TOAST_SCRIPT)
         return executeNotificationCommand(
             processRunner = processRunner,
             command = command,
             timeoutMillis = timeoutMillis,
-            stdin = "$title\n$body\n",
+            stdin = listOf(title, body, iconUri).joinToString(separator = "\n", postfix = "\n"),
             backendName = "powershell",
         )
     }
@@ -273,6 +286,7 @@ internal class WindowsDesktopNotifier(
             $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
             $title = $reader.ReadLine()
             $body = $reader.ReadLine()
+            $iconUri = $reader.ReadLine()
             if ($null -eq $title) { $title = 'jks' }
             if ($null -eq $body) { $body = '' }
             [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
@@ -288,6 +302,12 @@ internal class WindowsDesktopNotifier(
             $text2.AppendChild($xml.CreateTextNode($body)) > $null
             $binding.AppendChild($text1) > $null
             $binding.AppendChild($text2) > $null
+            if (-not [string]::IsNullOrWhiteSpace($iconUri)) {
+                $image = $xml.CreateElement('image')
+                $image.SetAttribute('placement', 'appLogoOverride')
+                $image.SetAttribute('src', $iconUri)
+                $binding.AppendChild($image) > $null
+            }
             $visual.AppendChild($binding) > $null
             $toast.AppendChild($visual) > $null
             $xml.AppendChild($toast) > $null
@@ -344,3 +364,23 @@ internal fun findPosixExecutableOnPath(
         .map { dirPath -> dirPath.resolve(name) }
         .firstOrNull { candidate -> Files.isRegularFile(candidate) && Files.isExecutable(candidate) }
         ?.toString()
+
+internal fun resolveLinuxIconPath(env: Map<String, String>): Path? {
+    val xdg = env["XDG_DATA_HOME"]?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it) }.getOrNull() }?.takeIf(Path::isAbsolute)
+    val base =
+        xdg ?: env["HOME"]?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it) }.getOrNull() }?.takeIf(Path::isAbsolute)?.resolve(".local/share")
+            ?: return null
+    val candidate = base.resolve("jks").resolve(LOGO_FILE_NAME)
+    return candidate.takeIf(Files::isRegularFile)
+}
+
+internal fun resolveWindowsIconPath(env: Map<String, String>): Path? {
+    val localAppData = env["LOCALAPPDATA"]?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it) }.getOrNull() } ?: return null
+    val candidate = localAppData.resolve("Programs").resolve("jks").resolve(LOGO_FILE_NAME)
+    return candidate.takeIf(Files::isRegularFile)
+}
+
+private fun isSafeIconPathString(path: String): Boolean =
+    path.isNotEmpty() && path.none { it.code < 0x20 || it.code == 0x7F }
+
+private const val LOGO_FILE_NAME = "jks-logo.png"

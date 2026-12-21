@@ -64,7 +64,7 @@ try {
     $extractedDir = Join-Path $tmpDir "jks-$tag-windows-x86_64"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $extractedDir "jks.exe") -Destination (Join-Path $InstallDir "jks.exe") -Force
-    foreach ($doc in @("SKILL.md", "README.md", "LICENSE")) {
+    foreach ($doc in @("SKILL.md", "README.md", "LICENSE", "jks-logo.png")) {
         $src = Join-Path $extractedDir $doc
         if (Test-Path -LiteralPath $src) {
             Copy-Item -LiteralPath $src -Destination (Join-Path $InstallDir $doc) -Force

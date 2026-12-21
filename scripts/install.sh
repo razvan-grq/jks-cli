@@ -198,7 +198,7 @@ EXTRACTED_DIR="${TMP_DIR}/jks-${TAG}-${TARGET}"
 mkdir -p "$INSTALL_DIR" "$SHARE_DIR"
 install -m 0755 "${EXTRACTED_DIR}/jks" "${INSTALL_DIR}/jks"
 
-for doc in SKILL.md README.md LICENSE; do
+for doc in SKILL.md README.md LICENSE jks-logo.png; do
     if [ -f "${EXTRACTED_DIR}/${doc}" ]; then
         cp "${EXTRACTED_DIR}/${doc}" "${SHARE_DIR}/${doc}"
     fi

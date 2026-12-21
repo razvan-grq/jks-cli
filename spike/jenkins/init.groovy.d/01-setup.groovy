@@ -58,6 +58,7 @@ pipeline {
         stage('Run E2E') {
             steps {
                 echo "Running E2E suite=${params.SUITE}"
+                sleep time: 90, unit: 'SECONDS'
                 writeFile file: 'junit.xml', text: '<testsuite name="e2e" tests="2" failures="0" skipped="1"><testcase classname="E2E" name="testPass"/><testcase classname="E2E" name="testSkip"><skipped/></testcase></testsuite>'
                 junit 'junit.xml'
                 writeFile file: 'result.txt', text: 'downstream-artifact-ok'
@@ -86,7 +87,7 @@ pipeline {
         stage('Build') {
             steps {
                 echo "Building filter=${params.TEST_FILTER} env=${params.TARGET_ENV}"
-                sleep time: 1, unit: 'SECONDS'
+                sleep time: 120, unit: 'SECONDS'
                 writeFile file: 'build-report.txt', text: 'parent-artifact-content'
                 archiveArtifacts artifacts: 'build-report.txt'
                 writeFile file: 'unit.xml', text: '<testsuite name="unit" tests="2" failures="0"><testcase classname="Unit" name="testA"/><testcase classname="Unit" name="testB"/></testsuite>'

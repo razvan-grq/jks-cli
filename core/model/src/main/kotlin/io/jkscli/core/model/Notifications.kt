@@ -43,12 +43,12 @@ enum class NotificationOutcome(
     val groupLabel: String,
     val matchesFailureOnly: Boolean,
 ) {
-    FAILURE(displayLabel = "FAILURE", groupLabel = "failed", matchesFailureOnly = true),
-    UNSTABLE(displayLabel = "UNSTABLE", groupLabel = "unstable", matchesFailureOnly = true),
-    SUCCESS(displayLabel = "SUCCESS", groupLabel = "succeeded", matchesFailureOnly = false),
-    ABORTED(displayLabel = "ABORTED", groupLabel = "aborted", matchesFailureOnly = false),
-    NOT_BUILT(displayLabel = "NOT_BUILT", groupLabel = "not built", matchesFailureOnly = false),
-    QUEUE_CANCELLED(displayLabel = "Queue cancelled", groupLabel = "cancelled", matchesFailureOnly = false),
+    FAILURE(displayLabel = "failed", groupLabel = "failed", matchesFailureOnly = true),
+    UNSTABLE(displayLabel = "unstable", groupLabel = "unstable", matchesFailureOnly = true),
+    SUCCESS(displayLabel = "passed", groupLabel = "succeeded", matchesFailureOnly = false),
+    ABORTED(displayLabel = "aborted", groupLabel = "aborted", matchesFailureOnly = false),
+    NOT_BUILT(displayLabel = "not built", groupLabel = "not built", matchesFailureOnly = false),
+    QUEUE_CANCELLED(displayLabel = "cancelled", groupLabel = "cancelled", matchesFailureOnly = false),
     ;
 
     companion object {
@@ -209,26 +209,26 @@ object NotificationMessageFormatter {
         sanitizeText: (String) -> String,
         formatDuration: (Long) -> String,
     ): String {
-        val rawLabel =
+        val alias =
             event.configuredJobAlias
                 ?.let(sanitizeText)
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
                 ?.let { boundCodePoints(it, MAX_ALIAS_CODE_POINTS) }
-                ?: FALLBACK_JOB_LABEL
-        val parts =
-            buildList {
-                add("$rawLabel ${event.ref.format()}")
-                add(event.outcome.displayLabel)
-                if (event.outcome != NotificationOutcome.QUEUE_CANCELLED) {
-                    event.durationMillis
-                        ?.takeIf { it >= 0L }
-                        ?.let(formatDuration)
-                        ?.takeIf(String::isNotBlank)
-                        ?.let { add(sanitizeText(it)) }
-                }
+        val subject = if (event.outcome == NotificationOutcome.QUEUE_CANCELLED) "Queue" else FALLBACK_JOB_LABEL
+        val projectClause = if (alias != null) " on project $alias" else ""
+        val durationSuffix =
+            if (event.outcome != NotificationOutcome.QUEUE_CANCELLED) {
+                event.durationMillis
+                    ?.takeIf { it >= 0L }
+                    ?.let(formatDuration)
+                    ?.takeIf(String::isNotBlank)
+                    ?.let { " (${sanitizeText(it)})" }
+                    .orEmpty()
+            } else {
+                ""
             }
-        return parts.joinToString(SEPARATOR)
+        return "$subject ${event.ref.format()}$projectClause ${event.outcome.displayLabel}$durationSuffix"
     }
 
     private fun formatGroup(events: List<WatchCompletionEvent>): String {
