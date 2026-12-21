@@ -120,7 +120,7 @@ class DesktopNotifiersTest {
             )
         assertEquals(NotificationDeliveryResult.Delivered, iconNotify.send(DesktopNotification("jks", "ok")))
         assertEquals(
-            listOf("/usr/bin/notify-send", "--app-name=jks", "--icon=/opt/jks/jks-logo.png", "--", "jks", "ok"),
+            listOf("/usr/bin/notify-send", "--app-name=jks", "--icon=$fakeIcon", "--", "jks", "ok"),
             iconRunner.calls.single().command,
         )
 
@@ -177,12 +177,14 @@ class DesktopNotifiersTest {
         // findPosixExecutableOnPath skips empty, relative, non-executable files and directories.
         val tmpDir = java.nio.file.Files.createTempDirectory("jks-path-test")
         try {
-            val nonExec = java.nio.file.Files.writeString(tmpDir.resolve("tool"), "x")
-            java.nio.file.Files.createDirectory(tmpDir.resolve("dirtool"))
-            assertEquals(null, findPosixExecutableOnPath("dirtool", mapOf("PATH" to tmpDir.toString())))
-            assertEquals(null, findPosixExecutableOnPath("tool", mapOf("PATH" to ":.:relative:${tmpDir}")))
-            nonExec.toFile().setExecutable(true)
-            assertEquals(nonExec.toString(), findPosixExecutableOnPath("tool", mapOf("PATH" to ":.:relative:${tmpDir}")))
+            if (tmpDir.fileSystem.supportedFileAttributeViews().contains("posix")) {
+                val nonExec = java.nio.file.Files.writeString(tmpDir.resolve("tool"), "x")
+                java.nio.file.Files.createDirectory(tmpDir.resolve("dirtool"))
+                assertEquals(null, findPosixExecutableOnPath("dirtool", mapOf("PATH" to tmpDir.toString())))
+                assertEquals(null, findPosixExecutableOnPath("tool", mapOf("PATH" to ":.:relative:${tmpDir}")))
+                nonExec.toFile().setExecutable(true)
+                assertEquals(nonExec.toString(), findPosixExecutableOnPath("tool", mapOf("PATH" to ":.:relative:${tmpDir}")))
+            }
         } finally {
             tmpDir.toFile().deleteRecursively()
         }
@@ -207,6 +209,8 @@ class DesktopNotifiersTest {
         assertTrue(call.command.contains("-NoProfile"))
         assertTrue(call.command.contains("-NonInteractive"))
         val script = call.command.last()
+        assertTrue(script.startsWith("\$ErrorActionPreference = 'Stop'"), script)
+        assertFalse('"' in script, "Toast PowerShell script must not contain double quotes")
         assertTrue(script.contains("StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)"))
         assertTrue(script.contains("CreateTextNode"))
         assertFalse(script.contains("whoami"))
@@ -236,6 +240,75 @@ class DesktopNotifiersTest {
         assertIs<NotificationDeliveryResult.Failed>(winFail)
         assertFalse(winFail.reason.contains("win-secret"))
         assertTrue(WindowsExecutableResolver.resolveWindowsPowerShell(mapOf("SystemRoot" to "relative\\dir")).startsWith("C:\\Windows"))
+    }
+
+    @Test
+    @Spec("CLI-09", "RELEASE-05")
+    fun `resolveWindowsIconPath looks up LOCALAPPDATA case-insensitively`() {
+        val tempDir = java.nio.file.Files.createTempDirectory("jks-win-icon")
+        try {
+            assertEquals(null, resolveWindowsIconPath(mapOf("LocalAppData" to tempDir.toString())))
+            val logo =
+                java.nio.file.Files.createDirectories(tempDir.resolve("Programs").resolve("jks"))
+                    .resolve("jks-logo.png")
+            java.nio.file.Files.writeString(logo, "png-bytes")
+
+            assertEquals(logo, resolveWindowsIconPath(mapOf("LocalAppData" to tempDir.toString())))
+            assertEquals(logo, resolveWindowsIconPath(mapOf("localappdata" to tempDir.toString())))
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    @Spec("CLI-09", "RELEASE-05")
+    fun `Windows toast PowerShell script parses and builds escaped WinRT XML without showing a toast`() {
+        if (KeychainPlatform.detect() != KeychainPlatform.WINDOWS) return
+
+        val recording = RecordingProcessRunner()
+        WindowsDesktopNotifier(recording, env = mapOf("SystemRoot" to """C:\Windows"""))
+            .send(DesktopNotification("jks", "ok"))
+        val toastScript = recording.calls.single().command.last()
+
+        val parseScript =
+            $$"""
+            $ErrorActionPreference = 'Stop'
+            $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+            $src = $reader.ReadToEnd()
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+                $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }
+                exit 1
+            }
+            """.trimIndent()
+        val runner = JvmProcessRunner()
+        val result =
+            runner.runWithInput(
+                command = WindowsExecutableResolver.buildPowerShellCommand(parseScript),
+                stdin = toastScript,
+                timeoutMillis = 10_000L,
+            )
+        assertEquals(0, result.exitCode, "PowerShell parser reported syntax errors: ${result.stderr}")
+
+        // Also exercise the real WinRT XML DOM construction portion (before CreateToastNotifier) without showing any toast.
+        val notifierMarker = $$"$notifier ="
+        val markerIdx = toastScript.indexOf(notifierMarker)
+        assertTrue(markerIdx > 0, "Expected CreateToastNotifier block in TOAST_SCRIPT")
+        val xmlBuildScript = toastScript.substring(0, markerIdx) + $$"[Console]::Out.Write($xml.GetXml())"
+        val maliciousBody = """<toast>$(whoami)</toast>"""
+        val xmlResult =
+            runner.runWithInput(
+                command = WindowsExecutableResolver.buildPowerShellCommand(xmlBuildScript),
+                stdin = "jks\n$maliciousBody\n\n",
+                timeoutMillis = 10_000L,
+            )
+        assertEquals(0, xmlResult.exitCode, "WinRT XML DOM construction failed: ${xmlResult.stderr}")
+        assertTrue("<text>jks</text>" in xmlResult.stdout, xmlResult.stdout)
+        assertTrue("<text>&lt;toast&gt;$(whoami)&lt;/toast&gt;</text>" in xmlResult.stdout, xmlResult.stdout)
+        assertFalse(maliciousBody in xmlResult.stdout, xmlResult.stdout)
+        assertFalse("<image" in xmlResult.stdout, xmlResult.stdout)
     }
 
     @Test

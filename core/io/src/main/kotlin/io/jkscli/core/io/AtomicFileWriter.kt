@@ -10,7 +10,9 @@ import okio.source
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
@@ -31,6 +33,9 @@ import kotlin.uuid.Uuid
  */
 @Spec("IO-05")
 object AtomicFileWriter {
+    private const val WINDOWS_REPLACE_MAX_ATTEMPTS = 10
+    private const val WINDOWS_RETRY_BASE_MILLIS = 5L
+
     private val OWNER_ONLY_FILE_PERMS: Set<PosixFilePermission> =
         setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 
@@ -152,7 +157,7 @@ object AtomicFileWriter {
                 }
                 moveToTarget(tempPath, targetPath, replaceExisting)
                 committed = true
-            } catch (e: java.nio.file.FileAlreadyExistsException) {
+            } catch (e: FileAlreadyExistsException) {
                 throw UsageException(
                     "Refusing to overwrite existing file '$targetPath'. Pass --overwrite to replace existing files.",
                     e,
@@ -200,7 +205,7 @@ object AtomicFileWriter {
                 runCatching { createdTemp.deleteIfExists() }
                 throw t
             }
-        } catch (e: java.nio.file.FileAlreadyExistsException) {
+        } catch (e: FileAlreadyExistsException) {
             throw UsageException(
                 "Refusing to overwrite existing file '$normalized'. Pass --overwrite to replace existing files.",
                 e,
@@ -262,10 +267,62 @@ object AtomicFileWriter {
             source.moveTo(target)
             return
         }
+        if (!SafePathResolver.isWindowsHost()) {
+            moveReplacingExisting(source, target)
+            return
+        }
+        moveReplacingOnWindowsWithRetry(source, target)
+    }
+
+    /**
+     * On Windows NTFS, `MoveFileExW` (`ATOMIC_MOVE` + `REPLACE_EXISTING`) transiently throws
+     * `AccessDeniedException` or `FileSystemException` (sharing violation) when concurrent writers
+     * replace the exact same destination file. Bounded retry absorbs that transient race without
+     * masking missing-file or non-overwrite errors.
+     */
+    private fun moveReplacingOnWindowsWithRetry(
+        source: Path,
+        target: Path,
+    ) {
+        var attempt = 1
+        while (true) {
+            try {
+                moveReplacingExisting(source, target)
+                return
+            } catch (e: FileSystemException) {
+                if (!isRetryableWindowsMoveError(e) || attempt >= WINDOWS_REPLACE_MAX_ATTEMPTS) {
+                    throw e
+                }
+                sleepBeforeWindowsRetry(attempt, e)
+                attempt++
+            }
+        }
+    }
+
+    private fun moveReplacingExisting(
+        source: Path,
+        target: Path,
+    ) {
         try {
             source.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: AtomicMoveNotSupportedException) {
             source.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun isRetryableWindowsMoveError(error: FileSystemException): Boolean =
+        error is AccessDeniedException || error.javaClass == FileSystemException::class.java
+
+    private fun sleepBeforeWindowsRetry(
+        attempt: Int,
+        cause: FileSystemException,
+    ) {
+        try {
+            Thread.sleep(WINDOWS_RETRY_BASE_MILLIS * attempt)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            cause.addSuppressed(interrupted)
+            throw cause
         }
     }
 }

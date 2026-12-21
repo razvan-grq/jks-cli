@@ -23,7 +23,7 @@ internal value class WindowsPrincipal(val raw: String) {
     private val accountName: String
         get() = raw.substringAfterLast('\\')
 
-    private val hasDomainPrefix: Boolean
+    val hasDomainPrefix: Boolean
         get() = '\\' in raw
 
     val isBuiltInAdministrators: Boolean
@@ -34,7 +34,7 @@ internal value class WindowsPrincipal(val raw: String) {
         defaultDomain: String? = null,
     ): Boolean {
         if (raw.equals(other.raw, ignoreCase = true)) return true
-        // When one side is unqualified and defaultDomain is known (USERDOMAIN / COMPUTERNAME),
+        // When one side is unqualified and defaultDomain is known (USERDOMAIN),
         // require the domain prefix to match so OTHERDOMAIN\alice never impersonates alice.
         if (other.accountName.isEmpty() || hasDomainPrefix == other.hasDomainPrefix) return false
         if (!accountName.equals(other.accountName, ignoreCase = true)) return false
@@ -79,6 +79,9 @@ private data class WindowsAclSnapshot(
  */
 @Spec("AUTH-01", "RELEASE-04")
 object WindowsAclSecurity {
+    private const val FALLBACK_GRANT_PRINCIPAL = "<YOUR_WINDOWS_USER>"
+    private val UNSAFE_GRANT_CHARS: Set<Char> = setOf('"', '\'', '$', '`', '%')
+
     private val OWNER_FILE_PERMISSIONS: Set<AclEntryPermission> =
         setOf(
             AclEntryPermission.READ_DATA,
@@ -121,13 +124,42 @@ object WindowsAclSecurity {
         val disallowed = findDisallowedAllowPrincipals(snapshot.owner, snapshot.entries, currentUser, currentUserDomain)
         if (disallowed.isNotEmpty()) {
             val principals = disallowed.joinToString(", ", transform = WindowsPrincipal::raw)
-            val remediation =
-                """icacls "$path" /reset && icacls "$path" /inheritance:r /grant:r "%USERNAME%:(R,W)" """.trimEnd()
+            val remediation = buildRemediationHint(path, snapshot.owner, currentUser, currentUserDomain)
             throw AuthException(
-                "Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). Run: $remediation",
+                "Refusing to read '$path': Windows ACL grants access to non-owner principal(s) ($principals). $remediation",
             )
         }
     }
+
+    internal fun buildRemediationHint(
+        path: Path,
+        owner: WindowsPrincipal,
+        currentUser: WindowsPrincipal?,
+        currentUserDomain: String?,
+    ): String {
+        val grantPrincipal = resolveGrantPrincipal(owner, currentUser, currentUserDomain)
+        return """Run 'icacls "$path" /reset' and then 'icacls "$path" /inheritance:r /grant:r "$grantPrincipal:(R,W)"'."""
+    }
+
+    internal fun resolveGrantPrincipal(
+        owner: WindowsPrincipal,
+        currentUser: WindowsPrincipal?,
+        currentUserDomain: String?,
+    ): String {
+        val domain = currentUserDomain.trimmedOrNull()
+        val candidate =
+            when {
+                !owner.isBuiltInAdministrators -> owner.raw.trim()
+                currentUser == null -> null
+                !currentUser.hasDomainPrefix && domain != null -> "$domain\\${currentUser.raw.trim()}"
+                else -> currentUser.raw.trim()
+            }
+        return candidate?.takeIf(::isSafeGrantPrincipal) ?: FALLBACK_GRANT_PRINCIPAL
+    }
+
+    private fun isSafeGrantPrincipal(principal: String): Boolean =
+        principal.isNotBlank() &&
+            principal.none { ch -> ch in UNSAFE_GRANT_CHARS || ch.code < 0x20 || ch.code == 0x7F }
 
     internal fun findDisallowedAllowPrincipals(
         ownerName: String,

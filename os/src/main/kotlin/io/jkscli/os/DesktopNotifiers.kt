@@ -269,8 +269,7 @@ internal class WindowsDesktopNotifier(
     ): NotificationDeliveryResult {
         val (title, body) = sanitizeNotification(notification)
         val iconUri = iconPathResolver()?.let { runCatching { it.toUri().toASCIIString() }.getOrNull() }.orEmpty()
-        val powerShell = WindowsExecutableResolver.resolveWindowsPowerShell(env)
-        val command = listOf(powerShell, "-NoProfile", "-NonInteractive", "-Command", TOAST_SCRIPT)
+        val command = WindowsExecutableResolver.buildPowerShellCommand(TOAST_SCRIPT, env)
         return executeNotificationCommand(
             processRunner = processRunner,
             command = command,
@@ -283,6 +282,7 @@ internal class WindowsDesktopNotifier(
     private companion object {
         val TOAST_SCRIPT: String =
             $$"""
+            $ErrorActionPreference = 'Stop'
             $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
             $title = $reader.ReadLine()
             $body = $reader.ReadLine()
@@ -376,7 +376,7 @@ internal fun resolveLinuxIconPath(env: Map<String, String>): Path? {
 
 internal fun resolveWindowsIconPath(env: Map<String, String>): Path? {
     val localAppData =
-        env["LOCALAPPDATA"]
+        WindowsExecutableResolver.lookupCaseInsensitive(env, "LOCALAPPDATA")
             ?.takeIf(String::isNotBlank)
             ?.let { runCatching { Path.of(it) }.getOrNull() }
             ?.takeIf(Path::isAbsolute)

@@ -8,9 +8,10 @@ import kotlin.io.path.isRegularFile
 /**
  * Resolves bare executable names on Windows strictly against `%PATH%`, skipping empty, relative `.`,
  * and working-directory entries so `CreateProcessW` cannot be hijacked by a malicious binary placed
- * in an untrusted repository directory (`AUTH-08`, `CONFIG-04`).
+ * in an untrusted repository directory (`AUTH-08`, `CONFIG-04`), and builds safe Windows PowerShell
+ * `-Command` invocations (`CLI-09`, `RELEASE-05`).
  */
-@Spec("AUTH-08", "CONFIG-04")
+@Spec("AUTH-08", "CONFIG-04", "CLI-09", "RELEASE-05")
 internal object WindowsExecutableResolver {
     private val DEFAULT_PATHEXT: List<String> = listOf(".COM", ".EXE", ".BAT", ".CMD")
     private val RELATIVE_DOT_ENTRIES: Set<String> = setOf(".", "./", """.\""")
@@ -32,24 +33,41 @@ internal object WindowsExecutableResolver {
         env: Map<String, String> = System.getenv(),
     ): String {
         val candidate =
-            env.entries
-                .firstOrNull { it.key.equals("SystemRoot", ignoreCase = true) }
-                ?.value
+            lookupCaseInsensitive(env, "SystemRoot")
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
-        val systemRoot =
-            candidate?.takeIf { raw ->
-                // Check both POSIX and Windows-style drive/UNC roots so cross-platform tests pass consistently.
-                runCatching { Path.of(raw).isAbsolute }.getOrDefault(false) ||
-                    (raw.length >= 3 && raw[0].isLetter() && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/'))
-            } ?: """C:\Windows"""
+        val systemRoot = candidate?.takeIf(::isSafeLocalSystemRoot) ?: """C:\Windows"""
         return Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe").toString()
     }
 
-    internal fun isWindows(osName: String): Boolean = "win" in osName.lowercase()
+    /**
+     * Builds a plaintext Windows PowerShell `-Command` invocation using single-quoted scripts.
+     * Refuses double quotes so Win32/PowerShell command-line parsing cannot silently strip them,
+     * while avoiding `-EncodedCommand` heuristics in corporate EDR tools.
+     */
+    fun buildPowerShellCommand(
+        script: String,
+        env: Map<String, String> = System.getenv(),
+    ): List<String> {
+        require('"' !in script) {
+            "PowerShell -Command scripts must not contain double quotes (use single quotes to avoid Win32/PowerShell quote stripping)"
+        }
+        return listOf(resolveWindowsPowerShell(env), "-NoProfile", "-NonInteractive", "-Command", script)
+    }
 
-    internal fun isBareExecutable(executable: String): Boolean =
+    fun isWindows(osName: String): Boolean = KeychainPlatform.detect(osName) == KeychainPlatform.WINDOWS
+
+    fun isBareExecutable(executable: String): Boolean =
         '/' !in executable && '\\' !in executable && ':' !in executable
+
+    private fun isSafeLocalSystemRoot(raw: String): Boolean {
+        if (raw.length >= 2 && isPathSeparator(raw[0]) && isPathSeparator(raw[1])) return false
+        // Check both POSIX and Windows-style drive roots so cross-platform tests pass consistently.
+        val isDriveRoot = raw.length >= 3 && raw[0].isLetter() && raw[1] == ':' && isPathSeparator(raw[2])
+        return isDriveRoot || runCatching { Path.of(raw).isAbsolute }.getOrDefault(false)
+    }
+
+    private fun isPathSeparator(ch: Char): Boolean = ch == '\\' || ch == '/'
 
     private fun resolveOnWindowsPath(
         executable: String,
@@ -58,17 +76,22 @@ internal object WindowsExecutableResolver {
     ): Path {
         val excludedDirs = buildExcludedDirs(workingDir)
         val extensions = parsePathExtensions(env)
-        val candidateNames = buildCandidateNames(executable, extensions)
-        val pathVar = lookupCaseInsensitive(env, "PATH").orEmpty()
-
-        for (rawEntry in pathVar.splitToSequence(';')) {
-            val dir = parseSafePathEntry(rawEntry, excludedDirs) ?: continue
-            val match = findExecutableInDir(dir, candidateNames)
-            if (match != null) return match
-        }
-        throw RuntimeJksException(
-            "Failed to start '$executable': executable not found on PATH (working-directory lookup disabled on Windows)",
-        )
+        val safeDirs =
+            lookupCaseInsensitive(env, "PATH")
+                .orEmpty()
+                .splitToSequence(';')
+                .mapNotNull { parseSafePathEntry(it, excludedDirs) }
+                .toList()
+        val hasKnownExt = extensions.any { ext -> executable.endsWith(ext, ignoreCase = true) }
+        val primaryCandidates = if (hasKnownExt) listOf(executable) else extensions.map { ext -> "$executable$ext" }
+        // Search all safe PATH dirs for PATHEXT matches first so an earlier dir's POSIX shim cannot shadow a real .exe/.cmd.
+        val match =
+            findInDirs(safeDirs, primaryCandidates)
+                ?: if (hasKnownExt) null else findInDirs(safeDirs, listOf(executable))
+        return match
+            ?: throw RuntimeJksException(
+                "Failed to start '$executable': executable not found on PATH (working-directory lookup disabled on Windows)",
+            )
     }
 
     private fun buildExcludedDirs(workingDir: String?): Set<Path> =
@@ -106,27 +129,17 @@ internal object WindowsExecutableResolver {
         return parsed.ifEmpty { DEFAULT_PATHEXT }
     }
 
-    private fun buildCandidateNames(
-        executable: String,
-        extensions: List<String>,
-    ): List<String> {
-        val hasKnownExt = extensions.any { ext -> executable.endsWith(ext, ignoreCase = true) }
-        return if (hasKnownExt) {
-            listOf(executable)
-        } else {
-            buildList(extensions.size + 1) {
-                add(executable)
-                extensions.forEach { ext -> add("$executable$ext") }
-            }
-        }
-    }
+    private fun findInDirs(
+        dirs: List<Path>,
+        candidateNames: List<String>,
+    ): Path? = dirs.firstNotNullOfOrNull { dir -> findExecutableInDir(dir, candidateNames) }
 
     private fun findExecutableInDir(
         dir: Path,
         candidateNames: List<String>,
     ): Path? {
         for (name in candidateNames) {
-            val candidate = dir.resolve(name)
+            val candidate = runCatching { dir.resolve(name) }.getOrNull() ?: continue
             if (candidate.isRegularFile()) {
                 return candidate
             }
@@ -134,7 +147,7 @@ internal object WindowsExecutableResolver {
         return null
     }
 
-    private fun lookupCaseInsensitive(
+    fun lookupCaseInsensitive(
         env: Map<String, String>,
         key: String,
     ): String? =

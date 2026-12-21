@@ -1,5 +1,6 @@
 package io.jkscli.cli.milestone2
 
+import io.jkscli.core.io.SafePathResolver
 import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.fixtures.JenkinsServerBuilder
@@ -169,7 +170,7 @@ class TriggerLocationAndDownloadTest : TriggerIntegrationHarness() {
                     }
                 }
             }
-        val posix = !System.getProperty("os.name").lowercase().contains("win")
+        val posix = !SafePathResolver.isWindowsHost()
 
         val all = home.resolve("all")
         val m1 = mock()
@@ -179,7 +180,12 @@ class TriggerLocationAndDownloadTest : TriggerIntegrationHarness() {
         assertFalse(Files.exists(all.resolve(".GIT")))
         assertEquals("omega", Files.readString(all.resolve("last.txt")))
         assertEquals("bin", Files.readString(all.resolve("mid.bin")))
-        if (posix) assertEquals("colon", Files.readString(all.resolve("foo:bar.txt")))
+        if (posix) {
+            assertEquals("colon", Files.readString(all.resolve("foo:bar.txt")))
+        } else {
+            assertTrue("logs/aux.txt" in out1.substringAfter("skipped_artifacts") && "foo:bar.txt" in out1.substringAfter("skipped_artifacts"), out1)
+            assertEquals(0, m1.recordedRequests.count { "aux.txt" in it.url || "foo" in it.url || ".GIT" in it.url }, "skipped artifacts were fetched")
+        }
 
         val win = home.resolve("win")
         val m2 = mock()
@@ -190,7 +196,16 @@ class TriggerLocationAndDownloadTest : TriggerIntegrationHarness() {
         assertEquals("omega", Files.readString(win.resolve("last.txt")))
         assertFalse(Files.exists(win.resolve("mid.bin")), "--pattern must still filter")
         assertFalse(Files.exists(win.resolve("logs/aux.txt")))
-        assertFalse(Files.exists(win.resolve("foo:bar.txt")))
+        if (posix) assertFalse(Files.exists(win.resolve("foo:bar.txt")))
+        val writtenWinFiles =
+            Files.walk(win).use { stream ->
+                stream
+                    .filter(Files::isRegularFile)
+                    .map { win.relativize(it).toString() }
+                    .toList()
+                    .toSet()
+            }
+        assertEquals(setOf("first.txt", "last.txt"), writtenWinFiles)
         assertTrue("logs/aux.txt" in out2.substringAfter("skipped_artifacts") && "foo:bar.txt" in out2.substringAfter("skipped_artifacts"), out2)
         assertFalse(".GIT" in out2, "an artifact filtered out by --pattern must not be reported as skipped: $out2")
         assertTrue("logs/aux.txt" in err2 && "foo:bar.txt" in err2, err2)

@@ -39,12 +39,20 @@ class CoreConfigTest {
             """.trimIndent(),
         )
 
+        val absoluteCaPath =
+            configDir.toAbsolutePath().root
+                .resolve("etc")
+                .resolve("ssl")
+                .resolve("corp-ca.pem")
+                .normalize()
+        val yamlCaPath = absoluteCaPath.toString().replace('\\', '/')
+
         Files.writeString(
             configDir.resolve("profiles/work.yaml"),
             """
             url: https://jenkins.example.com/jenkins/
             user: jdoe
-            tls_trust: /etc/ssl/corp-ca.pem
+            tls_trust: $yamlCaPath
             allow_unlisted_jobs: false
             allow_unrestricted_api: false
             allow_insecure_localhost: false
@@ -98,7 +106,7 @@ class CoreConfigTest {
         assertEquals("https://jenkins.example.com/jenkins", work.url)
         assertEquals("https://jenkins.example.com", work.origin.canonical())
         assertEquals("jdoe", work.user)
-        assertEquals("/etc/ssl/corp-ca.pem", work.tlsTrust)
+        assertEquals(absoluteCaPath.toString(), work.tlsTrust)
         assertTrue(work.requireTtyForProtected)
         assertFalse(work.allowUnrestrictedApi)
 

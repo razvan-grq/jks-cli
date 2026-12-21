@@ -1,5 +1,7 @@
 package io.jkscli.os
 
+import io.jkscli.core.io.AtomicFileWriter
+import io.jkscli.core.io.OwnerOnlyFileSecurity
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.Credential
 import io.jkscli.core.model.CredentialBackend
@@ -189,6 +191,18 @@ class CredentialBackendsTest {
             winStore.save("work", Credential(workOrigin, "win-tok-77"))
             assertTrue(Files.isRegularFile(tempDir.resolve(".keychain/work.dpapi")))
             assertEquals(Credential(workOrigin, "win-tok-77"), winStore.load("work", workOrigin))
+            assertTrue(winRunner.invocations.size >= 2)
+            for (invocation in winRunner.invocations) {
+                assertTrue(invocation.command.contains("-Command"))
+                assertTrue(invocation.command.none { "win-tok-77" in it })
+                val script = invocation.command.last()
+                assertTrue(script.startsWith("\$ErrorActionPreference = 'Stop'"), script)
+                assertTrue("'jkscli:'" in script, script)
+                assertTrue("StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)" in script, script)
+                assertFalse('"' in script, "DPAPI script must not contain double quotes: $script")
+            }
+            val unprotectScript = winRunner.invocations.last().command.last()
+            assertTrue("[Console]::OpenStandardOutput()" in unprotectScript, unprotectScript)
             assertFailsWith<AuthException> { winStore.load("work", otherOrigin) }
             assertTrue(winStore.delete("work"))
             assertFalse(winStore.delete("work"))
@@ -255,6 +269,61 @@ class CredentialBackendsTest {
             runCatching { Files.createSymbolicLink(symLink, target) }.onSuccess {
                 assertFailsWith<AuthException> { winStore.load("linked", workOrigin) }
             }
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `real Windows DPAPI round-trips credential, enforces ACL, origin binding, and profile entropy`() {
+        if (KeychainPlatform.detect() != KeychainPlatform.WINDOWS) return
+
+        val tempDir = Files.createTempDirectory("jks-win-dpapi-live")
+        try {
+            val store =
+                OsKeychainCredentialStore(
+                    configDir = tempDir,
+                    processRunner = JvmProcessRunner(),
+                    platform = KeychainPlatform.WINDOWS,
+                    homeDir = tempDir,
+                )
+            val secretToken = "win-live-dpapi-tok-987654"
+            val expected = Credential(workOrigin, secretToken)
+
+            assertNull(store.load("work", workOrigin))
+
+            store.save("work", expected)
+            val workBlob = tempDir.resolve(".keychain").resolve("work.dpapi")
+            assertTrue(Files.isRegularFile(workBlob))
+            OwnerOnlyFileSecurity.requireOwnerOnlyPermissions(workBlob)
+            val rawDiskContent = Files.readString(workBlob)
+            assertFalse(secretToken in rawDiskContent, "DPAPI blob on disk must not contain plaintext token")
+
+            assertEquals(expected, store.load("work", workOrigin))
+            assertFailsWith<AuthException> { store.load("work", otherOrigin) }
+
+            // Copying the encrypted blob to a different profile must fail DPAPI decryption due to profile-scoped entropy.
+            val otherBlob = tempDir.resolve(".keychain").resolve("other.dpapi")
+            AtomicFileWriter.writeUtf8(otherBlob, rawDiskContent, ownerOnly = true)
+            val entropyEx = assertFailsWith<AuthException> { store.load("other", workOrigin) }
+            assertTrue("Failed to decrypt Windows DPAPI credential" in entropyEx.message, entropyEx.message)
+
+            assertTrue(store.delete("work"))
+            assertFalse(store.delete("work"))
+            assertNull(store.load("work", workOrigin))
+
+            // Verify raw non-ASCII UTF-8 bytes survive DPAPI stdin/stdout without OEM code-page corruption.
+            val rawAdapter =
+                WindowsDpapiKeychainAdapter(
+                    configDir = tempDir,
+                    homeDir = tempDir,
+                    processRunner = JvmProcessRunner(),
+                    timeoutMillis = 10_000L,
+                )
+            val utf8Payload = "héllo-日本語-🚀-token"
+            rawAdapter.writeEncoded("utf8-check", utf8Payload)
+            assertEquals(utf8Payload, rawAdapter.readEncoded("utf8-check"))
+            assertTrue(rawAdapter.deleteEntry("utf8-check"))
         } finally {
             tempDir.toFile().deleteRecursively()
         }

@@ -232,7 +232,7 @@ internal class WindowsDpapiKeychainAdapter(
     ): ProcessResult =
         runKeychainProcess(
             processRunner = processRunner,
-            command = listOf(WindowsExecutableResolver.resolveWindowsPowerShell(), "-NoProfile", "-NonInteractive", "-Command", script),
+            command = WindowsExecutableResolver.buildPowerShellCommand(script),
             timeoutMillis = timeoutMillis,
             errorPrefix = "Unable to $action Windows DPAPI credential for '$profileName'",
             stdin = stdin,
@@ -241,10 +241,14 @@ internal class WindowsDpapiKeychainAdapter(
     private companion object {
         val DPAPI_PROTECT_SCRIPT: String =
             $$"""
+            $ErrorActionPreference = 'Stop'
             Add-Type -AssemblyName System.Security
-            $profileName = [Console]::In.ReadLine().Trim()
-            $plain = [Console]::In.ReadToEnd().Trim()
-            $entropy = [Text.Encoding]::UTF8.GetBytes("jkscli:" + $profileName)
+            $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+            $profileLine = $reader.ReadLine()
+            if ($null -eq $profileLine) { throw 'Missing profile name' }
+            $profileName = $profileLine.Trim()
+            $plain = $reader.ReadToEnd().Trim()
+            $entropy = [Text.Encoding]::UTF8.GetBytes('jkscli:' + $profileName)
             $bytes = [Text.Encoding]::UTF8.GetBytes($plain)
             $protected = [Security.Cryptography.ProtectedData]::Protect($bytes, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
             [Console]::Out.Write([Convert]::ToBase64String($protected))
@@ -252,12 +256,18 @@ internal class WindowsDpapiKeychainAdapter(
 
         val DPAPI_UNPROTECT_SCRIPT: String =
             $$"""
+            $ErrorActionPreference = 'Stop'
             Add-Type -AssemblyName System.Security
-            $profileName = [Console]::In.ReadLine().Trim()
-            $cipher = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())
-            $entropy = [Text.Encoding]::UTF8.GetBytes("jkscli:" + $profileName)
+            $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+            $profileLine = $reader.ReadLine()
+            if ($null -eq $profileLine) { throw 'Missing profile name' }
+            $profileName = $profileLine.Trim()
+            $cipher = [Convert]::FromBase64String($reader.ReadToEnd().Trim())
+            $entropy = [Text.Encoding]::UTF8.GetBytes('jkscli:' + $profileName)
             $plain = [Security.Cryptography.ProtectedData]::Unprotect($cipher, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
-            [Console]::Out.Write([Text.Encoding]::UTF8.GetString($plain))
+            $out = [Console]::OpenStandardOutput()
+            $out.Write($plain, 0, $plain.Length)
+            $out.Flush()
             """.trimIndent()
     }
 }
