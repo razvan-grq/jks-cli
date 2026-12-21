@@ -7,8 +7,8 @@ description: Use the `jks` CLI safely to inspect, watch, archive, and (with expl
 
 `jks` is a standalone native Jenkins CLI designed for deterministic, machine-readable, safety-guarded automation.
 
-- **Default release (`v0.3.0`)** is the **read-only edition** (`jks --version` prints `(read-only)`): `run start` and `api` are compiled out.
-- **Full release (`v0.3.0-all`)** includes `run start` (guarded build triggering) and `api` (read-only allowlisted `GET` escape hatch).
+- **Default release (`vX.Y.Z`)** is the **read-only edition** (`jks --version` prints `(read-only)`): `run start` and `api` are compiled out.
+- **Full release (`vX.Y.Z-all`)** includes `run start` (guarded build triggering) and `api` (read-only allowlisted `GET` escape hatch).
 
 ---
 
@@ -30,8 +30,9 @@ description: Use the `jks` CLI safely to inspect, watch, archive, and (with expl
    - Keep `--interval` at the default (`20s`) or `>= 5s` (values below `5s` exit `10`).
    - Desktop notifications (`--notify`, `--notify=all`, `--notify=failure` — lowercase, attached with `=`, on `run watch` only, not `run start --watch`) are **opt-in**, **foreground-only** (stop when the watch exits), and **best-effort/non-blocking** (on unavailable/headless backends, permission denial, or timeout, `jks` warns once on stderr even with `-q` and leaves stdout, JSON, archives, and exit codes unchanged). Requires local OS notification support (`osascript` on macOS, `notify-send`/`gdbus` with an active desktop session on Linux, PowerShell WinRT toast on Windows). Only pass `--notify` when the user asks for desktop alerts; remember that banners may be visible on a lock screen (though payloads omit branches, PR titles, parameters, URLs, logs, and tokens).
 5. **Prefer `--json` (`CLI-02`):**
-   - Pass `--json` on every structured read command (`auth status`, `profile list`, `job list`, `job params`, `alias list`, `alias show`, `run list`, `run view`, `run watch`, `run params`, `run artifacts`, `run download`, `run save`, `run start`).
+   - Pass `--json` on every structured read command (`status`, `auth status`, `profile list`, `job list`, `job params`, `alias list`, `alias show`, `run list`, `run view`, `run watch`, `run params`, `run artifacts`, `run download`, `run save`, `run start`).
    - Every JSON payload carries `"schema_version": 1` and snake_case keys on stdout; warnings and errors go strictly to stderr.
+   - `jks init` is interactive-only (exits `10` without a TTY) — never run it in an agent session; ask the user to run it directly.
 
 ---
 
@@ -49,6 +50,9 @@ description: Use the `jks` CLI safely to inspect, watch, archive, and (with expl
 
 ### Context & Discovery
 ```bash
+jks init                                      # Interactive single-repo/job setup (human TTY only; exits 10 without TTY)
+jks status [--limit 5] --json                 # Profile snapshot: active runs, current stage, elapsed time & recent failures
+jks status --watch [--interval 10s] --json    # Refresh loop (emits NDJSON; marks transient refresh failures STALE)
 jks auth login -P work [--store file|keychain] # Interactive login (hidden prompt; exits 11 without TTY)
 jks auth status --json                        # Verify active profile authentication
 jks auth logout -P work [--store file|keychain] # Remove stored credential from file or OS keychain

@@ -35,6 +35,8 @@ class JksCommand(
             buildList {
                 add(AuthCommand())
                 add(ProfileCommand())
+                add(InitCommand())
+                add(StatusCommand())
                 add(JobCommand())
                 add(AliasCommand())
                 add(CompletionCommand())

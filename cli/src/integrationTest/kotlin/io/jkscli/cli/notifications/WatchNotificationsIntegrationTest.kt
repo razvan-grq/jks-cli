@@ -628,4 +628,41 @@ class WatchNotificationsIntegrationTest {
         assertEquals(0, startRes.statusCode)
         assertEquals(0, triggerCalls.get())
     }
+
+    @Test
+    @Spec("CLI-08", "IO-04")
+    fun `watch --save with --notify writes byte-identical archive contents to unflagged watch`() {
+        val configDir = prepareConfigDir()
+        val mock =
+            givenJenkins(baseUrl) {
+                job("Platform/CI-Service-A") {
+                    run(42, result = RunStatus.SUCCESS, duration = 12.seconds, user = "jdoe")
+                }
+            }
+        val unflaggedDir = tempDir.resolve("save-parity-unflagged")
+        val flaggedDir = tempDir.resolve("save-parity-flagged")
+
+        val unflaggedRes =
+            JksCommand(makeDeps(configDir, mock, { error("must not run") }))
+                .test(listOf("run", "watch", "service-a#42", "--save", unflaggedDir.toString(), "--json"))
+        val recorder = RecordingNotifier()
+        val flaggedRes =
+            JksCommand(makeDeps(configDir, mock, { recorder }))
+                .test(listOf("run", "watch", "service-a#42", "--save", flaggedDir.toString(), "--notify", "--json"))
+
+        assertEquals(0, unflaggedRes.statusCode)
+        assertEquals(0, flaggedRes.statusCode)
+        assertEquals(listOf(DesktopNotification("jks", "service-a #42 · SUCCESS · 12s")), recorder.sent)
+
+        val unflaggedFiles = Files.walk(unflaggedDir).use { s -> s.filter(Files::isRegularFile).map { unflaggedDir.relativize(it).toString() }.sorted().toList() }
+        val flaggedFiles = Files.walk(flaggedDir).use { s -> s.filter(Files::isRegularFile).map { flaggedDir.relativize(it).toString() }.sorted().toList() }
+        assertEquals(unflaggedFiles, flaggedFiles)
+        assertTrue(unflaggedFiles.contains("metadata.json"))
+        for (rel in unflaggedFiles) {
+            assertTrue(
+                Files.readAllBytes(unflaggedDir.resolve(rel)).contentEquals(Files.readAllBytes(flaggedDir.resolve(rel))),
+                "Saved archive file '$rel' differs between unflagged and --notify watch",
+            )
+        }
+    }
 }

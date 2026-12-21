@@ -34,8 +34,8 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Verified by:** `WindowsAclSecurityTest`, `JksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.ps1`, `.github/workflows/release.yml`
 
 ### RELEASE-05 — Desktop delivery on native release targets
-- **Axes:** `ops` | `0.6` | `must` | `planned`
+- **Axes:** `ops` | `0.6` | `must` | `verified-test`
 - **Rule:** Support the local desktop notification facility on macOS, Linux and Windows in both native editions. Preserve RELEASE-01 standalone packaging. Document any optional system utilities, permissions and desktop session requirements. No bundled daemon, remote notification service, automatic installs or new Jenkins permissions. Headless systems retain normal watch behavior under CLI-09.
 - **Rule:** Delivery must not block polling or consume the remaining watch timeout. Use a managed, ordered dispatcher with bounded resources. Limit each backend attempt to two seconds and final drain to two seconds total. On exhaustion or timeout apply CLI-09, cancel outstanding work and reap owned helpers. On interruption cancel promptly without waiting for the normal drain. Never launch background work that survives the command.
 - **Done when:** Offline tests simulate missing, denied, hung and successful adapters without displaying real notifications. A blocked adapter cannot delay another poll or change its result. Check all release builds in CI and manually demonstrate one visible single alert and one grouped alert per OS family with native binaries. Record OS, architecture, edition, backend, permission state and observed result, including a headless or disabled case. Distinguish OS submission from observed display. Keep untested combinations explicit.
-- **Verified by:** Planned adapter tests, native build checks and desktop smoke evidence.
+- **Verified by:** `DesktopNotifiersTest`, `WatchNotificationsIntegrationTest` *(manual live desktop smoke across OS families pending)*

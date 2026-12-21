@@ -39,8 +39,9 @@ object YamlCodec {
         strict: Boolean = true,
     ): T {
         val engine = if (strict) strictYaml else lenientYaml
+        val cleanContent = content.removePrefix("\uFEFF")
         return try {
-            engine.decodeFromString(deserializer, content)
+            engine.decodeFromString(deserializer, cleanContent)
         } catch (e: YamlException) {
             throw UsageException("Invalid YAML in $sourceName: ${e.message}", e)
         } catch (e: SerializationException) {

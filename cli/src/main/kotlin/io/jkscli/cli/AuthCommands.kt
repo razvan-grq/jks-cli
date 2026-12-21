@@ -42,139 +42,208 @@ internal enum class CredentialStoreOption(
 }
 
 @Spec("AUTH-05", "AUTH-01", "AUTH-08")
+internal data class LoginOutcome(
+    val profileName: String,
+    val profile: ResolvedProfileConfig,
+    val resolvedUser: String,
+    val targetDescription: String,
+    val defaultProfileChanged: Boolean,
+)
+
+@Spec("AUTH-05", "AUTH-01", "AUTH-08")
+internal fun executeInteractiveLogin(
+    ctx: CliContext,
+    profileName: String,
+    storeOption: CredentialStoreOption?,
+    echoErr: (String) -> Unit,
+): LoginOutcome {
+    val configDir = ctx.configDir()
+    val existingProfileNames = ConfigLoader.listProfileNames(configDir)
+    IdentifierRules.validateProfileName(profileName)
+
+    val (pendingProfileYaml, resolvedProfile) = loadOrPromptProfileForLogin(ctx, configDir, profileName, existingProfileNames)
+    val effectiveBackend = resolveLoginBackendForLogin(profileName, resolvedProfile.credentialBackend, storeOption)
+    val targetDescription = prepareBackendForLogin(ctx, effectiveBackend)
+
+    val token = promptApiTokenForLogin(ctx, resolvedProfile, targetDescription, echoErr)
+    val whoAmI = verifyCredentialsForLogin(ctx, resolvedProfile, token)
+
+    // AUTH-05 / AUTH-08: persist the credential first so a failed keychain/file write never leaves an orphaned profile.
+    ctx.writableCredentialStoreFor(effectiveBackend).save(
+        profileName,
+        Credential(origin = resolvedProfile.origin, token = token),
+    )
+    val defaultChanged =
+        persistProfileAfterLogin(
+            configDir = configDir,
+            profileName = profileName,
+            pendingProfileYaml = pendingProfileYaml,
+            previousBackend = resolvedProfile.credentialBackend,
+            effectiveBackend = effectiveBackend,
+            storeOption = storeOption,
+        )
+    return LoginOutcome(
+        profileName = profileName,
+        profile = ConfigLoader.loadProfile(configDir, profileName),
+        resolvedUser = whoAmI.name,
+        targetDescription = targetDescription,
+        defaultProfileChanged = defaultChanged,
+    )
+}
+
+private fun persistProfileAfterLogin(
+    configDir: Path,
+    profileName: String,
+    pendingProfileYaml: ProfileConfigYaml?,
+    previousBackend: CredentialBackend,
+    effectiveBackend: CredentialBackend.Storable,
+    storeOption: CredentialStoreOption?,
+): Boolean {
+    if (pendingProfileYaml != null) {
+        val withStore =
+            if (effectiveBackend == CredentialBackend.Keychain) {
+                pendingProfileYaml.copy(credentialStore = effectiveBackend.wireName)
+            } else {
+                pendingProfileYaml
+            }
+        ConfigLoader.saveProfile(configDir, profileName, withStore)
+    } else if (storeOption != null && previousBackend != effectiveBackend) {
+        ConfigLoader.updateProfileCredentialStore(configDir, profileName, effectiveBackend)
+    }
+    if (ConfigLoader.readDefaultProfile(configDir) == null) {
+        ConfigLoader.setDefaultProfile(configDir, profileName)
+        return true
+    }
+    return false
+}
+
+private fun resolveLoginBackendForLogin(
+    profileName: String,
+    profileBackend: CredentialBackend,
+    storeOption: CredentialStoreOption?,
+): CredentialBackend.Storable {
+    storeOption?.backend?.let { return it }
+    return when (profileBackend) {
+        is CredentialBackend.Storable -> profileBackend
+        is CredentialBackend.TokenCommand ->
+            throw UsageException(
+                "Profile '$profileName' uses 'token_cmd'; tokens are supplied dynamically and cannot be saved with 'jks auth login'. " +
+                    "Run 'jks auth status -P $profileName' to verify, or pass --store file|keychain to switch backends.",
+            )
+    }
+}
+
+private fun prepareBackendForLogin(
+    ctx: CliContext,
+    backend: CredentialBackend.Storable,
+): String =
+    when (backend) {
+        CredentialBackend.File -> {
+            val fileStore = ctx.credentialStore()
+            // AUTH-01: guard credentials location BEFORE prompting for any secret.
+            fileStore.verifySafeForLogin(ctx.deps.processRunner)
+            "${fileStore.credentialsPath} (0600)"
+        }
+
+        CredentialBackend.Keychain -> CredentialBackend.Keychain.displayName
+    }
+
+private fun loadOrPromptProfileForLogin(
+    ctx: CliContext,
+    configDir: Path,
+    profileName: String,
+    existingProfileNames: List<String>,
+): Pair<ProfileConfigYaml?, ResolvedProfileConfig> =
+    if (profileName !in existingProfileNames) {
+        promptNewProfileForLogin(ctx, profileName)
+    } else {
+        null to ConfigLoader.loadProfile(configDir, profileName)
+    }
+
+private fun promptApiTokenForLogin(
+    ctx: CliContext,
+    resolvedProfile: ResolvedProfileConfig,
+    targetDescription: String,
+    echoErr: (String) -> Unit,
+): String {
+    // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
+    echoErr("Create or copy an API token at: ${resolvedProfile.url}/me/security/")
+
+    // Phase 0 Gate 1 finding #2: read hidden token via JDK System.console().readPassword().
+    val rawToken =
+        ctx.deps.passwordReader("API token for '${resolvedProfile.user}' (${resolvedProfile.origin}): ")
+            ?: throw AuthException(
+                "No interactive TTY available to read API token securely. " +
+                    "For headless setup, configure 'token_cmd' or write $targetDescription directly.",
+            )
+    return rawToken.trimmedOrNull() ?: throw AuthException("API token cannot be blank")
+}
+
+private fun verifyCredentialsForLogin(
+    ctx: CliContext,
+    resolvedProfile: ResolvedProfileConfig,
+    token: String,
+): WhoAmI {
+    val connectionConfig =
+        JenkinsConnectionConfig(
+            baseUrl = resolvedProfile.url,
+            user = resolvedProfile.user,
+            token = token,
+            tlsTrustPemPath = resolvedProfile.tlsTrust?.let { Path.of(it) },
+            allowInsecureLocalhost = resolvedProfile.allowInsecureLocalhost,
+        )
+    val whoAmI =
+        ctx.deps.clientFactory(connectionConfig).use { client ->
+            runBlocking { client.whoAmI() }
+        }
+    if (!whoAmI.authenticated) {
+        throw AuthException("Jenkins rejected credentials for '${resolvedProfile.user}' at '${resolvedProfile.url}'")
+    }
+    return whoAmI
+}
+
+private fun promptNewProfileForLogin(
+    ctx: CliContext,
+    profileName: String,
+): Pair<ProfileConfigYaml, ResolvedProfileConfig> {
+    val rawUrl =
+        ctx.deps.lineReader("Jenkins URL (e.g. https://jenkins.example.com): ").trimmedOrNull()
+            ?: throw UsageException("Jenkins URL is required to create profile '$profileName'")
+    val normalizedUrl = Origin.normalizeBaseUrl(rawUrl)
+    val origin = Origin.parse(normalizedUrl)
+
+    val defaultUser = ctx.env()["USER"].nullIfBlank() ?: ctx.env()["USERNAME"].nullIfBlank()
+    val userPrompt = if (defaultUser != null) "Jenkins username [$defaultUser]: " else "Jenkins username: "
+    val rawUser =
+        ctx.deps.lineReader(userPrompt)
+            ?: throw UsageException("Jenkins username is required to create profile '$profileName'")
+    val user =
+        rawUser.trimmedOrNull()
+            ?: defaultUser
+            ?: throw UsageException("Jenkins username is required to create profile '$profileName'")
+
+    val profileYaml = ProfileConfigYaml(url = normalizedUrl, user = user)
+    val resolved =
+        ResolvedProfileConfig(
+            name = profileName,
+            url = normalizedUrl,
+            origin = origin,
+            user = user,
+        )
+    return profileYaml to resolved
+}
+
+@Spec("AUTH-05", "AUTH-01", "AUTH-08")
 class AuthLoginCommand : JksSubcommand(name = "login") {
     private val storeOption by option("--store", help = "Credential storage backend (file or keychain)")
         .enum<CredentialStoreOption>(key = CredentialStoreOption::cliName)
 
     override fun run() {
         val ctx = effectiveContext()
-        val configDir = ctx.configDir()
-        val existingProfileNames = ConfigLoader.listProfileNames(configDir)
+        val existingProfileNames = ConfigLoader.listProfileNames(ctx.configDir())
         val profileName = resolveLoginProfileName(ctx, existingProfileNames)
-        IdentifierRules.validateProfileName(profileName)
-
-        val (pendingProfileYaml, resolvedProfile) = loadOrPromptProfile(ctx, configDir, profileName, existingProfileNames)
-        val effectiveBackend = resolveLoginBackend(profileName, resolvedProfile.credentialBackend)
-        val targetDescription = prepareBackendForLogin(ctx, effectiveBackend)
-
-        val token = promptApiToken(ctx, resolvedProfile, targetDescription)
-        val whoAmI = verifyCredentials(ctx, resolvedProfile, token)
-
-        // AUTH-05 / AUTH-08: persist the credential first so a failed keychain/file write never leaves an orphaned profile.
-        ctx.writableCredentialStoreFor(effectiveBackend).save(
-            profileName,
-            Credential(origin = resolvedProfile.origin, token = token),
-        )
-        persistProfileAfterLogin(configDir, profileName, pendingProfileYaml, resolvedProfile.credentialBackend, effectiveBackend)
-
-        renderLoginSuccess(ctx, profileName, resolvedProfile, whoAmI.name, targetDescription)
-    }
-
-    private fun persistProfileAfterLogin(
-        configDir: Path,
-        profileName: String,
-        pendingProfileYaml: ProfileConfigYaml?,
-        previousBackend: CredentialBackend,
-        effectiveBackend: CredentialBackend.Storable,
-    ) {
-        if (pendingProfileYaml != null) {
-            val withStore =
-                if (effectiveBackend == CredentialBackend.Keychain) {
-                    pendingProfileYaml.copy(credentialStore = effectiveBackend.wireName)
-                } else {
-                    pendingProfileYaml
-                }
-            ConfigLoader.saveProfile(configDir, profileName, withStore)
-        } else if (storeOption != null && previousBackend != effectiveBackend) {
-            ConfigLoader.updateProfileCredentialStore(configDir, profileName, effectiveBackend)
-        }
-        if (ConfigLoader.readDefaultProfile(configDir) == null) {
-            ConfigLoader.setDefaultProfile(configDir, profileName)
-        }
-    }
-
-    private fun resolveLoginBackend(
-        profileName: String,
-        profileBackend: CredentialBackend,
-    ): CredentialBackend.Storable {
-        storeOption?.backend?.let { return it }
-        return when (profileBackend) {
-            is CredentialBackend.Storable -> profileBackend
-            is CredentialBackend.TokenCommand ->
-                throw UsageException(
-                    "Profile '$profileName' uses 'token_cmd'; tokens are supplied dynamically and cannot be saved with 'jks auth login'. " +
-                        "Run 'jks auth status -P $profileName' to verify, or pass --store file|keychain to switch backends.",
-                )
-        }
-    }
-
-    private fun prepareBackendForLogin(
-        ctx: CliContext,
-        backend: CredentialBackend.Storable,
-    ): String =
-        when (backend) {
-            CredentialBackend.File -> {
-                val fileStore = ctx.credentialStore()
-                // AUTH-01: guard credentials location BEFORE prompting for any secret.
-                fileStore.verifySafeForLogin(ctx.deps.processRunner)
-                "${fileStore.credentialsPath} (0600)"
-            }
-
-            CredentialBackend.Keychain -> CredentialBackend.Keychain.displayName
-        }
-
-    private fun loadOrPromptProfile(
-        ctx: CliContext,
-        configDir: Path,
-        profileName: String,
-        existingProfileNames: List<String>,
-    ): Pair<ProfileConfigYaml?, ResolvedProfileConfig> =
-        if (profileName !in existingProfileNames) {
-            promptNewProfile(ctx, profileName)
-        } else {
-            null to ConfigLoader.loadProfile(configDir, profileName)
-        }
-
-    private fun promptApiToken(
-        ctx: CliContext,
-        resolvedProfile: ResolvedProfileConfig,
-        targetDescription: String,
-    ): String {
-        // Phase 0 #2: verified on Jenkins 2.580.3 LTS (`/me/configure` returns 404).
-        echo("Create or copy an API token at: ${resolvedProfile.url}/me/security/", err = true)
-
-        // Phase 0 Gate 1 finding #2: read hidden token via JDK System.console().readPassword().
-        val rawToken =
-            ctx.deps.passwordReader("API token for '${resolvedProfile.user}' (${resolvedProfile.origin}): ")
-                ?: throw AuthException(
-                    "No interactive TTY available to read API token securely. " +
-                        "For headless setup, configure 'token_cmd' or write $targetDescription directly.",
-                )
-        val token = rawToken.trimmedOrNull() ?: throw AuthException("API token cannot be blank")
-        return token
-    }
-
-    private fun verifyCredentials(
-        ctx: CliContext,
-        resolvedProfile: ResolvedProfileConfig,
-        token: String,
-    ): WhoAmI {
-        val connectionConfig =
-            JenkinsConnectionConfig(
-                baseUrl = resolvedProfile.url,
-                user = resolvedProfile.user,
-                token = token,
-                tlsTrustPemPath = resolvedProfile.tlsTrust?.let { Path.of(it) },
-                allowInsecureLocalhost = resolvedProfile.allowInsecureLocalhost,
-            )
-        val whoAmI =
-            ctx.deps.clientFactory(connectionConfig).use { client ->
-                runBlocking { client.whoAmI() }
-            }
-        if (!whoAmI.authenticated) {
-            throw AuthException("Jenkins rejected credentials for '${resolvedProfile.user}' at '${resolvedProfile.url}'")
-        }
-        return whoAmI
+        val outcome = executeInteractiveLogin(ctx, profileName, storeOption) { msg -> echo(msg, err = true) }
+        renderLoginSuccess(ctx, outcome.profileName, outcome.profile, outcome.resolvedUser, outcome.targetDescription)
     }
 
     private fun renderLoginSuccess(
@@ -219,34 +288,6 @@ class AuthLoginCommand : JksSubcommand(name = "login") {
             ctx.deps.lineReader("Profile name [$defaultSuggestion]: ")?.trim()
                 ?: throw UsageException("No profile specified and no interactive input available. Pass -P <name>.")
         return entered.ifEmpty { defaultSuggestion }
-    }
-
-    private fun promptNewProfile(
-        ctx: CliContext,
-        profileName: String,
-    ): Pair<ProfileConfigYaml, ResolvedProfileConfig> {
-        val rawUrl =
-            ctx.deps.lineReader("Jenkins URL (e.g. https://jenkins.example.com): ").trimmedOrNull()
-                ?: throw UsageException("Jenkins URL is required to create profile '$profileName'")
-        val normalizedUrl = Origin.normalizeBaseUrl(rawUrl)
-        val origin = Origin.parse(normalizedUrl)
-
-        val defaultUser = ctx.env()["USER"].nullIfBlank() ?: ctx.env()["USERNAME"].nullIfBlank()
-        val userPrompt = if (defaultUser != null) "Jenkins username [$defaultUser]: " else "Jenkins username: "
-        val user =
-            ctx.deps.lineReader(userPrompt).trimmedOrNull()
-                ?: defaultUser
-                ?: throw UsageException("Jenkins username is required to create profile '$profileName'")
-
-        val profileYaml = ProfileConfigYaml(url = normalizedUrl, user = user)
-        val resolved =
-            ResolvedProfileConfig(
-                name = profileName,
-                url = normalizedUrl,
-                origin = origin,
-                user = user,
-            )
-        return profileYaml to resolved
     }
 }
 

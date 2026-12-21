@@ -192,3 +192,35 @@ data class RunSaveJson(
 internal data class ParamsYamlAliasExport(
     val aliases: Map<String, Map<String, String>>,
 )
+
+@Spec("COMMANDS-11", "CLI-02")
+@Serializable
+data class StatusRunJson(
+    @SerialName("run_id")
+    val runId: String,
+    val status: RunStatus,
+    val stage: String? = null,
+    @SerialName("elapsed_millis")
+    val elapsedMillis: Long? = null,
+    @SerialName("duration_millis")
+    val durationMillis: Long? = null,
+    @SerialName("age_millis")
+    val ageMillis: Long? = null,
+    val title: String? = null,
+)
+
+@Spec("COMMANDS-11", "CLI-02")
+@Serializable
+data class StatusSnapshotJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    val url: String,
+    @SerialName("captured_at_millis")
+    val capturedAtMillis: Long,
+    val stale: Boolean = false,
+    val error: String? = null,
+    val active: List<StatusRunJson> = emptyList(),
+    @SerialName("recent_failures")
+    val recentFailures: List<StatusRunJson> = emptyList(),
+)

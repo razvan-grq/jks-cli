@@ -73,6 +73,7 @@ class CliDependencies(
     val minPollIntervalMillis: Long = 5_000L,
     val rawOut: OutputStream = System.out,
     val isStdoutTty: () -> Boolean = ::detectStdoutTty,
+    val isStdinTty: () -> Boolean = { System.console() != null },
     val terminalWidth: () -> Int? = { null },
     val desktopNotifierFactory: () -> DesktopNotifier = { PlatformDesktopNotifier.forHost(processRunner, env = envProvider()) },
     val notificationAttemptTimeoutMillis: Long = DesktopNotifier.DEFAULT_TIMEOUT_MILLIS,

@@ -69,12 +69,12 @@
 - **Verified by:** *(planned for `0.4`)*
 
 ### COMMANDS-10 — Watch completion selection and grouping
-- **Axes:** `contract` | `0.6` | `must` | `planned`
+- **Axes:** `contract` | `0.6` | `must` | `verified-test`
 - **Rule:** Use the existing COMMANDS-06 watch set. Select actual terminal results from each completed polling pass, independently of human rendering and aggregate exit code. Include an explicitly watched run already terminal on first observation. A discovered downstream reference alone never qualifies. No extra Jenkins requests.
 - **Rule:** Deduplicate within the invocation by profile, resolved Jenkins job path, child and final typed reference. A queue handoff adopts the build number without emitting a queue event. Verified cancellation before assignment retains the queue ID and displays “Queue cancelled”. Distinct builds, branches and queue IDs remain distinct even when displayed aliases or numbers coincide.
 - **Rule:** Filter before grouping. Submit zero or one notification per pass as soon as the pass completes, without waiting for unrelated targets to finish. A single eligible result gets the individual format. Multiple eligible results form one summary in the order below. Dedupe across passes, with no state carried into the next invocation.
 - **Done when:** The following matrix holds, including after transient retries and IO-04 save errors. A failed build with a failed save alerts as failed and exits `15`. A successful build with a failed save is silent in failure mode and also exits `15`.
-- **Verified by:** Planned synthetic watch sequences and CLI integration tests.
+- **Verified by:** `NotificationsTest`, `WatchNotificationsIntegrationTest`
 
 | Observed outcome | All | Failure only |
 |---|---|---|
@@ -87,3 +87,9 @@
 | Pending, retry, missing or invalid result, timeout, empty watch, expired queue, interruption or isolated tool error | No | No |
 
 Example with failure filtering. Pass one observes a success, a failure, an unstable build and a pending run. Submit one summary covering two builds. Pass two finishes the pending run successfully. Submit nothing further. The normal watch output still covers all four runs.
+
+### COMMANDS-11 — `jks status` snapshot and `--watch` refresh
+- **Axes:** `contract` | `0.6` | `should` | `verified-test`
+- **Rule:** `jks status [--watch] [--interval 10s] [--limit 5]` is available in both read-only and full editions. It renders a single snapshot (or repeated refreshes under `--watch`) of the selected profile, active (`queued`/`running`) runs across configured jobs (with optional `wfapi/describe` current stage for `running` builds, gracefully degraded on HTTP `404`), elapsed times, and recent non-success terminal runs (`failure`, `unstable`, `aborted`) up to `--limit` (`1..50`) from the latest `max(limit, 10)` builds per configured job. Reuses `RunDiscovery`, `AlignedTableFormatter`, and `API-03` poll interval validation. Plain piped output omits ANSI escapes; narrow terminals truncate only `TITLE`; `--json --watch` emits compact NDJSON (one object per line). Empty `jobs:` profiles return the `jks init` hint without querying Jenkins. When a `--watch` refresh hits a transient `RuntimeJksException` after an earlier successful snapshot, the last known snapshot is re-rendered visibly marked `STALE` with the sanitized error (including a `STALE` marker in `-q` when empty); auth/authz/usage/safety errors (`10`–`13`) exit immediately. Interruption exits `130`.
+- **Done when:** Both editions return identical snapshots with `--json`/`--quiet`/human output; piped output has no terminal controls; transient stale refresh preserves the previous snapshot; mid-watch `401`/`403` stops with `11`/`12`; clean interruption exits `130`.
+- **Verified by:** `StatusCommandIntegrationTest`

@@ -133,3 +133,15 @@ jobs:
 - **Rule:** Across `config.yaml` → `profiles/<name>.yaml` → job config, `protected_branches` patterns and `protected_params` keys are **union-additive** (a lower layer can never clear a higher layer's protection). When the same protected parameter appears at two levels, `safe_values` are **intersected** (a lower layer can only tighten, never widen, allowed values).
 - **Done when:** Profile/job rules cannot remove a global protected branch or widen a global `safe_values` list.
 - **Verified by:** `CoreConfigTest`
+
+### CONFIG-07 — Interactive `jks init` setup wizard
+- **Axes:** `contract` | `0.5` | `must` | `verified-test`
+- **Rule:** `jks init` (available in both read-only and full editions) guides a developer from a fresh or existing profile to a mapped repository and job without hand-editing YAML:
+  1. Reuses valid existing profiles and credentials (including `keychain` and `token_cmd`) or creates/authenticates one via the shared `auth login` flow, explaining any `default_profile` change before login.
+  2. Accepts one Jenkins job URL or path, validates origin and context-path prefix match locally on segment boundaries (rejecting embedded credentials or mismatched controllers with exit `10` before any network request), and reads only that single job (never scanning the controller).
+  3. Suggests a valid short alias and, inside a git checkout, an optional credential-free `repo_match` glob.
+  4. Checks for duplicate/conflicting mappings, previews the exact affected file and mapping, requires confirmation before saving, preserves existing comments/mappings/safety overrides in `profiles/<name>.yaml`, and sets `triggerable: false` explicitly on new mappings (leaving existing `triggerable` unchanged). Cancelling leaves mappings untouched and notes any completed login.
+  5. Prints recent runs and the exact repeat command (plus an `--all` hint when the current branch has no builds).
+  Non-interactive invocations exit `10` promptly with guidance; existing scriptable commands never start the wizard.
+- **Done when:** Fresh, returning, repeat (idempotent), conflict/cancel, controller-mismatch, `token_cmd`, non-git, branchless-repo, comment-preservation, and non-TTY tests all pass in both editions.
+- **Verified by:** `JenkinsJobUrlParserTest`, `ConfigJobMappingWriterTest`, `InitCommandIntegrationTest`

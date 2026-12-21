@@ -95,6 +95,28 @@ object ConfigLoader {
         ConfigFilesStore.saveProfile(configDir, valid, updated)
     }
 
+    fun readProfileYaml(
+        configDir: Path,
+        profileName: String,
+    ): ProfileConfigYaml {
+        val valid = IdentifierRules.validateProfileName(profileName)
+        return ConfigFilesStore.loadProfileYaml(ConfigPaths.profileFile(ConfigPaths.profilesDir(configDir), valid))
+    }
+
+    /**
+     * Inserts or updates one job mapping in `profiles/<name>.yaml` while preserving comments,
+     * sibling mappings, and safety overrides (`CONFIG-07`). New mappings explicitly set `triggerable: false`;
+     * existing mappings keep their existing `triggerable` value unchanged.
+     */
+    @Spec("CONFIG-07", "CONFIG-01")
+    fun upsertJobMapping(
+        configDir: Path,
+        profileName: String,
+        alias: String,
+        jobPath: String,
+        repoMatch: String?,
+    ): Path = ConfigFilesStore.upsertJobMapping(configDir, profileName, alias, jobPath, repoMatch)
+
     /**
      * Resolves `tls_trust` cleanly (`AUTH-04`):
      * - Expands leading `~/` against [userHome] (rejects `~otheruser`).

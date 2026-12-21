@@ -68,6 +68,7 @@ internal class WatchNotificationDispatcher(
     private var drainDeadlineNanos: Long? = null
     private var worker: Thread? = null
     private var watchdog: ScheduledExecutorService? = null
+    private var shutdownHook: Thread? = null
     private var resolvedNotifier: DesktopNotifier? = null
     private var suppressedWarning: Boolean = false
 
@@ -111,6 +112,8 @@ internal class WatchNotificationDispatcher(
 
     private fun ensureWorkerStartedLocked(): Boolean {
         if (worker != null) return true
+        // RELEASE-05: register shutdown hook before starting the worker so JVM shutdown-in-progress never leaks an unhooked subprocess.
+        val hook = registerShutdownHookLocked() ?: return false
         val thread =
             Thread(
                 { runWorkerLoop() },
@@ -123,7 +126,42 @@ internal class WatchNotificationDispatcher(
             worker = thread
             true
         } catch (_: Throwable) {
+            removeHookInstance(hook)
+            shutdownHook = null
             false
+        }
+    }
+
+    private fun registerShutdownHookLocked(): Thread? {
+        shutdownHook?.let { return it }
+        val hook =
+            Thread(
+                { cancelImmediately(unregisterHook = false) },
+                "jks-notify-shutdown",
+            )
+        return try {
+            Runtime.getRuntime().addShutdownHook(hook)
+            shutdownHook = hook
+            hook
+        } catch (_: IllegalStateException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    private fun removeShutdownHook() {
+        val hook = lock.withLock { shutdownHook.also { shutdownHook = null } } ?: return
+        removeHookInstance(hook)
+    }
+
+    private fun removeHookInstance(hook: Thread) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(hook)
+        } catch (_: IllegalStateException) {
+            // Shutdown already started; hook cannot be removed.
+        } catch (_: SecurityException) {
+            // Restricted runtime; ignore during teardown.
         }
     }
 
@@ -338,7 +376,9 @@ internal class WatchNotificationDispatcher(
      * Cancels pending and in-flight delivery promptly on watch cancellation/interruption without waiting
      * for the normal drain window or emitting a spurious unavailable warning (`RELEASE-05`, `CLI-09`).
      */
-    fun cancelImmediately() {
+    fun cancelImmediately() = cancelImmediately(unregisterHook = true)
+
+    private fun cancelImmediately(unregisterHook: Boolean) {
         val activeWorker: Thread?
         val activeWatchdog: ScheduledExecutorService?
         lock.withLock {
@@ -358,6 +398,9 @@ internal class WatchNotificationDispatcher(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
+        }
+        if (unregisterHook) {
+            removeShutdownHook()
         }
     }
 
@@ -405,6 +448,7 @@ internal class WatchNotificationDispatcher(
             if (currentWatchdog != null && currentWatchdog !== activeWatchdog) {
                 currentWatchdog.shutdownNow()
             }
+            removeShutdownHook()
         }
     }
 
