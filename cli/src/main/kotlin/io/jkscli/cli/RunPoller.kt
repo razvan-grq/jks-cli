@@ -3,12 +3,15 @@ package io.jkscli.cli
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.JksException
+import io.jkscli.core.model.NotificationOutcome
 import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.RunStatus
 import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
+import io.jkscli.core.model.WatchCompletionEvent
+import io.jkscli.core.model.WatchEventKey
 import io.jkscli.core.text.displayMessage
 import io.jkscli.jenkins.ArchiveTarget
 import io.jkscli.jenkins.JenkinsClient
@@ -18,9 +21,9 @@ import java.nio.file.Path
 
 /**
  * Shared polling and archiving engine for `run watch` and `run start --watch --save`
- * (`COMMANDS-06`, `COMMANDS-07`, `IO-04`, `TRIGGER-05`).
+ * (`COMMANDS-06`, `COMMANDS-07`, `COMMANDS-10`, `IO-04`, `TRIGGER-05`).
  */
-@Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "IO-04", "TRIGGER-05", "CLI-06")
+@Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "COMMANDS-10", "IO-04", "TRIGGER-05", "CLI-06")
 internal class RunPoller(
     private val ctx: CliContext,
     private val client: JenkinsClient,
@@ -45,6 +48,7 @@ internal class RunPoller(
         saveRoot: Path?,
         multiRunLayout: Boolean,
         streamHumanEntries: Boolean = true,
+        onPassEvents: ((List<WatchCompletionEvent>) -> Unit)? = null,
     ): RunWatchJson =
         pollTargets(
             targets = targets,
@@ -55,6 +59,7 @@ internal class RunPoller(
                     saveRoot = saveRoot,
                     multiRunLayout = multiRunLayout,
                     streamHumanEntries = streamHumanEntries,
+                    onPassEvents = onPassEvents,
                 ),
         )
 
@@ -89,23 +94,32 @@ internal class RunPoller(
     private suspend fun pollSinglePass(
         pending: MutableList<WatchedTarget>,
         options: WatchPollOptions,
-    ): List<WatchResultEntryJson> =
-        buildList {
-            val iterator = pending.iterator()
-            while (iterator.hasNext()) {
-                val target = iterator.next()
-                when (val outcome = pollTargetWithIsolation(target, options)) {
-                    PollTargetOutcome.Pending -> continue
-                    is PollTargetOutcome.Finished -> {
-                        add(outcome.entry)
-                        iterator.remove()
-                        if (options.streamHumanEntries) {
-                            emitStreamedEntry(outcome.entry)
+    ): List<WatchResultEntryJson> {
+        val passEvents = mutableListOf<WatchCompletionEvent>()
+        val finished =
+            buildList {
+                val iterator = pending.iterator()
+                while (iterator.hasNext()) {
+                    val target = iterator.next()
+                    when (val outcome = pollTargetWithIsolation(target, options)) {
+                        PollTargetOutcome.Pending -> continue
+                        is PollTargetOutcome.Finished -> {
+                            add(outcome.entry)
+                            outcome.notificationEvent?.let(passEvents::add)
+                            iterator.remove()
+                            if (options.streamHumanEntries) {
+                                emitStreamedEntry(outcome.entry)
+                            }
                         }
                     }
                 }
             }
+        // COMMANDS-10: notify once per completed pass independently of human/JSON rendering and remaining pending targets.
+        if (passEvents.isNotEmpty()) {
+            options.onPassEvents?.invoke(passEvents)
         }
+        return finished
+    }
 
     private suspend fun pollTargetWithIsolation(
         target: WatchedTarget,
@@ -178,12 +192,21 @@ internal class RunPoller(
         )
         if (item.cancelled) {
             return PollTargetOutcome.Finished(
-                WatchResultEntryJson(
-                    profile = profile.name,
-                    runId = RunId(null, target.jobDisplayName, target.child, ref).canonical(),
-                    status = RunStatus.ABORTED,
-                    exitCode = ExitCode.QUEUE_CANCELLED.code,
-                ),
+                entry =
+                    WatchResultEntryJson(
+                        profile = profile.name,
+                        runId = RunId(null, target.jobDisplayName, target.child, ref).canonical(),
+                        status = RunStatus.ABORTED,
+                        exitCode = ExitCode.QUEUE_CANCELLED.code,
+                    ),
+                notificationEvent =
+                    WatchCompletionEvent(
+                        key = WatchEventKey(profile.name, target.jenkinsJobPath, target.child, ref),
+                        configuredJobAlias = target.configuredJobAlias,
+                        ref = ref,
+                        outcome = NotificationOutcome.QUEUE_CANCELLED,
+                        durationMillis = null,
+                    ),
             )
         }
         val assignedNumber = item.executableNumber ?: return PollTargetOutcome.Pending
@@ -215,6 +238,16 @@ internal class RunPoller(
                 parentNumber = buildNumber,
             )
         val saveOutcome = saveCompletedRunIfRequested(target, buildNumber, details.summary.runId, options, downstream)
+        return buildCompletedOutcome(target, buildNumber, details.summary, downstream, saveOutcome)
+    }
+
+    private fun buildCompletedOutcome(
+        target: WatchedTarget,
+        buildNumber: Int,
+        summary: io.jkscli.core.model.RunSummary,
+        downstream: List<DiscoveredDownstream>,
+        saveOutcome: SaveRunOutcome,
+    ): PollTargetOutcome.Finished {
         val savedPath = (saveOutcome as? SaveRunOutcome.Saved)?.directory
         val saveError = (saveOutcome as? SaveRunOutcome.Failed)?.errorMessage
 
@@ -224,20 +257,34 @@ internal class RunPoller(
             if (saveOutcome is SaveRunOutcome.Failed) {
                 ExitCode.RUNTIME_ERROR
             } else {
-                ExitCode.fromRunStatus(details.summary.status)
+                ExitCode.fromRunStatus(summary.status)
+            }
+
+        val notificationEvent =
+            NotificationOutcome.fromTerminalRunStatus(summary.status)?.let { outcome ->
+                val buildRef = RunRef.BuildNumber(buildNumber)
+                WatchCompletionEvent(
+                    key = WatchEventKey(profile.name, target.jenkinsJobPath, target.child, buildRef),
+                    configuredJobAlias = target.configuredJobAlias,
+                    ref = buildRef,
+                    outcome = outcome,
+                    durationMillis = summary.durationMillis,
+                )
             }
 
         return PollTargetOutcome.Finished(
-            WatchResultEntryJson(
-                profile = profile.name,
-                runId = details.summary.runId,
-                status = details.summary.status,
-                exitCode = entryExit.code,
-                durationMillis = details.summary.durationMillis,
-                downstream = downstream.map(DiscoveredDownstream::ref),
-                savedTo = savedPath,
-                saveError = saveError,
-            ),
+            entry =
+                WatchResultEntryJson(
+                    profile = profile.name,
+                    runId = summary.runId,
+                    status = summary.status,
+                    exitCode = entryExit.code,
+                    durationMillis = summary.durationMillis,
+                    downstream = downstream.map(DiscoveredDownstream::ref),
+                    savedTo = savedPath,
+                    saveError = saveError,
+                ),
+            notificationEvent = notificationEvent,
         )
     }
 

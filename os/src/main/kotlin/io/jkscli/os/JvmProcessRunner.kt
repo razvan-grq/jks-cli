@@ -86,18 +86,18 @@ class JvmProcessRunner : ProcessRunner {
             try {
                 process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
+                terminateAndCleanup(process, stdinThread, outThread, errThread, cleanupBudgetMillis = CLEANUP_JOIN_MILLIS)
                 Thread.currentThread().interrupt()
-                terminateAndCleanup(process, stdinThread, outThread, errThread)
                 throw RuntimeJksException("Interrupted while running '$executable'", e)
             }
 
         if (!finished) {
-            terminateAndCleanup(process, stdinThread, outThread, errThread)
+            terminateAndCleanup(process, stdinThread, outThread, errThread, cleanupBudgetMillis = CLEANUP_JOIN_MILLIS)
             throw RuntimeJksException("Command '$executable' timed out after ${timeoutMillis}ms")
         }
 
         val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
-        val joinCapMillis = remainingMillis.coerceIn(MIN_DRAIN_JOIN_MILLIS, MAX_DRAIN_JOIN_MILLIS)
+        val joinCapMillis = remainingMillis.coerceIn(0L, MAX_DRAIN_JOIN_MILLIS)
         joinDrainThreads(process, stdinThread, outThread, errThread, joinCapMillis)
     }
 
@@ -106,12 +106,29 @@ class JvmProcessRunner : ProcessRunner {
         stdinThread: Thread?,
         outThread: Thread,
         errThread: Thread,
+        cleanupBudgetMillis: Long,
     ) {
-        process.destroyForcibly()
-        closeStreamsQuietly(process)
-        joinQuietly(stdinThread, CLEANUP_JOIN_MILLIS)
-        joinQuietly(outThread, CLEANUP_JOIN_MILLIS)
-        joinQuietly(errThread, CLEANUP_JOIN_MILLIS)
+        // RELEASE-05: clear interrupt status temporarily during bounded reaping so waitFor/join actually
+        // wait for forced termination, then restore the caller's interrupt flag before returning.
+        val wasInterrupted = Thread.interrupted()
+        val cleanupDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cleanupBudgetMillis.coerceAtLeast(0L))
+        try {
+            runCatching {
+                process.descendants().forEach { descendant ->
+                    runCatching { descendant.destroyForcibly() }
+                }
+            }
+            process.destroyForcibly()
+            closeStreamsQuietly(process)
+            waitProcessUntil(process, cleanupDeadlineNanos)
+            joinThreadUntil(stdinThread, cleanupDeadlineNanos)
+            joinThreadUntil(outThread, cleanupDeadlineNanos)
+            joinThreadUntil(errThread, cleanupDeadlineNanos)
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private fun joinDrainThreads(
@@ -121,14 +138,16 @@ class JvmProcessRunner : ProcessRunner {
         errThread: Thread,
         joinCapMillis: Long,
     ) {
-        joinQuietly(stdinThread, joinCapMillis)
-        joinQuietly(outThread, joinCapMillis)
-        joinQuietly(errThread, joinCapMillis)
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(joinCapMillis.coerceAtLeast(0L))
+        joinThreadUntil(stdinThread, deadlineNanos)
+        joinThreadUntil(outThread, deadlineNanos)
+        joinThreadUntil(errThread, deadlineNanos)
         if (outThread.isAlive || errThread.isAlive || stdinThread?.isAlive == true) {
             closeStreamsQuietly(process)
-            joinQuietly(stdinThread, CLEANUP_JOIN_MILLIS)
-            joinQuietly(outThread, CLEANUP_JOIN_MILLIS)
-            joinQuietly(errThread, CLEANUP_JOIN_MILLIS)
+            val closeDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLEANUP_JOIN_MILLIS)
+            joinThreadUntil(stdinThread, closeDeadlineNanos)
+            joinThreadUntil(outThread, closeDeadlineNanos)
+            joinThreadUntil(errThread, closeDeadlineNanos)
         }
     }
 
@@ -138,13 +157,28 @@ class JvmProcessRunner : ProcessRunner {
         runCatching { process.errorStream.close() }
     }
 
-    private fun joinQuietly(
+    private fun waitProcessUntil(
+        process: Process,
+        deadlineNanos: Long,
+    ) {
+        val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        if (remainingMillis <= 0L) return
+        try {
+            process.waitFor(remainingMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun joinThreadUntil(
         thread: Thread?,
-        millis: Long,
+        deadlineNanos: Long,
     ) {
         if (thread == null || !thread.isAlive) return
+        val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        if (remainingMillis <= 0L) return
         try {
-            thread.join(millis)
+            thread.join(remainingMillis)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -181,7 +215,6 @@ class JvmProcessRunner : ProcessRunner {
         }
 
     private companion object {
-        const val MIN_DRAIN_JOIN_MILLIS: Long = 250L
         const val MAX_DRAIN_JOIN_MILLIS: Long = 2_000L
         const val CLEANUP_JOIN_MILLIS: Long = 500L
     }

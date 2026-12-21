@@ -10,6 +10,7 @@ import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.CredentialProvider
 import io.jkscli.core.model.CredentialStore
+import io.jkscli.core.model.DesktopNotifier
 import io.jkscli.core.model.GitContext
 import io.jkscli.core.model.ProcessRunner
 import io.jkscli.core.model.RunId
@@ -21,6 +22,7 @@ import io.jkscli.os.FileCredentialStore
 import io.jkscli.os.GitContextResolver
 import io.jkscli.os.JvmProcessRunner
 import io.jkscli.os.OsKeychainCredentialStore
+import io.jkscli.os.PlatformDesktopNotifier
 import io.jkscli.os.TokenCommandCredentialStore
 import kotlinx.coroutines.delay
 import java.io.OutputStream
@@ -72,6 +74,9 @@ class CliDependencies(
     val rawOut: OutputStream = System.out,
     val isStdoutTty: () -> Boolean = ::detectStdoutTty,
     val terminalWidth: () -> Int? = { null },
+    val desktopNotifierFactory: () -> DesktopNotifier = { PlatformDesktopNotifier.forHost(processRunner, env = envProvider()) },
+    val notificationAttemptTimeoutMillis: Long = DesktopNotifier.DEFAULT_TIMEOUT_MILLIS,
+    val notificationDrainTimeoutMillis: Long = WatchNotificationDispatcher.DEFAULT_DRAIN_TIMEOUT_MILLIS,
 )
 
 private val cachedStdoutTty: Boolean by lazy {

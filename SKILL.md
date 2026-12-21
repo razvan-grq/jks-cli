@@ -25,9 +25,10 @@ description: Use the `jks` CLI safely to inspect, watch, archive, and (with expl
    - **NEVER** read, print, copy, or commit `~/.config/jks/credentials.yaml`, `~/.config/jks/.keychain/*.dpapi`, or `JKS_CREDENTIALS`, and never invoke a profile's `token_cmd` directly to inspect raw tokens.
    - Users can store credentials via `credential_store: file` (default, `0600` / Windows owner-only ACL), `credential_store: keychain` (macOS Keychain, Linux `secret-tool`, Windows DPAPI `CurrentUser`), or dynamic `token_cmd: [argv...]` (password managers like `op`/`pass`). Non-interactive `jks auth login` exits `11`.
    - For team/agent deployments, prefer a dedicated **read-only Jenkins service account** (Global: `Overall/Read` only—exclude `SystemRead`; Item Role scoped to the team's folder: `Job/Read` and `View/Read` only—exclude `Job/Build`, `Run/Replay`, `Job/ExtendedRead`, `Job/Workspace`, `Credentials/*`).
-4. **Polling Discipline (`COMMANDS-06`, `API-03`):**
+4. **Polling & Notification Discipline (`COMMANDS-06`, `COMMANDS-10`, `API-03`, `CLI-08`, `CLI-09`):**
    - **ALWAYS** pass `--timeout <duration>` (e.g. `--timeout 15m`) when invoking `jks run watch` or `jks run start --watch` so you never block indefinitely.
    - Keep `--interval` at the default (`20s`) or `>= 5s` (values below `5s` exit `10`).
+   - Desktop notifications (`--notify`, `--notify=all`, `--notify=failure` — lowercase, attached with `=`, on `run watch` only, not `run start --watch`) are **opt-in**, **foreground-only** (stop when the watch exits), and **best-effort/non-blocking** (on unavailable/headless backends, permission denial, or timeout, `jks` warns once on stderr even with `-q` and leaves stdout, JSON, archives, and exit codes unchanged). Requires local OS notification support (`osascript` on macOS, `notify-send`/`gdbus` with an active desktop session on Linux, PowerShell WinRT toast on Windows). Only pass `--notify` when the user asks for desktop alerts; remember that banners may be visible on a lock screen (though payloads omit branches, PR titles, parameters, URLs, logs, and tokens).
 5. **Prefer `--json` (`CLI-02`):**
    - Pass `--json` on every structured read command (`auth status`, `profile list`, `job list`, `job params`, `alias list`, `alias show`, `run list`, `run view`, `run watch`, `run params`, `run artifacts`, `run download`, `run save`, `run start`).
    - Every JSON payload carries `"schema_version": 1` and snake_case keys on stdout; warnings and errors go strictly to stderr.
@@ -73,6 +74,8 @@ jks run view service-a:feature/x#14 --json
 jks run watch service-a:feature/x#14 --timeout 20m --json
 jks run watch --timeout 20m --json
 jks run watch service-a#14 --timeout 20m --save ./run-14 --json
+jks run watch service-a#14 --timeout 20m --notify --json          # opt-in foreground desktop alert (all outcomes)
+jks run watch --timeout 20m --notify=failure --json                # alert only on FAILURE/UNSTABLE
 
 # Console logs (raw byte-exact when piped; --tail N for last N lines; --downstream appends linked downstream logs)
 jks run log service-a#14 --tail 200

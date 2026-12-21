@@ -131,7 +131,7 @@ internal object PowerShellCompletionGenerator {
     private fun BaseCliktCommand<*>.valueTakingOptionNames(): List<String> =
         registeredOptions()
             .asSequence()
-            .filter { it.nvalues.last > 0 }
+            .filter { it.nvalues.last > 0 && it.acceptsUnattachedValue }
             .flatMap { it.names.asSequence() + it.secondaryNames.asSequence() }
             .filter(String::isNotBlank)
             .toSortedSet()

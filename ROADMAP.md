@@ -1,6 +1,6 @@
 # jks roadmap
 
-**Draft for review · based on 0.4.0** · The [spec catalog](spec/INDEX.md) governs releases. The proposals below carry no release commitment.
+The [spec catalog](spec/INDEX.md) governs releases. Features without adopted cards remain proposals.
 
 Start with two questions developers ask after a push.
 
@@ -17,7 +17,7 @@ Start with two questions developers ask after a push.
 | After 1.0 | Jenkins URLs, live logs and failed tests | Follow a shared build link through to the failing test |
 | After 1.0 | Offline comparison and terminal dashboard | Explain changes between runs and monitor multiple jobs |
 
-All seven features should work in the read-only edition. New syntax is illustrative. The existing 1.0 gates still apply.
+All seven features should work in the read-only edition. Syntax outside adopted cards is illustrative. The existing 1.0 gates still apply.
 
 ## 0.5.0 — interactive setup
 
@@ -45,19 +45,14 @@ Before the wizard ships, rehearse with a preconfigured mapping and start at minu
 
 ## 0.6.0 — desktop notifications
 
-**Spec change needed** — The [catalog](spec/INDEX.md#4-non-goals-pre-10) currently excludes desktop notifications before 1.0. Allow opt-in notifications from a running watch and add both proposed release targets to the catalog when adopting this plan. Keep background services and persistent subscriptions out of scope.
+See the [0.6.0 implementation brief and acceptance matrix](docs/0.6.0-notifications.md). Notifications are opt-in and stop when the watch ends.
 
 ```sh
 jks run watch service-a#42 --notify
 jks run watch --notify=failure
 ```
 
-Start with opt-in desktop notifications while the watch process runs. The second example uses the existing watch set of active runs and sends alerts only for failed or unstable builds. Default alerts cover all terminal outcomes, including cancellation. Define the exact flag grammar before implementation.
-
-- Send one alert per watched run on completion, even across queue handoff and repeated polls. Group simultaneous completions in a multi-run watch. Timeouts and connection failures are not build results.
-- Keep lock-screen text brief. Use the job alias, number, outcome and duration. Omit branch names, PR titles, parameters and logs. Keep the actual build result visible if a requested archive fails.
-- Put delivery behind an OS adapter. Test event selection with a fake notifier and check native delivery on macOS, Linux and Windows. If unavailable, warn once on stderr and continue watching. Preserve stdout, JSON and exit codes.
-- Measure missed and duplicate alerts in daily use. Consider subscriptions that survive closing a terminal only if developers need them. Keep shared Slack or Teams announcements under team control.
+The first command reports any terminal outcome. The second groups failed and unstable builds observed in the same polling pass. Persistent subscriptions remain outside this release.
 
 ## In parallel — prove the workflow before 1.0
 
@@ -142,11 +137,13 @@ Start with `jks status` for a single snapshot and `jks status --watch` for refre
 
 Keep direct Sonar access, embedded AI diagnosis and Jenkins administration outside this plan. Revisit abort and replay separately if a real workflow needs them.
 
-## Handing work to Kvasir
+## Implementation handoffs
 
 Give each task one observable outcome. Include the owning spec cards, affected modules, a synthetic input, expected text and JSON, failure behavior, and explicit exclusions. Ask the reviewer to reproduce the result from the fixture and identify any claim the input cannot support.
 
-**First task — setup walkthrough.** Draft a CLI contract and a transcript for a returning user mapping one repository with an existing profile. Trace [AUTH-05 and AUTH-08](spec/AUTH.md), [CONFIG-01 through CONFIG-06](spec/CONFIG.md) and [TRIGGER-07](spec/TRIGGER.md). Identify how to preserve the existing profile file and test cancellation, repeat setup and controller mismatch. Review the transcript before implementing the wizard.
+**0.6.0 — desktop notifications.** Use the [standalone Gemini brief](docs/0.6.0-notifications.md).
+
+**0.5.0 — setup walkthrough.** Draft a CLI contract and a transcript for a returning user mapping one repository with an existing profile. Trace [AUTH-05 and AUTH-08](spec/AUTH.md), [CONFIG-01 through CONFIG-06](spec/CONFIG.md) and [TRIGGER-07](spec/TRIGGER.md). Identify how to preserve the existing profile file and test cancellation, repeat setup and controller mismatch. Review the transcript before implementing the wizard.
 
 **Comparison task** — Build a synthetic pair of 0.4 archives for the 90-second example using the existing Jenkins fixtures and save path. Add a variant without timestamps. Verify what survives saving and write down any missing fields. Deliver the fixtures and findings only. Use those findings to draft the comparison contract.
 

@@ -2,6 +2,7 @@ package io.jkscli.cli
 
 import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
+import io.jkscli.core.model.WatchCompletionEvent
 import java.nio.file.Path
 
 internal const val MAX_TRANSIENT_POLL_RETRIES: Int = 2
@@ -12,6 +13,7 @@ internal data class WatchedTarget(
     val jobDisplayName: String,
     val child: String?,
     var currentRef: RunRef,
+    val configuredJobAlias: String? = null,
     var transientErrors: Int = 0,
 ) {
     fun canonicalRunId(): String = RunId(null, jobDisplayName, child, currentRef).canonical()
@@ -23,6 +25,7 @@ internal data class WatchPollOptions(
     val saveRoot: Path?,
     val multiRunLayout: Boolean,
     val streamHumanEntries: Boolean = true,
+    val onPassEvents: ((List<WatchCompletionEvent>) -> Unit)? = null,
 )
 
 internal sealed interface QueueHandoffResult {
@@ -44,6 +47,7 @@ internal sealed interface PollTargetOutcome {
 
     data class Finished(
         val entry: WatchResultEntryJson,
+        val notificationEvent: WatchCompletionEvent? = null,
     ) : PollTargetOutcome
 }
 

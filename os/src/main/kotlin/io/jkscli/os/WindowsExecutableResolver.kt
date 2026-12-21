@@ -31,13 +31,18 @@ internal object WindowsExecutableResolver {
     fun resolveWindowsPowerShell(
         env: Map<String, String> = System.getenv(),
     ): String {
-        val systemRoot =
+        val candidate =
             env.entries
                 .firstOrNull { it.key.equals("SystemRoot", ignoreCase = true) }
                 ?.value
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
-                ?: """C:\Windows"""
+        val systemRoot =
+            candidate?.takeIf { raw ->
+                // Check both POSIX and Windows-style drive/UNC roots so cross-platform tests pass consistently.
+                runCatching { Path.of(raw).isAbsolute }.getOrDefault(false) ||
+                    (raw.length >= 3 && raw[0].isLetter() && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/'))
+            } ?: """C:\Windows"""
         return Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe").toString()
     }
 

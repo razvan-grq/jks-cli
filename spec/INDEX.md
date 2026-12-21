@@ -1,7 +1,7 @@
 # `jks` (`jkscli`) Specification Catalog
 
 - **Repository:** `jkscli` · **Binary:** `jks` · **License:** MIT
-- **Current target:** `1.0.0` (`0.4.0` complete — `AUTH-08` `verified-live`; daily corporate Jenkins dogfooding before GA freeze)
+- **Release plan:** `0.5.0` interactive setup → `0.6.0` desktop notifications → `1.0.0` (`0.4.0` complete — `AUTH-08` `verified-live`; daily corporate Jenkins dogfooding before GA freeze)
 - **Supported Jenkins:** Current Jenkins LTS; multibranch Pipeline (`GitLab`/`GitHub` Branch Source MR/PR metadata added in `0.2.0`) and standalone Pipeline jobs (freestyle best-effort); graceful degradation when Stage View (`wfapi`), Timestamper, or JUnit test reports are absent.
 - **Distribution:** Releases ship standalone GraalVM native binaries (no Java runtime required by end users). The JVM JAR is for local development and testing only.
 
@@ -19,7 +19,7 @@ Every requirement card is cataloged across four independent axes:
 |---|---|---|---|
 | **Domain** | ID prefix (owning subsystem) | `AUTH` · `CONFIG` · `NAMING` · `COMMANDS` · `IO` · `API` · `TRIGGER` · `CLI` · `RELEASE` | Stable namespaces; adding items never renumbers another domain. |
 | **Kind** | Nature of rule / review lens *(curated, open to careful evolution)* | `contract` · `invariant` · `compat` · `ops` | `contract`: CLI UX/output; `invariant`: security/safety/integrity; `compat`: Jenkins/plugin/OS/FS quirks; `ops`: timeouts/concurrency/rate/release. |
-| **Scope** | Target SemVer & Priority | Target: `0.1` · `0.2` · `0.3` · `0.4` · `1.0`<br>Priority: `must` · `should` · `later` | A `must` blocks cutting `0.y.0`; a `should` may slip to `0.y.z` patch. |
+| **Scope** | Target SemVer & Priority | Target: `0.1` · `0.2` · `0.3` · `0.4` · `0.5` · `0.6` · `1.0`<br>Priority: `must` · `should` · `later` | A `must` blocks cutting `0.y.0`; a `should` may slip to `0.y.z` patch. |
 | **Evidence** | Epistemic proof level | `verified-live` · `verified-test` · `unverified` · `planned` | Distinguishes real Jenkins / native binary proof from offline tests and unbuilt plans. |
 
 ## 3. Versioning & Release Roadmap (Honest Pre-1.0 SemVer)
@@ -28,12 +28,14 @@ Every requirement card is cataloged across four independent axes:
 - **`0.2.0`** — Trigger, Aliases, Guards & MR/PR (`job list/params`, `alias list/show`, `run start`, MR/PR listing & targeting, protected branch/param guards, companion `SKILL.md`, metadata TTY sanitization).
 - **`0.3.0`** — Windows native binary, PowerShell completion, Windows credential ACLs, full multi-arch target matrix (`linux-arm64`, `macos-x86_64`, `windows-x86_64`), build provenance attestations.
 - **`0.4.0`** — `AUTH-08` pluggable credential backends (`token_cmd`, macOS Keychain, Linux Secret Service, Windows DPAPI) + security/streaming/CI hardening. *(Post-1.0 / on-demand only: `COMMANDS-09` `run abort`/`replay`/`compare`.)*
+- **`0.5.0`** — [Interactive setup](../ROADMAP.md#050--interactive-setup), planned separately.
+- **`0.6.0`** — Opt-in desktop alerts during `run watch` in both editions. See [implementation brief](../docs/0.6.0-notifications.md) and planned cards CLI-08, CLI-09, COMMANDS-10 and RELEASE-05.
 - **`1.0.0` (GA)** — Cut only once all `must` specs are implemented **and** proven in real daily use (including real corporate Jenkins instances) with `Evidence: verified-live`, frozen CLI grammar, and stable `--json` `schema_version: 1`. Classic SemVer (`MAJOR.MINOR.PATCH`) applies from `1.0.0` onward.
 
 ## 4. Non-Goals (Pre-1.0)
 
 - General Jenkins administration (job XML editing, credential management, node/plugin admin).
-- Desktop notifications (`--notify`), external issue/SCM/Sonar fetching, built-in AI log summarization, daemons, web UIs, or local databases.
+- Persistent notification subscriptions, external issue/SCM/Sonar fetching, built-in AI log summarization, daemons, web UIs, or local databases.
 
 ## 5. Master Catalog Index
 
@@ -42,12 +44,12 @@ Every requirement card is cataloged across four independent axes:
 | [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.4` complete (`AUTH-08` `verified-live` on macOS Keychain + `token_cmd`) |
 | [CONFIG.md](CONFIG.md) | YAML layout, profiles, isolation, git inference | `CONFIG-01`..`CONFIG-06` | `0.1`/`0.2` complete |
 | [NAMING.md](NAMING.md) | Run IDs, target grammar, `NameEncoder`, slugs | `NAMING-01`..`NAMING-03` | `0.1`/`0.2` complete (`verified-live` on 8-branch Jenkins `2.580.3`) |
-| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-09` | `0.2` complete (`COMMANDS-09` deferred/later) |
+| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, discovery, retries | `COMMANDS-01`..`COMMANDS-10` | Notifications planned for `0.6`. `0.2` complete (`COMMANDS-09` deferred/later) |
 | [IO.md](IO.md) | Byte-exact streaming, safe downloads, atomic archives | `IO-01`..`IO-05` | `0.1`/`0.2` complete |
 | [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts, proxy | `API-01`..`API-04` | `0.2` complete (`EnvProxySelector` + `NO_PROXY`) |
 | [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | `0.2` complete (`verified-live` on local Jenkins LTS) |
-| [CLI.md](CLI.md) | Exit codes, `--json`, TTY, completions, `SKILL.md` | `CLI-01`..`CLI-07` | `0.2` complete (`SKILL.md`, aligned tables, TTY sanitization) |
-| [RELEASE.md](RELEASE.md) | Native binaries, read-only default vs `-all`, Windows & multi-arch, provenance | `RELEASE-01`..`RELEASE-04` | `0.3` complete (5 targets + `attest-build-provenance`) |
+| [CLI.md](CLI.md) | Exit codes, `--json`, TTY, completions, `SKILL.md` | `CLI-01`..`CLI-09` | Notifications planned for `0.6`. `0.2` complete (`SKILL.md`, aligned tables, TTY sanitization) |
+| [RELEASE.md](RELEASE.md) | Native binaries, read-only default vs `-all`, Windows & multi-arch, provenance | `RELEASE-01`..`RELEASE-05` | Notifications planned for `0.6`. `0.3` complete (5 targets + `attest-build-provenance`) |
 
 ## 6. Verified Technology Stack (Phase 0)
 

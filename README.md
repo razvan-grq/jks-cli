@@ -74,6 +74,8 @@ jks auth logout -P work                    # removes stored credential from acti
 jks run list --mine
 jks run view service-a#14
 jks run watch --save ./runs/latest
+jks run watch service-a#14 --notify          # optional foreground alert (all terminal outcomes)
+jks run watch --notify=failure --timeout 20m # alert only on failed or unstable builds
 jks run log service-a#14 --tail 200
 
 # 3. Inspect jobs, parameters, and aliases
@@ -85,6 +87,18 @@ jks alias list
 jks run start --alias smoke --dry-run
 jks run start --alias smoke --watch
 ```
+
+### Desktop Notifications (Opt-In, Both Editions)
+
+`jks run watch` supports opt-in local desktop alerts via `--notify`, `--notify=all`, or `--notify=failure` (lowercase, attached with `=`; bare `--notify` means `all`; omitting it disables notifications and OS probes completely). Not supported on `run start --watch`.
+
+- **Foreground lifetime only:** alerts stop when `jks run watch` exits; there is no background daemon or persistent subscription.
+- **Lock-screen visibility:** notifications use title `jks` and show only a configured job alias (or `Build`), build/queue number, outcome, and duration (or aggregate counts when multiple builds complete in one polling pass) — never branch names, PR titles, parameters, URLs, logs, or tokens. Note that OS notification banners may still appear on lock screens depending on your OS privacy settings.
+- **Best-effort & non-blocking:** on unavailable/headless backends, permission denial, or timeout, `jks` warns once on stderr (even with `-q`/`--quiet`) and finishes watching with unchanged stdout, JSON, archives, and exit codes.
+- **System helpers & permissions:**
+  - **macOS:** built-in `/usr/bin/osascript` (Notification Center permission for Terminal / Script Editor may be required).
+  - **Linux:** `notify-send` (`libnotify-bin`) or `gdbus` (`glib2`) with an active desktop session (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, or `WAYLAND_DISPLAY`).
+  - **Windows:** built-in Windows PowerShell WinRT toast notifications (respects Windows notification / Focus Assist settings).
 
 ### Shell Completion
 

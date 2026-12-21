@@ -67,3 +67,23 @@
 - **Rule:** `run abort <run>` stops an active user-started build; `run replay <run>` replays with an edited pipeline; `run compare <dirA> <dirB>` diffs two saved run archives stage by stage.
 - **Done when:** All three subcommands work cleanly with `--json` and `CLI-01` exit codes.
 - **Verified by:** *(planned for `0.4`)*
+
+### COMMANDS-10 — Watch completion selection and grouping
+- **Axes:** `contract` | `0.6` | `must` | `planned`
+- **Rule:** Use the existing COMMANDS-06 watch set. Select actual terminal results from each completed polling pass, independently of human rendering and aggregate exit code. Include an explicitly watched run already terminal on first observation. A discovered downstream reference alone never qualifies. No extra Jenkins requests.
+- **Rule:** Deduplicate within the invocation by profile, resolved Jenkins job path, child and final typed reference. A queue handoff adopts the build number without emitting a queue event. Verified cancellation before assignment retains the queue ID and displays “Queue cancelled”. Distinct builds, branches and queue IDs remain distinct even when displayed aliases or numbers coincide.
+- **Rule:** Filter before grouping. Submit zero or one notification per pass as soon as the pass completes, without waiting for unrelated targets to finish. A single eligible result gets the individual format. Multiple eligible results form one summary in the order below. Dedupe across passes, with no state carried into the next invocation.
+- **Done when:** The following matrix holds, including after transient retries and IO-04 save errors. A failed build with a failed save alerts as failed and exits `15`. A successful build with a failed save is silent in failure mode and also exits `15`.
+- **Verified by:** Planned synthetic watch sequences and CLI integration tests.
+
+| Observed outcome | All | Failure only |
+|---|---|---|
+| FAILURE | Yes | Yes |
+| UNSTABLE | Yes | Yes |
+| SUCCESS | Yes | No |
+| ABORTED build | Yes | No |
+| NOT_BUILT | Yes | No |
+| Verified queue cancellation (exit 5) | Yes | No |
+| Pending, retry, missing or invalid result, timeout, empty watch, expired queue, interruption or isolated tool error | No | No |
+
+Example with failure filtering. Pass one observes a success, a failure, an unstable build and a pending run. Submit one summary covering two builds. Pass two finishes the pending run successfully. Submit nothing further. The normal watch output still covers all four runs.
