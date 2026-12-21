@@ -22,8 +22,7 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Rule:** Before cutting any `v*` release tag:
   - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
   - Inject release version dynamically via `-PjksVersion=...` into generated `jks-version.properties` read by `jks --version` (verified in `release.yml` against the tag).
-  - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjksEdition=readonly`, omitting `run start` and `api` at compile time, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjksEdition=all`). Both editions ship `SKILL.md` in the tarball and publish combined SHA-256 `checksums.txt`.
-  - *(Build provenance attestations & expanded multi-arch targets `linux-arm64`/`macos-x86_64`/`windows-x86_64` land with `RELEASE-04` in `0.3`.)*
+  - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjksEdition=readonly`, omitting `run start` and `api` at compile time via `ReadOnlyMain.kt`, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjksEdition=all`). Both editions ship `SKILL.md` and `jks-logo.png` in the archive and publish combined SHA-256 `checksums.txt`. *(Note: `JenkinsClient` still holds a `JenkinsTriggerService` delegate unused by `ReadOnlyMainKt`; splitting a `ReadOnlyJenkinsClient` is tracked post-`0.6`.)*
 - **Done when:** All workflow actions are SHA-pinned, `jks --version` reads `jks-version.properties`, read-only builds omit `run start`/`api` at compile time, and `release.yml` verifies tag version + publishes `checksums.txt`.
 - **Verified by:** `JksCommandTest`, `.github/workflows/release.yml`
 

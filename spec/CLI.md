@@ -60,9 +60,9 @@
 
 ### CLI-07 — `gh`-style aligned tabular human output
 - **Axes:** `contract` | `0.2` | `should` | `verified-live`
-- **Rule:** Human-mode list commands (`run list`, `profile list`, `job list`, `alias list`, `run params`, `run artifacts`) render `gh`-style borderless aligned columns with headers, dynamic column widths, clean truncation of long optional fields (such as PR/MR `TITLE`), control-sequence sanitization (`CLI-06`), and subtle status colors on interactive TTYs (disabled when `--no-color`, `NO_COLOR`, or non-TTY stdout). `--json` and `--quiet` outputs remain strictly machine-parseable and unchanged.
+- **Rule:** Human-mode list commands (`status`, `run list`, `profile list`, `job list`, `alias list`, `run params`, `run artifacts`) render `gh`-style borderless aligned columns with headers, dynamic column widths, clean truncation of long optional fields (such as PR/MR `TITLE`), control-sequence sanitization (`CLI-06`), and subtle status colors on interactive TTYs (disabled when `--no-color`, `NO_COLOR`, or non-TTY stdout). `--json` and `--quiet` outputs remain strictly machine-parseable and unchanged.
 - **Done when:** Long PR/MR titles and mixed-length run IDs align cleanly across columns without broken tabs; colors disable under `--no-color` and non-TTY; `--json` and `-q` stay unchanged.
-- **Verified by:** `TerminalSanitizerAndTableTest`, `CliWorkflowIntegrationTest`
+- **Verified by:** `TerminalSanitizerAndTableTest`, `CliWorkflowIntegrationTest`, `StatusCommandIntegrationTest`
 
 ### CLI-08 — Opt-in desktop notifications for `run watch`
 - **Axes:** `contract` | `0.6` | `must` | `verified-test`

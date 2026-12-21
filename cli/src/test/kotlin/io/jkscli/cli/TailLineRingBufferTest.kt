@@ -1,10 +1,12 @@
 package io.jkscli.cli
 
+import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import java.io.ByteArrayOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -59,5 +61,20 @@ class TailLineRingBufferTest {
         assertContentEquals("b\nc".encodeToByteArray(), exactOut.toByteArray())
         assertEquals(3L, exactRes.bytesWritten)
         assertFalse(exactRes.endsWithNewline)
+    }
+
+    @Test
+    @Spec("IO-01")
+    fun `enforces retained byte cap and reclaims bytes on line eviction`() {
+        val evicted = TailLineRingBuffer(maxLines = 2, maxRetainedBytes = 10L)
+        evicted.write("1234\n5678\n90ab\n".encodeToByteArray())
+        val out = ByteArrayOutputStream()
+        evicted.writeTo(out)
+        assertContentEquals("5678\n90ab\n".encodeToByteArray(), out.toByteArray())
+
+        val overflow = TailLineRingBuffer(maxLines = 2, maxRetainedBytes = 8L)
+        assertFailsWith<RuntimeJksException> {
+            overflow.write("123456789".encodeToByteArray())
+        }
     }
 }

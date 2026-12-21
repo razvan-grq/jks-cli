@@ -113,19 +113,25 @@ object QueueTaskMatcher {
                 "/" + taskUrl.trimStart('/')
             }.trimEnd('/')
 
-        // COMMANDS-03: strip matching baseUrl path prefix when present; otherwise anchor at the
-        // first `/job/` segment so internal proxy prefixes (`/ci/job/...`) still match exact job
-        // roots without matching nested folders (`/job/Folder/job/Service` != `/job/Service`).
+        // COMMANDS-03: strip matching baseUrl path prefix when present; never fall back to substring
+        // `/job/` search when the task URL is on the same origin with a non-matching context path.
         val stripped = if (basePath.isNotEmpty()) PathNormalizer.stripContextPathPrefix(rawTaskPath, basePath) else null
+        if (stripped == null && isSameOriginContextMismatch(taskUrl, baseUrl, basePath)) return null
         return when {
             stripped != null && stripped.startsWith('/') -> stripped
             rawTaskPath.startsWith("/job/") -> rawTaskPath
-            else -> {
-                val jobIdx = rawTaskPath.indexOf("/job/")
-                if (jobIdx >= 0) rawTaskPath.substring(jobIdx) else null
-            }
+            else -> rawTaskPath.indexOf("/job/").takeIf { it >= 0 }?.let(rawTaskPath::substring)
         }
     }
+
+    private fun isSameOriginContextMismatch(
+        taskUrl: String,
+        baseUrl: String,
+        basePath: String,
+    ): Boolean =
+        basePath.isNotEmpty() &&
+            "://" in taskUrl &&
+            runCatching { Origin.parse(taskUrl) == Origin.parse(baseUrl) }.getOrDefault(false)
 
     private fun decodeBranchSegment(rawChild: String): String {
         val once = PercentCodec.decodePreservingPlus(rawChild)

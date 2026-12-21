@@ -151,6 +151,10 @@ class RunStartCommand : JksSubcommand(name = "start") {
         ctx: CliContext,
         plan: TriggerPlan,
     ) {
+        // TRIGGER-06: require interactive stdin console; never accept piped input via readlnOrNull().
+        requireSafety(ctx.deps.isStdinTty()) {
+            "Protected build trigger requires an interactive terminal for confirmation."
+        }
         val safeLabel = TerminalSanitizer.sanitizeCell(plan.target.targetLabel())
         val safeReasons = TerminalSanitizer.sanitizeCell(plan.evaluation.protectedViolations.joinToString("; "))
         val answer =

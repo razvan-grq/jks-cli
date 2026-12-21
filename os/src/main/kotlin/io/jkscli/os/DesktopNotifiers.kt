@@ -375,7 +375,12 @@ internal fun resolveLinuxIconPath(env: Map<String, String>): Path? {
 }
 
 internal fun resolveWindowsIconPath(env: Map<String, String>): Path? {
-    val localAppData = env["LOCALAPPDATA"]?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it) }.getOrNull() } ?: return null
+    val localAppData =
+        env["LOCALAPPDATA"]
+            ?.takeIf(String::isNotBlank)
+            ?.let { runCatching { Path.of(it) }.getOrNull() }
+            ?.takeIf(Path::isAbsolute)
+            ?: return null
     val candidate = localAppData.resolve("Programs").resolve("jks").resolve(LOGO_FILE_NAME)
     return candidate.takeIf(Files::isRegularFile)
 }

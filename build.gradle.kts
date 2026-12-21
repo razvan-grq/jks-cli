@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "io.jkscli"
-version = "0.6.2-SNAPSHOT"
+version = providers.gradleProperty("jksVersion").get()
 
 dependencies {
     testReportAggregation(projects.core.model)

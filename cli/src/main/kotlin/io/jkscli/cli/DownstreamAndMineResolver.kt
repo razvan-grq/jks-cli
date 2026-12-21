@@ -57,7 +57,7 @@ internal object DownstreamAndMineResolver {
     ): JobChildSummary? =
         children.firstOrNull { child ->
             val cr = child.changeRequest
-            cr != null && !cr.isFork && cr.sourceBranch == branch
+            cr != null && !cr.isFork && cr.sourceBranch.equals(branch, ignoreCase = true)
         }
 
     fun sortNewestFirst(runs: List<RunSummary>): List<RunSummary> =

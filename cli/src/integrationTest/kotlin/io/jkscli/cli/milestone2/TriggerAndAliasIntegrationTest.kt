@@ -70,6 +70,7 @@ class TriggerAndAliasIntegrationTest {
         processRunner: ProcessRunner = nonGitRunner,
         env: Map<String, String> = emptyMap(),
         isStdoutTty: () -> Boolean = { false },
+        isStdinTty: () -> Boolean = isStdoutTty,
         terminalWidth: () -> Int? = { null },
         lineReader: (String) -> String? = { null },
         passwordReader: (String) -> String? = { null },
@@ -91,6 +92,7 @@ class TriggerAndAliasIntegrationTest {
             nowMillis = nowMillis,
             minPollIntervalMillis = 5_000L,
             isStdoutTty = isStdoutTty,
+            isStdinTty = isStdinTty,
             terminalWidth = terminalWidth,
         )
     }
@@ -356,6 +358,23 @@ class TriggerAndAliasIntegrationTest {
                 arrayOf("run", "start", "service-a:main", "--allow-protected"),
             )
         assertEquals(ExitCode.QUEUE_CANCELLED.code, cancelledRc)
+
+        // 10. TRIGGER-06 regression: stdout TTY with piped stdin must refuse even if lineReader returns "y"
+        val pipedStdinDeps =
+            buildDeps(
+                homeDir = homeDir,
+                mock = mock,
+                processRunner = gitRunnerFor(branch = "main"),
+                isStdoutTty = { true },
+                isStdinTty = { false },
+                lineReader = { "y" },
+            )
+        val pipedRc =
+            executeWithExitTrap(
+                JksCommand(pipedStdinDeps),
+                arrayOf("run", "start", "service-a:main", "--allow-protected"),
+            )
+        assertEquals(ExitCode.SAFETY_REFUSED.code, pipedRc)
     }
 
     @Test

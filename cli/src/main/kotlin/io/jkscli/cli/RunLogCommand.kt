@@ -59,10 +59,14 @@ class RunLogCommand : JksSubcommand(name = "log") {
                 echo("Saved console log to $out", err = true)
             }
         } else {
-            val targetStream =
-                if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else ctx.deps.rawOut
+            val sanitizing = if (ctx.deps.isStdoutTty()) TtySanitizingOutputStream(ctx.deps.rawOut) else null
+            val targetStream = sanitizing ?: ctx.deps.rawOut
             streamLogsTo(client, input, buildNum, tailLines, targetStream)
-            targetStream.flush()
+            if (sanitizing != null) {
+                sanitizing.finish()
+            } else {
+                targetStream.flush()
+            }
         }
     }
 

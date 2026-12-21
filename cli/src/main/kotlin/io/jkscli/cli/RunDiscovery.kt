@@ -20,18 +20,20 @@ internal object RunDiscovery {
         profile: ResolvedProfileConfig,
         buildsPerJob: Int = 10,
         includeQueue: Boolean = true,
+        excludeJobPaths: Set<String> = emptySet(),
         onWarning: ((String) -> Unit)? = null,
     ): ConfiguredRunsSnapshot =
-        RunCollector.collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, onWarning)
+        RunCollector.collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, excludeJobPaths, onWarning)
 
     suspend fun collectAllConfiguredRuns(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         buildsPerJob: Int = 10,
         includeQueue: Boolean = true,
+        excludeJobPaths: Set<String> = emptySet(),
         onWarning: ((String) -> Unit)? = null,
     ): List<RunSummary> =
-        collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, onWarning).runs
+        collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, excludeJobPaths, onWarning).runs
 
     suspend fun collectRunsForJob(
         client: JenkinsClient,

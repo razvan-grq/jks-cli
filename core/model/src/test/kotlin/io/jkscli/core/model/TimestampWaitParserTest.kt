@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Spec("COMMANDS-05")
 class TimestampWaitParserTest {
     @Test
     fun `measures exact wait from real bracketed Pipeline log ignoring Still waiting and app logs`() {
@@ -71,6 +72,25 @@ class TimestampWaitParserTest {
         assertNull(result.totalWaitMillis)
         assertNull(result.unscopedWaitMillis)
         assertTrue(result.stageWaitMillis.isEmpty())
+    }
+
+    @Test
+    fun `interleaved untimestamped node request taints active queue instead of stealing later timestamped wait`() {
+        val log =
+            """
+            [2026-12-16T06:20:00.000Z] [Pipeline] stage
+            [2026-12-16T06:20:00.001Z] [Pipeline] { (Build)
+            [2026-12-16T06:20:01.000Z] [Pipeline] node
+            [Pipeline] node
+            [2026-12-16T06:20:05.000Z] Running on agent-1 in /workspace
+            [2026-12-16T06:20:06.000Z] [Pipeline] }
+            [2026-12-16T06:20:06.001Z] [Pipeline] // stage
+            """.trimIndent()
+
+        val result = TimestampWaitParser.parse(log)
+        assertTrue(result.hasTimestamps)
+        assertNull(result.totalWaitMillis)
+        assertNull(result.stageWaitMillis["Build"])
     }
 
     @Test

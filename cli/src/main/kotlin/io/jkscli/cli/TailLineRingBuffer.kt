@@ -1,9 +1,11 @@
 package io.jkscli.cli
 
+import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.util.ArrayDeque
+import java.util.Objects
 
 internal data class TailWriteResult(
     val bytesWritten: Long,
@@ -20,18 +22,22 @@ internal data class TailWriteResult(
 @Spec("IO-01")
 internal class TailLineRingBuffer(
     private val maxLines: Int,
+    private val maxRetainedBytes: Long = DEFAULT_MAX_RETAINED_BYTES,
 ) : OutputStream() {
     init {
         require(maxLines > 0) { "maxLines must be positive, got $maxLines" }
+        require(maxRetainedBytes > 0L) { "maxRetainedBytes must be positive, got $maxRetainedBytes" }
     }
 
     private val lines = ArrayDeque<ByteArrayOutputStream>(maxLines.coerceAtMost(1024))
     private var currentLine: ByteArrayOutputStream? = null
     private var lastByteWritten: Byte? = null
+    private var retainedBytes: Long = 0L
 
     override fun write(b: Int) {
         val byte = b.toByte()
         val line = ensureCurrentLine()
+        accountBytes(1L)
         line.write(b)
         lastByteWritten = byte
         if (byte == LF) {
@@ -44,6 +50,7 @@ internal class TailLineRingBuffer(
         off: Int,
         len: Int,
     ) {
+        Objects.checkFromIndexSize(off, len, b.size)
         if (len == 0) return
         var pos = off
         val end = off + len
@@ -51,11 +58,15 @@ internal class TailLineRingBuffer(
             val lfIdx = indexOfLf(b, pos, end)
             val line = ensureCurrentLine()
             if (lfIdx == -1) {
-                line.write(b, pos, end - pos)
+                val count = end - pos
+                accountBytes(count.toLong())
+                line.write(b, pos, count)
                 lastByteWritten = b[end - 1]
                 return
             }
-            line.write(b, pos, lfIdx - pos + 1)
+            val count = lfIdx - pos + 1
+            accountBytes(count.toLong())
+            line.write(b, pos, count)
             lastByteWritten = LF
             currentLine = null
             pos = lfIdx + 1
@@ -72,10 +83,21 @@ internal class TailLineRingBuffer(
         return TailWriteResult(bytesWritten = total, endsWithNewline = total > 0L && lastByteWritten == LF)
     }
 
+    private fun accountBytes(additional: Long) {
+        retainedBytes += additional
+        if (retainedBytes > maxRetainedBytes) {
+            throw RuntimeJksException(
+                "Retained --tail buffer exceeded ${maxRetainedBytes / (1024L * 1024L)} MiB. " +
+                    "Use a smaller --tail value or stream full output with -o <file>.",
+            )
+        }
+    }
+
     private fun ensureCurrentLine(): ByteArrayOutputStream {
         currentLine?.let { return it }
         if (lines.size == maxLines) {
-            lines.removeFirst()
+            val evicted = lines.removeFirst()
+            retainedBytes -= evicted.size().toLong()
         }
         return ByteArrayOutputStream().also {
             lines.addLast(it)
@@ -96,5 +118,6 @@ internal class TailLineRingBuffer(
 
     private companion object {
         const val LF: Byte = '\n'.code.toByte()
+        const val DEFAULT_MAX_RETAINED_BYTES: Long = 64L * 1024L * 1024L
     }
 }

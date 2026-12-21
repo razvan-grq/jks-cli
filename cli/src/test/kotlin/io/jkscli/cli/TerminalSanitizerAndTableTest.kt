@@ -32,6 +32,19 @@ class TerminalSanitizerAndTableTest {
         assertEquals("y", clean("\u001b]2;title\u001b\\y"))
         // OSC payload with an embedded ESC that is not ST stays inside the OSC, exactly like the stream.
         assertEquals("z", clean("\u001b]0;a\u001bb\u0007z"))
+        // Double ESC before `\` terminates 7-bit OSC cleanly in TtySanitizingOutputStream.
+        val oscOut = ByteArrayOutputStream()
+        val oscStream = TtySanitizingOutputStream(oscOut)
+        oscStream.write("\u001b]0;title\u001b\u001b\\ok".encodeToByteArray())
+        oscStream.finish()
+        assertEquals("ok", oscOut.toString(StandardCharsets.UTF_8))
+        // finish() flushes a trailing lone UTF-8 prefix without closing the delegate.
+        val utfOut = ByteArrayOutputStream()
+        val utfStream = TtySanitizingOutputStream(utfOut)
+        utfStream.write(byteArrayOf('a'.code.toByte(), 0xC2.toByte()))
+        utfStream.finish()
+        assertEquals(2, utfOut.toByteArray().size)
+        assertEquals(0xC2.toByte(), utfOut.toByteArray()[1])
     }
 
     @Spec("CLI-06")

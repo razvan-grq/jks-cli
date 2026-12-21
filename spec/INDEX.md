@@ -1,7 +1,7 @@
 # `jks` (`jkscli`) Specification Catalog
 
 - **Repository:** `jkscli` · **Binary:** `jks` · **License:** MIT
-- **Release plan:** `0.5.0` interactive setup → `0.6.0` desktop notifications → `1.0.0` (`0.4.0` complete — `AUTH-08` `verified-live`; daily corporate Jenkins dogfooding before GA freeze)
+- **Release plan:** `0.6.x` hardening & dogfooding → `1.0.0` (`0.5.0` `jks init`, `0.6.0` desktop notifications, `jks status`, and `0.6.1`/`0.6.2` shipped; daily corporate Jenkins dogfooding before GA freeze)
 - **Supported Jenkins:** Current Jenkins LTS; multibranch Pipeline (`GitLab`/`GitHub` Branch Source MR/PR metadata added in `0.2.0`) and standalone Pipeline jobs (freestyle best-effort); graceful degradation when Stage View (`wfapi`), Timestamper, or JUnit test reports are absent.
 - **Distribution:** Releases ship standalone GraalVM native binaries (no Java runtime required by end users). The JVM JAR is for local development and testing only.
 

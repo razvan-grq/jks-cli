@@ -18,7 +18,7 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-val cliVersionProvider = providers.gradleProperty("jksVersion").orElse("0.6.2-SNAPSHOT")
+val cliVersionProvider = providers.gradleProperty("jksVersion")
 val generateVersionResource =
     tasks.register("generateVersionResource") {
         group = "build"

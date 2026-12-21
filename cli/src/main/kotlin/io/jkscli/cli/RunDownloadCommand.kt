@@ -45,7 +45,6 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
         val buildNum = requireBuildNumber(input, "Queued run '${input.runId.canonical()}' has no archived artifacts")
 
         val destRoot = resolveDestinationRoot(ctx, input, buildNum)
-        destRoot.createDirectories()
 
         val outcome =
             ctx.openClient(input.profile).use { client ->
@@ -93,6 +92,9 @@ class RunDownloadCommand : JksSubcommand(name = "download") {
                 details.artifacts
             }
 
+        if (matching.isNotEmpty()) {
+            destRoot.createDirectories()
+        }
         val effectiveWindowsSafe = windowsSafe || SafePathResolver.isWindowsHost()
         val outcomes =
             matching.map { artifact ->

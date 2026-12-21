@@ -9,7 +9,9 @@ import io.jkscli.core.config.ContextResolver
 import io.jkscli.core.config.ProfileConfigYaml
 import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.io.SafePathResolver
 import io.jkscli.core.model.AuthException
+import io.jkscli.jenkins.LoopbackGuard
 import io.jkscli.core.model.Credential
 import io.jkscli.core.model.CredentialBackend
 import io.jkscli.core.model.IdentifierRules
@@ -62,6 +64,8 @@ internal fun executeInteractiveLogin(
     IdentifierRules.validateProfileName(profileName)
 
     val (pendingProfileYaml, resolvedProfile) = loadOrPromptProfileForLogin(ctx, configDir, profileName, existingProfileNames)
+    // AUTH-02: reject disallowed plain HTTP transport BEFORE prompting for any API token.
+    LoopbackGuard.requireAllowedTransport(resolvedProfile.origin, resolvedProfile.allowInsecureLocalhost)
     val effectiveBackend = resolveLoginBackendForLogin(profileName, resolvedProfile.credentialBackend, storeOption)
     val targetDescription = prepareBackendForLogin(ctx, effectiveBackend)
 
@@ -82,6 +86,13 @@ internal fun executeInteractiveLogin(
             effectiveBackend = effectiveBackend,
             storeOption = storeOption,
         )
+    if (pendingProfileYaml == null && resolvedProfile.credentialBackend is CredentialBackend.Storable && resolvedProfile.credentialBackend != effectiveBackend) {
+        val oldStore = resolvedProfile.credentialBackend.wireName
+        echoErr(
+            "Note: switched credential store from '$oldStore' to '${effectiveBackend.wireName}'. " +
+                "Remove any old token with: jks auth logout -P $profileName --store $oldStore",
+        )
+    }
     return LoginOutcome(
         profileName = profileName,
         profile = ConfigLoader.loadProfile(configDir, profileName),
@@ -142,7 +153,8 @@ private fun prepareBackendForLogin(
             val fileStore = ctx.credentialStore()
             // AUTH-01: guard credentials location BEFORE prompting for any secret.
             fileStore.verifySafeForLogin(ctx.deps.processRunner)
-            "${fileStore.credentialsPath} (0600)"
+            val modeLabel = if (SafePathResolver.isWindowsHost()) "owner-only ACL" else "0600"
+            "${fileStore.credentialsPath} ($modeLabel)"
         }
 
         CredentialBackend.Keychain -> CredentialBackend.Keychain.displayName
@@ -356,7 +368,9 @@ class AuthLogoutCommand : JksSubcommand(name = "logout") {
     }
 
     private fun resolveLogoutTarget(ctx: CliContext): Pair<String, CredentialBackend.Storable> {
-        val explicitName = ctx.global.profile?.let(IdentifierRules::validateProfileName)
+        val explicitName =
+            (ctx.global.profile ?: ctx.env()[ContextResolver.PROFILE_ENV].nullIfBlank())
+                ?.let(IdentifierRules::validateProfileName)
         if (explicitName != null) {
             val configDir = ctx.configDir()
             val profileBackend =

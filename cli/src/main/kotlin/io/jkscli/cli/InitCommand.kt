@@ -1,6 +1,7 @@
 package io.jkscli.cli
 
 import io.jkscli.core.config.ConfigLoader
+import io.jkscli.core.config.ContextResolver
 import io.jkscli.core.config.JobConfigYaml
 import io.jkscli.core.config.ProfileConfigYaml
 import io.jkscli.core.config.ResolvedProfileConfig
@@ -98,7 +99,7 @@ class InitCommand : JksSubcommand(name = "init") {
     }
 
     private fun resolveOrAuthenticateProfile(ctx: CliContext): InitSessionProfile {
-        val explicitName = ctx.global.profile ?: ctx.env()["JKS_PROFILE"].nullIfBlank()
+        val explicitName = ctx.global.profile ?: ctx.env()[ContextResolver.PROFILE_ENV].nullIfBlank()
         val defaultName = ConfigLoader.readDefaultProfile(ctx.configDir())
         // CONFIG-02: when `-P`/`JKS_PROFILE` is explicit, only touch that profile file.
         val targetName =
@@ -433,7 +434,7 @@ class InitCommand : JksSubcommand(name = "init") {
             answer.isEmpty() -> defaultYes
             answer == "y" || answer == "yes" -> true
             answer == "n" || answer == "no" -> false
-            else -> throw UsageException("Expected 'y' or 'n', got '$answer'")
+            else -> throw UsageException("Expected 'y' or 'n', got '${TerminalSanitizer.sanitizeCell(answer)}'")
         }
     }
 

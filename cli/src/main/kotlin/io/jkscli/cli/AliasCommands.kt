@@ -66,10 +66,13 @@ class AliasListCommand : JksSubcommand(name = "list") {
                 echoMachine(JsonCodec.encode(AliasListJson.serializer(), payload))
             }
 
-            ctx.global.quiet -> bundles.forEach { echoMachine(it.name) }
+            ctx.global.quiet -> {
+                bundles.forEach { echoMachine(it.name) }
+                paramAliases.forEach { echoMachine(it.shortName) }
+            }
 
             paramAliases.isEmpty() && bundles.isEmpty() ->
-                echo("No aliases or param_aliases configured for profile '${profile.name}'.")
+                echoStyled("No aliases or param_aliases configured for profile '${profile.name}'.")
 
             else -> renderHuman(ctx, paramAliases, bundles)
         }
@@ -82,7 +85,7 @@ class AliasListCommand : JksSubcommand(name = "list") {
     ) {
         val formatter = ctx.tableFormatter()
         if (bundles.isNotEmpty()) {
-            echo("Aliases:")
+            echoStyled("Aliases:")
             val columns =
                 listOf(
                     TableColumn("ALIAS"),
@@ -103,8 +106,8 @@ class AliasListCommand : JksSubcommand(name = "list") {
             echoStyled(formatter.render(columns, rows))
         }
         if (paramAliases.isNotEmpty()) {
-            if (bundles.isNotEmpty()) echo("")
-            echo("Param Aliases:")
+            if (bundles.isNotEmpty()) echoStyled("")
+            echoStyled("Param Aliases:")
             val columns =
                 listOf(
                     TableColumn("SHORT"),

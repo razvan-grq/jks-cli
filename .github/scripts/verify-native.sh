@@ -5,9 +5,10 @@ set -euo pipefail
 # upholds the SPEC Section 4 exit-code trap, validates private-CA TLS (`tls_trust: /path/to/ca.pem`),
 # and hides API tokens in a real PTY (`jks auth login` via JDK System.console().readPassword()).
 #
-# Usage: .github/scripts/verify-native.sh [path/to/jks]
+# Usage: .github/scripts/verify-native.sh [path/to/jks] [readonly|all]
 
 BIN_SRC="${1:-cli/build/native/nativeCompile/jks}"
+EXPECTED_EDITION="${2:-}"
 
 if [[ ! -x "$BIN_SRC" ]]; then
   echo "ERROR: Native binary not found or not executable: $BIN_SRC" >&2
@@ -72,6 +73,27 @@ PY
 
 echo "==> Checking --help exits 0:"
 "$BIN" --help >/dev/null
+
+if [[ "$EXPECTED_EDITION" == "readonly" ]]; then
+  if [[ "$VERSION_OUT" != *"(read-only)"* ]]; then
+    echo "ERROR: Expected '(read-only)' in version output, got: $VERSION_OUT" >&2
+    exit 1
+  fi
+  set +e
+  "$BIN" run start >/dev/null 2>&1
+  RC_START=$?
+  "$BIN" api /whoAmI/api/json >/dev/null 2>&1
+  RC_API=$?
+  set -e
+  if [[ "$RC_START" -ne 10 || "$RC_API" -ne 10 ]]; then
+    echo "ERROR: Expected exit 10 on run start ($RC_START) and api ($RC_API) in read-only edition" >&2
+    exit 1
+  fi
+  echo "==> Verified read-only edition restrictions (rc=10 on run start & api)."
+elif [[ "$EXPECTED_EDITION" == "all" ]]; then
+  "$BIN" run start --help >/dev/null
+  echo "==> Verified full (-all) edition includes run start."
+fi
 
 echo "==> Checking exit-code trap (unknown option must exit 10, never 0-5):"
 set +e

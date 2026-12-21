@@ -155,7 +155,15 @@ object TimestampWaitParser {
         }
 
         private fun recordNodeRequest(timestamp: Instant?) {
-            if (timestamp == null) return
+            if (timestamp == null) {
+                // An untimestamped `[Pipeline] node` cannot be paired safely; taint any active queue so
+                // its later `Running on` line can never steal a subsequent timestamped node request.
+                if (hasTimestamps && pendingNodes.isNotEmpty()) {
+                    anyAmbiguousWait = true
+                    markUnmarkedPendingAmbiguous(pendingNodes.last())
+                }
+                return
+            }
             val enclosingStage = scopes.asReversed().firstNotNullOfOrNull { (it as? Scope.Stage)?.name }
             val inMultiBranchParallel = parallelDepth > 0 && (parallelBranchCount > 1 || parallelStagesSeen.size > 1)
             val newNode =

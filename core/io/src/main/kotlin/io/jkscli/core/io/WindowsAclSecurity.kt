@@ -29,22 +29,30 @@ internal value class WindowsPrincipal(val raw: String) {
     val isBuiltInAdministrators: Boolean
         get() = normalized in ADMINISTRATOR_PRINCIPALS
 
-    fun matchesIdentity(other: WindowsPrincipal): Boolean {
+    fun matchesIdentity(
+        other: WindowsPrincipal,
+        defaultDomain: String? = null,
+    ): Boolean {
         if (raw.equals(other.raw, ignoreCase = true)) return true
-        // Handle domain-prefixed vs unqualified comparisons (e.g. `HOST\user` vs `user`).
-        return other.accountName.isNotEmpty() &&
-            hasDomainPrefix != other.hasDomainPrefix &&
-            accountName.equals(other.accountName, ignoreCase = true)
+        // When one side is unqualified and defaultDomain is known (USERDOMAIN / COMPUTERNAME),
+        // require the domain prefix to match so OTHERDOMAIN\alice never impersonates alice.
+        if (other.accountName.isEmpty() || hasDomainPrefix == other.hasDomainPrefix) return false
+        if (!accountName.equals(other.accountName, ignoreCase = true)) return false
+        val expectedDomain = defaultDomain.trimmedOrNull() ?: return false
+        val qualified = if (hasDomainPrefix) raw else other.raw
+        val prefix = qualified.substringBeforeLast('\\')
+        return prefix.equals(expectedDomain, ignoreCase = true)
     }
 
     fun isPermittedAlongside(
         owner: WindowsPrincipal,
         currentUser: WindowsPrincipal?,
+        currentUserDomain: String?,
         allowedSystemPrincipals: Set<String>,
     ): Boolean {
-        if (matchesIdentity(owner) || normalized in allowedSystemPrincipals) return true
+        if (matchesIdentity(owner, currentUserDomain) || normalized in allowedSystemPrincipals) return true
         // Elevated Windows sessions assign new files to `BUILTIN\Administrators`; still allow the current OS user.
-        return owner.isBuiltInAdministrators && currentUser != null && matchesIdentity(currentUser)
+        return owner.isBuiltInAdministrators && currentUser != null && matchesIdentity(currentUser, currentUserDomain)
     }
 
     companion object {
@@ -108,7 +116,8 @@ object WindowsAclSecurity {
         val aclView = path.aclViewOrNull() ?: return
         val snapshot = readAclSnapshot(path, aclView)
         val currentUser = System.getProperty("user.name").trimmedOrNull()?.let(::WindowsPrincipal)
-        val disallowed = findDisallowedAllowPrincipals(snapshot.owner, snapshot.entries, currentUser)
+        val currentUserDomain = System.getenv("USERDOMAIN").trimmedOrNull() ?: System.getenv("COMPUTERNAME").trimmedOrNull()
+        val disallowed = findDisallowedAllowPrincipals(snapshot.owner, snapshot.entries, currentUser, currentUserDomain)
         if (disallowed.isNotEmpty()) {
             val principals = disallowed.joinToString(", ", transform = WindowsPrincipal::raw)
             val remediation =
@@ -123,22 +132,25 @@ object WindowsAclSecurity {
         ownerName: String,
         entries: List<AclEntry>,
         currentUserName: String? = System.getProperty("user.name"),
+        currentUserDomain: String? = System.getenv("USERDOMAIN").trimmedOrNull() ?: System.getenv("COMPUTERNAME").trimmedOrNull(),
     ): List<String> =
         findDisallowedAllowPrincipals(
             owner = WindowsPrincipal(ownerName),
             entries = entries,
             currentUser = currentUserName.trimmedOrNull()?.let(::WindowsPrincipal),
+            currentUserDomain = currentUserDomain,
         ).map(WindowsPrincipal::raw)
 
     private fun findDisallowedAllowPrincipals(
         owner: WindowsPrincipal,
         entries: List<AclEntry>,
         currentUser: WindowsPrincipal?,
+        currentUserDomain: String?,
     ): List<WindowsPrincipal> =
         entries
             .asSequence()
             .mapNotNull { it.allowedPrincipalOrNull() }
-            .filterNot { it.isPermittedAlongside(owner, currentUser, ALLOWED_SYSTEM_PRINCIPALS) }
+            .filterNot { it.isPermittedAlongside(owner, currentUser, currentUserDomain, ALLOWED_SYSTEM_PRINCIPALS) }
             .distinctBy(WindowsPrincipal::raw)
             .toList()
 

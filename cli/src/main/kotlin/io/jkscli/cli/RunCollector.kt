@@ -40,11 +40,13 @@ internal object RunCollector {
         profile: ResolvedProfileConfig,
         buildsPerJob: Int = 10,
         includeQueue: Boolean = true,
+        excludeJobPaths: Set<String> = emptySet(),
         onWarning: ((String) -> Unit)? = null,
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
         val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
-        val jobs = profile.jobs.values.toList()
+        val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/').lowercase() }
+        val jobs = profile.jobs.values.filterNot { it.path.trim('/').lowercase() in excludedNormalized }
         val fetched =
             if (jobs.isEmpty()) {
                 emptyList()

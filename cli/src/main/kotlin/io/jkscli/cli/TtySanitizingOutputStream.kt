@@ -73,6 +73,11 @@ internal class TtySanitizingOutputStream(
         }
     }
 
+    fun finish() {
+        flushPendingUtf8Prefix()
+        flush()
+    }
+
     override fun close() {
         flushPendingUtf8Prefix()
         super.close()
@@ -225,7 +230,12 @@ internal class TtySanitizingOutputStream(
     }
 
     private fun handleOscEsc(v: Int) {
-        state = if (v == '\\'.code) State.NORMAL else State.OSC
+        state =
+            when (v) {
+                '\\'.code -> State.NORMAL
+                0x1B -> State.OSC_ESC
+                else -> State.OSC
+            }
     }
 
     private fun handleC1Osc(v: Int) {

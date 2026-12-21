@@ -55,7 +55,7 @@ internal object TriggerCoordinator {
                     parameterDefinitions = target.parameterDefinitions,
                     requestedParams = requestedParams,
                     allowProtected = allowProtected,
-                    hasInteractiveTty = ctx.deps.isStdoutTty(),
+                    hasInteractiveTty = ctx.deps.isStdinTty(),
                 ),
             )
         return TriggerPlan(profile = profile, target = target, evaluation = evaluation)

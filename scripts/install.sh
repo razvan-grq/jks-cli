@@ -129,7 +129,10 @@ resolve_latest_tag() {
         effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' -H "User-Agent: jks-installer" "https://github.com/$REPO/releases/latest" || true)"
         case "$effective_url" in
             */releases/tag/*)
-                printf '%s' "${effective_url##*/releases/tag/}"
+                tag_part="${effective_url##*/releases/tag/}"
+                tag_part="${tag_part%%\?*}"
+                tag_part="${tag_part%%#*}"
+                printf '%s' "$tag_part"
                 return 0
                 ;;
         esac

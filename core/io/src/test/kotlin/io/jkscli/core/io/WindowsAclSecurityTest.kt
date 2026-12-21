@@ -64,15 +64,17 @@ class WindowsAclSecurityTest {
         val entries =
             listOf(
                 allowEntry("""RUNNER-VM\runneradmin""", AclEntryPermission.READ_DATA, AclEntryPermission.WRITE_DATA),
+                allowEntry("""OTHERDOMAIN\runneradmin""", AclEntryPermission.READ_DATA),
                 allowEntry("""\Everyone""", AclEntryPermission.READ_DATA),
                 allowEntry("""RUNNER-VM\otheruser""", AclEntryPermission.READ_DATA),
             )
         assertEquals(
-            listOf("""\Everyone""", """RUNNER-VM\otheruser"""),
+            listOf("""OTHERDOMAIN\runneradmin""", """\Everyone""", """RUNNER-VM\otheruser"""),
             WindowsAclSecurity.findDisallowedAllowPrincipals(
                 ownerName = """BUILTIN\Administrators""",
                 entries = entries,
                 currentUserName = "runneradmin",
+                currentUserDomain = "RUNNER-VM",
             ),
         )
     }

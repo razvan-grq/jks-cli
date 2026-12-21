@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.jkscli"
-version = "0.6.2-SNAPSHOT"
+version = providers.gradleProperty("jksVersion").get()
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val jdkVersion = libs.findVersion("jdk").get().requiredVersion.toInt()

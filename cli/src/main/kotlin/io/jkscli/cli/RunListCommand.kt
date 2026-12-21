@@ -143,12 +143,14 @@ class RunListCommand : JksSubcommand(name = "list") {
             )
         if (targetRuns.isEmpty()) return emptyList()
 
-        // COMMANDS-01: deduplicate target runs against configured jobs before linking downstream references.
+        // COMMANDS-01: exclude resolvedJob (already fetched above) when scanning remaining configured jobs.
         val allConfigured =
             RunDiscovery.collectAllConfiguredRuns(
                 client = client,
                 profile = profile,
                 buildsPerJob = limit,
+                includeQueue = false,
+                excludeJobPaths = setOf(resolvedJob.jenkinsPath),
                 onWarning = ctx::warn,
             )
         val deduped = LinkedHashMap<String, RunSummary>()

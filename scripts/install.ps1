@@ -11,13 +11,16 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "latest",
+    [string]$Version = $(if ($env:JKS_VERSION) { $env:JKS_VERSION } else { "latest" }),
     [switch]$All,
-    [string]$Repo = "razvan-grq/jks-cli",
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\jks")
+    [string]$Repo = $(if ($env:JKS_REPO) { $env:JKS_REPO } else { "razvan-grq/jks-cli" }),
+    [string]$InstallDir = $(if ($env:JKS_INSTALL_DIR) { $env:JKS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\jks" })
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $All -and $env:JKS_EDITION -eq "all") {
+    $All = $true
+}
 
 # Ensure TLS 1.2 is enabled on Windows PowerShell 5.1 (GitHub rejects TLS 1.0/1.1).
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -78,8 +81,9 @@ try {
     $checksumsPath = Join-Path $tmpDir "checksums.txt"
 
     Write-Host "Downloading $archiveName ($tag)..."
-    Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
-    Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath -UseBasicParsing
+    $headers = @{ "User-Agent" = "jks-installer" }
+    Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -Headers $headers -UseBasicParsing
+    Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath -Headers $headers -UseBasicParsing
 
     $checksumPattern = '^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archiveName) + '\s*$'
     $expectedLine = Get-Content -LiteralPath $checksumsPath | Where-Object { $_ -match $checksumPattern } | Select-Object -First 1
@@ -96,7 +100,12 @@ try {
     Expand-Archive -LiteralPath $zipPath -DestinationPath $tmpDir -Force
     $extractedDir = Join-Path $tmpDir "jks-$tag-windows-x86_64"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $extractedDir "jks.exe") -Destination (Join-Path $InstallDir "jks.exe") -Force
+    $targetExe = Join-Path $InstallDir "jks.exe"
+    try {
+        Copy-Item -LiteralPath (Join-Path $extractedDir "jks.exe") -Destination $targetExe -Force
+    } catch {
+        throw "Could not overwrite '$targetExe'. Close any running jks.exe processes and retry: $($_.Exception.Message)"
+    }
     foreach ($doc in @("SKILL.md", "README.md", "LICENSE", "jks-logo.png")) {
         $src = Join-Path $extractedDir $doc
         if (Test-Path -LiteralPath $src) {
@@ -105,17 +114,34 @@ try {
     }
 
     # Preserve REG_EXPAND_SZ in HKCU\Environment\Path so variables like %USERPROFILE% are not flattened.
+    $normalizedInstallDir = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
-    try {
-        $rawUserPath = $envKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        $segments = if ($rawUserPath) { $rawUserPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) } else { @() }
-        if ($segments -notcontains $InstallDir) {
-            $newPath = ($segments + $InstallDir) -join ';'
-            $envKey.SetValue("Path", $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
-            Write-Host "Added $InstallDir to your User PATH (restart your terminal to pick it up)."
+    if ($null -eq $envKey) {
+        Write-Warning "Could not open HKCU\Environment; add '$InstallDir' to your User PATH manually."
+    } else {
+        try {
+            $rawUserPath = $envKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $segments = if ($rawUserPath) { $rawUserPath.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) } else { @() }
+            $alreadyPresent = $false
+            foreach ($seg in $segments) {
+                $expanded = [System.Environment]::ExpandEnvironmentVariables($seg).TrimEnd('\')
+                if ($expanded -ieq $normalizedInstallDir) {
+                    $alreadyPresent = $true
+                    break
+                }
+            }
+            if (-not $alreadyPresent) {
+                $newPath = ($segments + $InstallDir) -join ';'
+                $envKey.SetValue("Path", $newPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                Write-Host "Added $InstallDir to your User PATH (restart existing terminals to pick it up)."
+            }
+        } finally {
+            $envKey.Close()
         }
-    } finally {
-        if ($null -ne $envKey) { $envKey.Close() }
+    }
+    $sessionSegments = $env:Path.Split(';', [System.StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_.TrimEnd('\') }
+    if ($sessionSegments -notcontains $normalizedInstallDir) {
+        $env:Path = "$InstallDir;$env:Path"
     }
 
     $installedExe = Join-Path $InstallDir "jks.exe"

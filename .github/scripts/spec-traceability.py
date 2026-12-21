@@ -102,7 +102,7 @@ def _iter_kotlin_files() -> Iterator[tuple[pathlib.Path, str, bool]]:
             continue
         for kt in sorted(root_path.rglob("*.kt")):
             rel = kt.relative_to(ROOT).as_posix()
-            is_test = "/src/test/" in rel or "/src/integrationTest/" in rel
+            is_test = "/src/test/" in rel or "/src/integrationTest/" in rel or "/src/testFixtures/" in rel
             yield kt, rel, is_test
 
 

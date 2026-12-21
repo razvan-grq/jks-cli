@@ -87,6 +87,10 @@ jobs:
             echo "ERROR: Invalid release tag '$RELEASE_TAG'" >&2
             exit 1
           fi
+          if [[ "$RELEASE_TAG" == *-all* && "$RELEASE_TAG" != *-all ]]; then
+            echo "ERROR: Invalid -all tag '$RELEASE_TAG' (must end strictly in '-all')" >&2
+            exit 1
+          fi
           # Default `vX.Y.Z` tags ship the read-only edition; `vX.Y.Z-all` tags opt in to full trigger/api commands.
           if [[ "$RELEASE_TAG" == *-all ]]; then
             JKS_EDITION="all"
@@ -107,6 +111,9 @@ jobs:
         run: |
           if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag '$($env:RELEASE_TAG)'"
+          }
+          if ($env:RELEASE_TAG -like '*-all*' -and $env:RELEASE_TAG -notlike '*-all') {
+            throw "Invalid -all tag '$($env:RELEASE_TAG)' (must end strictly in '-all')"
           }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           $ver = $env:RELEASE_TAG.TrimStart('v')
@@ -149,6 +156,9 @@ jobs:
         run: |
           if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag '$($env:RELEASE_TAG)'"
+          }
+          if ($env:RELEASE_TAG -like '*-all*' -and $env:RELEASE_TAG -notlike '*-all') {
+            throw "Invalid -all tag '$($env:RELEASE_TAG)' (must end strictly in '-all')"
           }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           pwsh -File .github/scripts/verify-native.ps1 `
@@ -270,7 +280,7 @@ jobs:
           set -euo pipefail
           FLAGS=(--generate-notes --title "jks ${RELEASE_TAG}")
           # Only treat actual prerelease qualifiers as prereleases (`vX.Y.Z-all` is a full stable release).
-          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev) ]]; then
+          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev)([.-]|$) ]]; then
             FLAGS+=(--prerelease)
           fi
           # Keep the default read-only tag (`vX.Y.Z`) as GitHub's "Latest" release.
