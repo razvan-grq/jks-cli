@@ -17,6 +17,8 @@ jobs:
     name: Build & Test (JVM)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      windows_runner: ${{ steps.select-windows-runner.outputs.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -47,6 +49,45 @@ jobs:
             build/reports/tests/test/aggregated-results
             build/reports/jacoco/testCodeCoverageReport/html
 
+      - name: Select Windows runner (prefer self-hosted windows-native if online)
+        id: select-windows-runner
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          DEFAULT_RUNNER='"windows-latest"'
+          if [[ -z "${RUNNER_STATUS_TOKEN}" ]]; then
+            echo "RUNNER_STATUS_TOKEN not set; using windows-latest."
+            echo "runner=${DEFAULT_RUNNER}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if RESPONSE="$(curl -fsS --max-time 10 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${RUNNER_STATUS_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GH_REPO}/actions/runners?per_page=100" 2>/dev/null)"; then
+            if printf '%s' "$RESPONSE" | jq -e '
+              .runners // [] | any(
+                .status == "online" and
+                (.busy | not) and
+                ((.labels | map(.name | ascii_downcase)) as $l |
+                  ($l | index("self-hosted")) and
+                  ($l | index("windows")) and
+                  ($l | index("x64")) and
+                  ($l | index("windows-native")))
+              )
+            ' >/dev/null 2>&1; then
+              echo "Found idle online self-hosted 'windows-native' runner; routing Windows native build locally."
+              echo 'runner=["self-hosted","Windows","X64","windows-native"]' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "No idle online 'windows-native' runner available; falling back to windows-latest."
+          else
+            echo "Runner status probe failed; falling back to windows-latest."
+          fi
+          echo "runner=${DEFAULT_RUNNER}" >> "$GITHUB_OUTPUT"
+
   native-build:
     name: Native Build (${{ matrix.target }})
     needs: check
@@ -69,7 +110,7 @@ jobs:
           - target: windows-x86_64
             os: windows-latest
             bin: cli/build/native/nativeCompile/jks.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target == 'windows-x86_64' && fromJSON(needs.check.outputs.windows_runner) || matrix.os }}
     timeout-minutes: 45
     steps:
       - name: Checkout
