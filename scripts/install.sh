@@ -170,7 +170,7 @@ require_renamed_release() {
     case "$1" in
         v0.[0-6].*)
             echo "Error: $1 was released under the former name jks. Install it with:" >&2
-            echo "  https://raw.githubusercontent.com/$REPO/$1/scripts/install.sh" >&2
+            echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/$1/scripts/install.sh | sh -s -- --version $1" >&2
             exit 1
             ;;
     esac

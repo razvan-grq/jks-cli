@@ -74,7 +74,7 @@ if ($Version -eq "latest") {
 
 # Releases before 0.7.0 were published as `jks` and need the installer from their own tag.
 if ($tag -match '^v0\.[0-6]\.') {
-    throw "$tag was released under the former name jks. Install it with https://raw.githubusercontent.com/$Repo/$tag/scripts/install.ps1"
+    throw "$tag was released under the former name jks. Install it with: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/$tag/scripts/install.ps1))) -Version $tag"
 }
 
 $archiveName = "jnks-$tag-windows-x86_64.zip"
