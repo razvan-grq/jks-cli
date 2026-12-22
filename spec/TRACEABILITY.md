@@ -57,7 +57,7 @@
 | [NAMING-03](NAMING.md) | `invariant` | `0.1` | `must` | `verified-test` | `Slugger.kt`, `AsciiTables.kt`, `RunArchiver.kt` | `OriginAndSluggerTest.kt`, `CoreTextTest.kt` |
 | [RELEASE-01](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | — | — |
 | [RELEASE-02](RELEASE.md) | `ops` | `0.1` | `should` | `verified-test` | — | `MultibranchGoldenFixtureTest.kt`, `GivenJenkinsDsl.kt` |
-| [RELEASE-03](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | `Main.kt`, `ReadOnlyMain.kt` | `JnksCommandTest.kt` |
+| [RELEASE-03](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | `Main.kt`, `ReadOnlyMain.kt`, `BuildVersion.kt` | `JnksCommandTest.kt`, `BuildVersionTest.kt` |
 | [RELEASE-04](RELEASE.md) | `compat` | `0.3` | `must` | `verified-test` | `CompletionCommand.kt`, `PowerShellCompletionGenerator.kt`, `OwnerOnlyFileSecurity.kt`, `WindowsAclSecurity.kt` | `JnksCommandTest.kt`, `WindowsAclSecurityTest.kt` |
 | [RELEASE-05](RELEASE.md) | `ops` | `0.6` | `must` | `verified-test` | `RunWatchCommand.kt`, `WatchNotificationDispatcher.kt`, `Notifications.kt`, `DesktopNotifiers.kt`, `JvmProcessRunner.kt`, `WindowsExecutableResolver.kt` | `WatchNotificationsIntegrationTest.kt`, `WatchNotificationOptionAndDispatcherTest.kt`, `DesktopNotifiersTest.kt`, `WindowsExecutableResolverTest.kt` |
 | [TRIGGER-01](TRIGGER.md) | `contract` | `0.2` | `must` | `verified-live` | `JobCommands.kt`, `TriggerJsonModels.kt`, `JenkinsApiPorts.kt`, `JenkinsClient.kt`, `JenkinsQueryService.kt` | `TriggerAndAliasIntegrationTest.kt`, `TriggerAndChangeRequestTest.kt` |
