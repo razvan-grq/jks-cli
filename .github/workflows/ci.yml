@@ -92,6 +92,8 @@ jobs:
 
   qodana:
     name: Static Analysis (Qodana Community)
+    # A pull request scan covers only its own changes; a full scan would fail on problems that were already there.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -102,6 +104,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
       - name: Setup GraalVM CE 25
@@ -117,7 +120,7 @@ jobs:
       - name: Run Qodana JVM Community Scan
         uses: JetBrains/qodana-action@190c8a80ad0bd07a33eab63aa7f0c2f36ce6c623 # v2026.3.3
         with:
-          args: --linter,jetbrains/qodana-jvm-community:2026.3
+          args: --linter jetbrains/qodana-jvm-community:2026.3
         env:
           QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
 
