@@ -4,7 +4,10 @@ linter: jetbrains/qodana-jvm-community:2026.3
 profile:
   name: qodana.recommended
 
-# Report-only for now; add failThreshold once quality-gate metrics are defined.
+# CI scans only what a pull request changes and fails on any new problem.
+failureConditions:
+  severityThresholds:
+    any: 0
 
 exclude:
   - name: All
