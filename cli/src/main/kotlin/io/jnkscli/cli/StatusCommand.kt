@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import io.jnkscli.core.config.ResolvedProfileConfig
 import io.jnkscli.core.io.JsonCodec
+import io.jnkscli.core.model.JnksException
 import io.jnkscli.core.model.RunStatus
 import io.jnkscli.core.model.RunSummary
 import io.jnkscli.core.model.RuntimeJnksException
@@ -143,32 +144,32 @@ class StatusCommand : JnksSubcommand(name = "status") {
             if (scope.target != null) {
                 RunDiscovery.collectRunsForJob(client, scope.profile, scope.target.query(scanDepth))
             } else {
-                RunDiscovery.collectAllConfiguredSnapshot(
+                RunDiscovery.collectAllConfiguredRuns(
                     client = client,
                     profile = scope.profile,
                     buildsPerJob = scanDepth,
                     includeQueue = true,
                     onWarning = warnings::warn,
-                ).runs
+                    jobErrorPolicy = JobErrorPolicy.WARN_UNLESS_ALL_FAIL,
+                )
             }
-        return buildSnapshotJson(client, scope.profile, runs, nowMillis)
+        return buildSnapshotJson(StageLookup(client, scope, warnings), runs, nowMillis)
             .copy(target = scope.target?.label, warnings = warnings.messages)
     }
 
     private suspend fun buildSnapshotJson(
-        client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        stages: StageLookup,
         runs: List<RunSummary>,
         nowMillis: Long,
     ): StatusSnapshotJson {
         val ordered = RunDiscovery.sortNewestFirst(runs)
         val activeRuns = ordered.filter { it.status.isActive }
         val failureRuns = ordered.filter { it.status in FAILURE_STATUSES }.take(limit)
-        val activeEntries = fetchActiveEntriesConcurrently(client, profile, activeRuns, nowMillis)
+        val activeEntries = fetchActiveEntriesConcurrently(stages, activeRuns, nowMillis)
         val finishedRuns = if (allFlag) ordered.filterNot { it.status.isActive }.take(limit) else emptyList()
         return StatusSnapshotJson(
-            profile = profile.name,
-            url = profile.url,
+            profile = stages.profile.name,
+            url = stages.profile.url,
             capturedAtMillis = nowMillis,
             active = activeEntries,
             recentFailures = failureRuns.map { toFinishedEntry(it, nowMillis) },
@@ -177,8 +178,7 @@ class StatusCommand : JnksSubcommand(name = "status") {
     }
 
     private suspend fun fetchActiveEntriesConcurrently(
-        client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        stages: StageLookup,
         activeRuns: List<RunSummary>,
         nowMillis: Long,
     ): List<StatusRunJson> {
@@ -188,7 +188,7 @@ class StatusCommand : JnksSubcommand(name = "status") {
             activeRuns.map { run ->
                 async {
                     semaphore.withPermit {
-                        toActiveEntry(client, profile, run, nowMillis)
+                        toActiveEntry(stages, run, nowMillis)
                     }
                 }
             }.awaitAll()
@@ -196,12 +196,11 @@ class StatusCommand : JnksSubcommand(name = "status") {
     }
 
     private suspend fun toActiveEntry(
-        client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        stages: StageLookup,
         run: RunSummary,
         nowMillis: Long,
     ): StatusRunJson {
-        val stage = fetchCurrentStage(client, profile, run)
+        val stage = stages.currentStage(run)
         val elapsedMillis =
             nonNegativeOrNull(run.timestampMillis)?.let { saturatingElapsed(nowMillis, it) }
                 ?: nonNegativeOrNull(run.durationMillis)
@@ -212,19 +211,6 @@ class StatusCommand : JnksSubcommand(name = "status") {
             elapsedMillis = elapsedMillis,
             title = run.title,
         )
-    }
-
-    private suspend fun fetchCurrentStage(
-        client: JenkinsClient,
-        profile: ResolvedProfileConfig,
-        run: RunSummary,
-    ): String? {
-        if (run.status != RunStatus.RUNNING) return null
-        val buildNumber = run.number ?: return null
-        val jenkinsPath = profile.fullPathForJobRef(run.job)
-        val wfApi = client.getWfApiDescribe(jenkinsPath, run.child, buildNumber) ?: return null
-        val active = wfApi.stages.lastOrNull { it.status.uppercase() in ACTIVE_STAGE_STATUSES }
-        return (active ?: wfApi.stages.lastOrNull())?.name
     }
 
     private fun toFinishedEntry(
@@ -385,6 +371,33 @@ class StatusCommand : JnksSubcommand(name = "status") {
     ) {
         val isEmpty: Boolean
             get() = target == null && profile.jobs.isEmpty()
+    }
+
+    private class StageLookup(
+        private val client: JenkinsClient,
+        private val scope: StatusScope,
+        private val warnings: WarningLog,
+    ) {
+        val profile: ResolvedProfileConfig
+            get() = scope.profile
+
+        /** On the dashboard, one unreadable stage must not hide the other jobs; a single requested job still fails. */
+        suspend fun currentStage(run: RunSummary): String? =
+            try {
+                fetchStage(run)
+            } catch (e: JnksException) {
+                if (scope.target != null || !e.isIsolatedJobError()) throw e
+                warnings.warn("Warning: current stage of '${run.runId}' unavailable: ${TerminalSanitizer.sanitizeCell(e.message)}")
+                null
+            }
+
+        private suspend fun fetchStage(run: RunSummary): String? {
+            if (run.status != RunStatus.RUNNING) return null
+            val buildNumber = run.number ?: return null
+            val wfApi = client.getWfApiDescribe(profile.fullPathForJobRef(run.job), run.child, buildNumber) ?: return null
+            val active = wfApi.stages.lastOrNull { it.status.uppercase() in ACTIVE_STAGE_STATUSES }
+            return (active ?: wfApi.stages.lastOrNull())?.name
+        }
     }
 
     private companion object {

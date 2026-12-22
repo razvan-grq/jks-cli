@@ -301,4 +301,83 @@ class StatusCommandIntegrationTest {
         val badLimit = executeWithExitTrap(JnksCommand(makeDeps(watchDir, authMock)), arrayOf("status", "--limit", "0"))
         assertEquals(ExitCode.USAGE_OR_VALIDATION.code, badLimit)
     }
+
+    private val jobAApi = "/job/Platform/job/CI-Service-A/api/json"
+    private val jobBApi = "/job/Platform/job/CI-Service-B/api/json"
+
+    private fun failedBuildOfServiceA() =
+        """{"_class":"hudson.model.FreeStyleProject","name":"CI-Service-A","fullName":"Platform/CI-Service-A","builds":[{"number":12,"building":false,"result":"FAILURE","timestamp":${fixedNow.minusSeconds(120).toEpochMilli()},"duration":30000,"actions":[]}]}"""
+
+    @Test
+    @Spec("COMMANDS-11", "COMMANDS-07", "CLI-02")
+    fun `status shows the readable jobs and warns about an unreadable one with exit 0`() {
+        val configDir = tempDir.resolve("cfg-partial")
+        seedProfile(configDir)
+        for (status in listOf(403, 500)) {
+            val mock =
+                givenJenkins(baseUrl) {
+                    rawEndpoint(jobAApi, failedBuildOfServiceA())
+                    rawEndpoint(jobBApi, "no", status = status)
+                }
+
+            val res = JnksCommand(makeDeps(configDir, mock)).test(listOf("--json", "status"))
+
+            assertEquals(0, res.statusCode, res.stderr)
+            val snapshot = JsonCodec.decode(StatusSnapshotJson.serializer(), res.stdout)
+            assertEquals(listOf("service-a#12"), snapshot.recentFailures.map { it.runId })
+            val warning = snapshot.warnings.single()
+            assertTrue("skipped configured job 'service-b'; results may be incomplete" in warning && "$status" in warning, warning)
+            assertTrue(warning in res.stderr, res.stderr)
+        }
+    }
+
+    @Test
+    @Spec("COMMANDS-11", "COMMANDS-07", "CLI-01")
+    fun `status still fails on rejected credentials or when no job is readable`() {
+        val configDir = tempDir.resolve("cfg-unreadable")
+        seedProfile(configDir)
+        val cases =
+            listOf(
+                Triple(200, 401, ExitCode.AUTH_FAILED),
+                Triple(403, 403, ExitCode.FORBIDDEN),
+                Triple(403, 503, ExitCode.RUNTIME_ERROR),
+                Triple(404, 403, ExitCode.FORBIDDEN),
+            )
+        for ((statusA, statusB, expected) in cases) {
+            val mock =
+                givenJenkins(baseUrl) {
+                    rawEndpoint(jobAApi, failedBuildOfServiceA(), status = statusA)
+                    rawEndpoint(jobBApi, "no", status = statusB)
+                }
+            assertEquals(
+                expected.code,
+                executeWithExitTrap(JnksCommand(makeDeps(configDir, mock)), arrayOf("status")),
+                "$statusA and $statusB",
+            )
+        }
+    }
+
+    @Test
+    @Spec("COMMANDS-11", "COMMANDS-07")
+    fun `an unreadable stage leaves the dashboard intact but fails a single requested job`() {
+        val configDir = tempDir.resolve("cfg-stage")
+        seedProfile(configDir)
+        val mock =
+            givenJenkins(baseUrl) {
+                rawEndpoint(jobAApi, failedBuildOfServiceA())
+                job("Platform/CI-Service-B") { run(5, result = RunStatus.RUNNING) { stage("Build", status = "IN_PROGRESS") } }
+                rawEndpoint("/job/Platform/job/CI-Service-B/5/wfapi/describe", "no", status = 403)
+            }
+
+        val res = JnksCommand(makeDeps(configDir, mock)).test(listOf("--json", "status"))
+
+        assertEquals(0, res.statusCode, res.stderr)
+        val snapshot = JsonCodec.decode(StatusSnapshotJson.serializer(), res.stdout)
+        assertEquals("service-b#5", snapshot.active.single().runId)
+        assertNull(snapshot.active.single().stage)
+        assertEquals(1, snapshot.recentFailures.size)
+        assertTrue("current stage of 'service-b#5' unavailable" in snapshot.warnings.single(), res.stdout)
+        val single = executeWithExitTrap(JnksCommand(makeDeps(configDir, mock)), arrayOf("status", "-j", "service-b"))
+        assertEquals(ExitCode.FORBIDDEN.code, single)
+    }
 }
