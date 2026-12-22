@@ -28,17 +28,20 @@ private data class ConfiguredTreeFetch(
     val job: ResolvedJobConfig,
     val tree: JobTreeItem?,
     val warnings: List<String>,
+    val error: JnksException? = null,
 )
 
 /**
  * How a scan over configured jobs treats a job that cannot be read (`COMMANDS-07`).
  *
  * [WARN_AND_SKIP] is only for secondary downstream lookups, where one unreadable job must never replace
- * the result of the run the user asked about. Scans that *are* the answer (`--mine`, `status`) propagate.
+ * the result of the run the user asked about. [WARN_UNLESS_ALL_FAIL] is for the `status` dashboard, which shows
+ * the jobs it can read and fails only when there are none. Scans that pick runs to act on (`--mine`) propagate.
  */
 internal enum class JobErrorPolicy {
     PROPAGATE,
     WARN_AND_SKIP,
+    WARN_UNLESS_ALL_FAIL,
 }
 
 /** Errors confined to one job. HTTP 401 is excluded: rejected credentials affect every request. */
@@ -77,6 +80,7 @@ internal object RunCollector {
         val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/') }
         val jobs = profile.jobs.values.filterNot { it.path.trim('/') in excludedNormalized }
         val fetched = fetchConfiguredTrees(client, profile, jobs, buildsPerJob, jobErrorPolicy)
+        if (jobErrorPolicy == JobErrorPolicy.WARN_UNLESS_ALL_FAIL) requireOneReadableJob(fetched)
         for ((job, tree, warnings) in fetched) {
             warnings.forEach { onWarning?.invoke(it) }
             if (tree == null) continue
@@ -94,6 +98,13 @@ internal object RunCollector {
             runs = DownstreamAndMineResolver.attachDownstreamRefs(byId.values.toList(), profile),
             changeRequestChildrenByJobAndBranch = crIndex,
         )
+    }
+
+    /** Reports a retryable error over a permanent one, so `status --watch` keeps refreshing while Jenkins restarts. */
+    private fun requireOneReadableJob(fetched: List<ConfiguredTreeFetch>) {
+        if (fetched.any { it.tree != null }) return
+        val errors = fetched.mapNotNull(ConfiguredTreeFetch::error)
+        throw errors.firstOrNull { it is RuntimeJnksException } ?: errors.firstOrNull() ?: return
     }
 
     private suspend fun fetchConfiguredTrees(
@@ -122,6 +133,7 @@ internal object RunCollector {
         jobErrorPolicy: JobErrorPolicy,
     ): ConfiguredTreeFetch {
         val warnings = mutableListOf<String>()
+        var error: JnksException? = null
         val tree =
             try {
                 fetchTreeOrNull(
@@ -139,12 +151,14 @@ internal object RunCollector {
                 )
             } catch (e: JnksException) {
                 if (jobErrorPolicy == JobErrorPolicy.PROPAGATE || !e.isIsolatedJobError()) throw e
+                error = e
+                val purpose = if (jobErrorPolicy == JobErrorPolicy.WARN_AND_SKIP) " while looking for downstream runs" else ""
                 warnings +=
-                    "Warning: skipped configured job '${job.alias}' while looking for downstream runs; " +
+                    "Warning: skipped configured job '${job.alias}'$purpose; " +
                     "results may be incomplete: ${TerminalSanitizer.sanitizeCell(e.message)}"
                 null
             }
-        return ConfiguredTreeFetch(job, tree, warnings)
+        return ConfiguredTreeFetch(job, tree, warnings, error)
     }
 
     suspend fun collectRunsForJob(
