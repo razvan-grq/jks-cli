@@ -3,7 +3,8 @@ plugins {
     id("jnks.serialization")
 }
 
-val jnksEditionProvider = providers.gradleProperty("jnksEdition").orElse("all")
+// RELEASE-03: like release tags, a build is read-only unless the full edition is asked for.
+val jnksEditionProvider = providers.gradleProperty("jnksEdition").orElse("readonly")
 
 application {
     mainClass.set(

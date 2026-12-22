@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.testing.test
 import io.jnkscli.core.model.AuthException
+import io.jnkscli.core.model.BuildVersion
 import io.jnkscli.core.model.ExitCode
 import io.jnkscli.core.model.Spec
 import org.junit.jupiter.api.io.TempDir
@@ -13,6 +14,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class JnksCommandTest {
@@ -22,6 +24,7 @@ class JnksCommandTest {
         val result = JnksCommand().test("--version")
         assertEquals(0, result.statusCode)
         assertTrue(result.stdout.contains(readCliVersion()))
+        assertNotEquals(BuildVersion.UNKNOWN, BuildVersion.current)
     }
 
     @Test

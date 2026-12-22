@@ -40,9 +40,9 @@
 
 ### COMMANDS-05 — Stage node-wait parsing from Timestamper logs
 - **Axes:** `compat` | `0.1` | `should` | `verified-test`
-- **Rule:** Since `wfapi/describe` does not separate executor wait from `durationMillis`, `TimestampWaitParser` measures `[Pipeline] node` → `Running on <agent> in <workspace>` inside stage boundaries (`[Pipeline] { (<Stage>)`), supporting both bracketed (`[2026-12-16T...]`) and unbracketed (`2026-12-17T...  `) ISO-8601 prefixes. Avoids `Still waiting...` (15 s lag) and app-log false positives; degrades to `null` when timestamps are absent or parallel branches are ambiguous. Skips `/timestamps/` when raw `consoleText` already carries timestamps.
-- **Done when:** Known wait durations match to the millisecond; untimestamped logs degrade to `null`; bracketed logs skip extra `/timestamps/` HTTP calls.
-- **Verified by:** `TimestampWaitParserTest`, `JenkinsClientAndArchiverTest`
+- **Rule:** Since `wfapi/describe` does not separate executor wait from `durationMillis`, `TimestampWaitParser` measures `[Pipeline] node` → `Running on <agent> in <workspace>` inside stage boundaries (`[Pipeline] { (<Stage>)`), supporting both bracketed (`[2026-12-16T...]`) and unbracketed (`2026-12-17T...  `) ISO-8601 prefixes. Avoids `Still waiting...` (15 s lag) and app-log false positives; degrades to `null` when timestamps are absent or parallel branches are ambiguous. Skips `/timestamps/` when raw `consoleText` already carries timestamps. `run view` never downloads a console log over 16 MiB for this: it reads the log size first (or stops at the limit when Jenkins does not report one), leaves node waits out and warns on stderr and in JSON `warnings`. `run save` still measures logs of any size from the saved file.
+- **Done when:** Known wait durations match to the millisecond; untimestamped logs degrade to `null`; bracketed logs skip extra `/timestamps/` HTTP calls; `run view` on a 300 MiB log never requests `consoleText`.
+- **Verified by:** `TimestampWaitParserTest`, `JenkinsClientAndArchiverTest`, `LargeConsoleLogIntegrationTest`
 
 ### COMMANDS-06 — `run watch` (single & multi-run), downstream reporting & timeout clamping
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`

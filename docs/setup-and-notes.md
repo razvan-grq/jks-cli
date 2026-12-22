@@ -29,7 +29,7 @@ Saved runs and their JSON are unchanged.
 
 ## Running Safely With AI Agents
 
-A read-only `jnks` binary removes mutating subcommands at compile time, **and** pairing it with a dedicated read-only Jenkins account enforces the permission boundary on the server itself (so even direct `curl` calls using the stored API token cannot trigger deploys or read secrets).
+The read-only `jnks` edition has no `run start` or `api` command, and no option turns them on. The code behind them is still inside the binary, so treat the edition as protection against mistakes, not as a security boundary. Pair it with a dedicated read-only Jenkins account: that enforces the limit on the server itself (so even direct `curl` calls using the stored API token cannot trigger deploys or read secrets).
 
 Recommended minimal Jenkins Role-Based Authorization (`role-strategy`) setup for an agent user:
 
@@ -37,6 +37,21 @@ Recommended minimal Jenkins Role-Based Authorization (`role-strategy`) setup for
 - **Item Role (scoped regex to your team's folders/jobs):** `Job/Read` (plus `View/Read` if desired). Do **not** grant `Job/Build`, `Job/Cancel`, `Job/Configure`, `Job/Workspace`, `Job/ExtendedRead`, or `Run/Replay`.
 
 Save the built-in [SKILL.md](../SKILL.md) into your project or personal agent skills directory with `jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md`, and run it again after updating `jnks`.
+
+## Protecting Branches in the Full Edition
+
+`protected_branches` checks the branch of the Jenkins job that `run start` targets. It does not look at build parameters. On a plain (not multibranch) job that takes its branch as a parameter, `jnks run start -p BRANCH=main` is therefore still sent, even with `main` protected.
+
+Protect that parameter as well, listing the values that are safe to build:
+
+```yaml
+protected_branches: [main]
+protected_params:
+  BRANCH:                          # the parameter name your job uses
+    safe_values: [develop, staging]
+```
+
+Any other `BRANCH` value, including the job's own default, is then refused (exit `13`) unless you pass `--allow-protected`. Values are matched exactly, without wildcards.
 
 ## Platform Notes & Release Provenance
 
@@ -61,7 +76,7 @@ Save the built-in [SKILL.md](../SKILL.md) into your project or personal agent sk
 ./gradlew check                                            # JVM build, unit & integration tests, Detekt
 ./gradlew testAggregateTestReport combinedCodeCoverageReport
 python3 .github/scripts/spec-traceability.py --check       # Spec traceability check
-./gradlew :cli:nativeCompile -PjnksEdition=readonly         # Standalone native binary (or -PjnksEdition=all)
+./gradlew :cli:nativeCompile                               # Standalone native binary, read-only like releases (full: -PjnksEdition=all)
 .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
 ```
 

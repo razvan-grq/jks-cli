@@ -6,8 +6,8 @@ import kotlin.system.exitProcess
 
 /**
  * Read-only edition entrypoint (`-PjnksEdition=readonly`, default for `vX.Y.Z` release tags):
- * omits `run start` and `api` at compile time so GraalVM Native Image dead-code-eliminates
- * all build-triggering / HTTP `POST` paths (`RELEASE-03`).
+ * never registers `run start` or `api`, so no command reaches the build-triggering code. That code
+ * is still part of the binary (`RELEASE-03`).
  */
 @Spec("RELEASE-03")
 fun main(args: Array<String>) {

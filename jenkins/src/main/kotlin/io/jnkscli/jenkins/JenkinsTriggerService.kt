@@ -70,7 +70,7 @@ internal class JenkinsTriggerService(
                         channel = response.bodyAsChannel(),
                         maxBytes = JenkinsHttpTransport.MAX_POST_BODY_BYTES,
                         urlForError = url,
-                    )
+                    ).decodeToString()
                 }
             } catch (_: NotFoundException) {
                 return null
