@@ -58,6 +58,18 @@ try {
         throw "jnks completion powershell failed (rc=$LASTEXITCODE)"
     }
 
+    Write-Host "==> Checking that the embedded agent skill matches SKILL.md (LF line endings):"
+    $skillFile = Join-Path $isolatedDir "SKILL.md"
+    & $bin skill -o $skillFile
+    if ($LASTEXITCODE -ne 0) { throw "jnks skill -o exited with $LASTEXITCODE" }
+    $repoSkill = Join-Path $PSScriptRoot "..\..\SKILL.md"
+    if ((Get-FileHash -LiteralPath $skillFile).Hash -ne (Get-FileHash -LiteralPath $repoSkill).Hash) {
+        throw "jnks skill differs from SKILL.md"
+    }
+    if ([System.IO.File]::ReadAllBytes($skillFile) -contains 13) {
+        throw "jnks skill has CRLF line endings; SKILL.md must be checked out with LF (.gitattributes)"
+    }
+
     if ($ExpectedEdition -eq "readonly") {
         if ($versionOut -notmatch "\(read-only\)") {
             throw "Expected '(read-only)' in version output, got: $versionOut"
