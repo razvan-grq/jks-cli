@@ -2,9 +2,11 @@ package io.jnkscli.cli
 
 import com.github.ajalt.clikt.parameters.arguments.argument
 import io.jnkscli.core.io.JsonCodec
+import io.jnkscli.core.model.NodeWaitAnalysis
 import io.jnkscli.core.model.RunRef
 import io.jnkscli.core.model.Spec
 import io.jnkscli.jenkins.JenkinsClient
+import io.jnkscli.jenkins.NodeWaitLookup
 import io.jnkscli.jenkins.NodeWaitResolver
 import kotlinx.coroutines.runBlocking
 
@@ -69,11 +71,14 @@ class RunViewCommand : JnksSubcommand(name = "view") {
 
         val wfApi = client.getWfApiDescribe(input.jenkinsJobPath, input.runId.child, buildNumber)
         val warnings = WarningLog { echo(it, err = true) }
-        if (wfApi == null) {
-            if (ctx.global.quiet) warnings.record(STAGES_OMITTED_WARNING) else warnings.warn(STAGES_OMITTED_WARNING)
-        }
+        val warnOmitted = if (ctx.global.quiet) warnings::record else warnings::warn
+        if (wfApi == null) warnOmitted(STAGES_OMITTED_WARNING)
 
-        val waitAnalysis = NodeWaitResolver.resolveForRun(client, input.jenkinsJobPath, input.runId.child, buildNumber)
+        val waitAnalysis =
+            when (val lookup = NodeWaitResolver.resolveForRun(client, input.jenkinsJobPath, input.runId.child, buildNumber)) {
+                is NodeWaitLookup.Analyzed -> lookup.analysis
+                is NodeWaitLookup.LogTooLarge -> NodeWaitAnalysis.EMPTY.also { warnOmitted(waitsOmittedWarning(lookup)) }
+            }
         val stages =
             wfApi?.stages.orEmpty().map { st ->
                 st.copy(nodeWaitMillis = waitAnalysis.stageWaitMillis[st.name])
@@ -148,7 +153,14 @@ class RunViewCommand : JnksSubcommand(name = "view") {
         }
     }
 
+    private fun waitsOmittedWarning(lookup: NodeWaitLookup.LogTooLarge): String {
+        val size = lookup.logBytes?.let { "${it / BYTES_PER_MIB} MiB, " }.orEmpty()
+        val limit = NodeWaitResolver.MAX_LOG_BYTES / BYTES_PER_MIB
+        return "Warning: console log is ${size}over the $limit MiB limit; node wait times omitted."
+    }
+
     private companion object {
+        const val BYTES_PER_MIB = 1024 * 1024
         const val STAGES_OMITTED_WARNING = "Warning: Stage View API (wfapi) unavailable (HTTP 404); stage summary omitted."
     }
 }

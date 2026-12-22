@@ -272,6 +272,29 @@ class TriggerEngineTest {
 
     @Test
     @Spec("TRIGGER-06")
+    fun `a branch passed as a parameter to a plain job is guarded only by protected_params`() {
+        val guarded = baseProfile(requireTtyForProtected = true)
+        val job = guarded.jobs.getValue("service-a").copy(protectedBranches = setOf("main"), protectedParams = emptyMap())
+
+        fun start(configuredJob: ResolvedJobConfig) =
+            TriggerSafetyEvaluator.evaluate(
+                TriggerEvaluationRequest(
+                    profile = guarded,
+                    configuredJob = configuredJob,
+                    jenkinsJobPath = configuredJob.path,
+                    effectiveBranch = null,
+                    parameterDefinitions = listOf(ParameterDefinition(name = "BRANCH", type = "StringParameterDefinition", defaultValue = "develop")),
+                    requestedParams = mapOf("BRANCH" to "main"),
+                ),
+            )
+
+        assertTrue(start(job).protectedViolations.isEmpty())
+        val refusal = assertFailsWith<SafetyException> { start(job.copy(protectedParams = mapOf("BRANCH" to setOf("develop")))) }
+        assertTrue(refusal.message.contains("'BRANCH'='main'"), refusal.message)
+    }
+
+    @Test
+    @Spec("TRIGGER-06")
     fun `protected branch, effective default param violation, MR source branch, and TTY gate enforce exit 13`() {
         val profile = baseProfile(requireTtyForProtected = true)
         val job = profile.jobs.getValue("service-a")

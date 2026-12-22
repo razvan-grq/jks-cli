@@ -119,13 +119,27 @@ class RunLogCommand : JnksSubcommand(name = "log") {
         target: OutputStream,
     ): TailWriteResult {
         if (tailLines != null) {
-            val ring = TailLineRingBuffer(tailLines)
-            client.streamConsoleTo(jenkinsJobPath, child, buildNumber, ring)
-            return ring.writeTo(target)
+            return readLastLines(client, jenkinsJobPath, child, buildNumber, tailLines).writeTo(target)
         }
         val tracker = ByteTrackingOutputStream(target)
         val written = client.streamConsoleTo(jenkinsJobPath, child, buildNumber, tracker)
         return TailWriteResult(bytesWritten = written, endsWithNewline = tracker.lastByte == LF)
+    }
+
+    /** Asks Jenkins for a growing part of the end of the log; reads the whole log only if that cannot work. */
+    private suspend fun readLastLines(
+        client: JenkinsClient,
+        jenkinsJobPath: String,
+        child: String?,
+        buildNumber: Int,
+        tailLines: Int,
+    ): TailLineRingBuffer {
+        for (maxBytes in TAIL_REQUEST_BYTES) {
+            val tail = client.getConsoleTail(jenkinsJobPath, child, buildNumber, maxBytes) ?: break
+            val ring = TailLineRingBuffer(tailLines).apply { write(tail.text) }
+            if (tail.isWholeLog || (tail.startsOnNewLine && ring.isFull)) return ring
+        }
+        return TailLineRingBuffer(tailLines).also { client.streamConsoleTo(jenkinsJobPath, child, buildNumber, it) }
     }
 
     private class ByteTrackingOutputStream(
@@ -156,5 +170,7 @@ class RunLogCommand : JnksSubcommand(name = "log") {
 
     private companion object {
         const val LF: Byte = '\n'.code.toByte()
+        const val KIB = 1024
+        val TAIL_REQUEST_BYTES = listOf(256 * KIB, 2048 * KIB, 16_384 * KIB)
     }
 }

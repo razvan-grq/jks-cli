@@ -86,7 +86,7 @@ jnks run watch service-a#14 --timeout 20m --save ./run-14 --json
 jnks run watch service-a#14 --timeout 20m --notify --json          # opt-in foreground desktop alert (all outcomes)
 jnks run watch --timeout 20m --notify=failure --json                # alert only on FAILURE/UNSTABLE
 
-# Console logs (raw byte-exact when piped; --tail N for last N lines; --downstream appends linked downstream logs)
+# Console logs (raw byte-exact when piped; --tail N for last N lines, fast on huge logs; --downstream appends linked downstream logs)
 jnks run log service-a#14 --tail 200
 jnks run log service-a#14 --downstream -o ./console.txt
 
