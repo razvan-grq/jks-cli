@@ -21,10 +21,10 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Axes:** `ops` | `0.1` | `must` | `verified-live`
 - **Rule:** Before cutting any `v*` release tag:
   - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
-  - Inject release version dynamically via `-PjnksVersion=...` into generated `jnks-version.properties` read by `jnks --version` (verified in `release.yml` against the tag).
+  - Inject release version dynamically via `-PjnksVersion=...` into generated `jnks-version.properties` read once by `BuildVersion` for `jnks --version` and the HTTP `User-Agent` (a build without it reports `unknown`, never a hard-coded version; verified in `release.yml` against the tag).
   - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjnksEdition=readonly`, omitting `run start` and `api` at compile time via `ReadOnlyMain.kt`, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjnksEdition=all`). Both editions ship `SKILL.md` and `jnks-logo.png` in the archive and publish combined SHA-256 `checksums.txt`. *(Note: `JenkinsClient` still holds a `JenkinsTriggerService` delegate unused by `ReadOnlyMainKt`; splitting a `ReadOnlyJenkinsClient` is tracked post-`0.6`.)*
 - **Done when:** All workflow actions are SHA-pinned, `jnks --version` reads `jnks-version.properties`, read-only builds omit `run start`/`api` at compile time, and `release.yml` verifies tag version + publishes `checksums.txt`.
-- **Verified by:** `JnksCommandTest`, `.github/workflows/release.yml`
+- **Verified by:** `JnksCommandTest`, `BuildVersionTest`, `.github/workflows/release.yml`
 
 ### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix
 - **Axes:** `compat` | `0.3` | `must` | `verified-test`

@@ -1,6 +1,7 @@
 package io.jnkscli.jenkins
 
 import io.jnkscli.core.model.AuthException
+import io.jnkscli.core.model.BuildVersion
 import io.jnkscli.core.model.ForbiddenException
 import io.jnkscli.core.model.NotFoundException
 import io.jnkscli.core.model.Origin
@@ -33,13 +34,7 @@ internal data class RedirectPolicy(
 @Spec("AUTH-02", "AUTH-03", "API-01")
 internal object JenkinsHttpSecurity {
     const val MAX_REDIRECT_HOPS: Int = 5
-    val USER_AGENT: String by lazy {
-        val version =
-            JenkinsHttpSecurity::class.java.getResourceAsStream("/jnks-version.properties")?.use { input ->
-                java.util.Properties().apply { load(input) }.getProperty("version")?.trim()?.takeIf(String::isNotEmpty)
-            } ?: "0.6.3-SNAPSHOT"
-        "jnkscli/$version"
-    }
+    val USER_AGENT: String by lazy { "jnkscli/${BuildVersion.current}" }
     val REDIRECT_STATUS_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
 
     private const val CONNECT_TIMEOUT_SECONDS: Long = 15L
