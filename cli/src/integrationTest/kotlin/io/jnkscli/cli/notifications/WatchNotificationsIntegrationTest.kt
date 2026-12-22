@@ -160,7 +160,7 @@ class WatchNotificationsIntegrationTest {
                 assertEquals(unflagged.stdout, res.stdout, "stdout must match unflagged invocation exactly")
                 assertEquals("", res.stderr)
                 assertEquals(unflaggedReqCount, mock.recordedRequests.size - beforeReqs, "no extra Jenkins requests allowed")
-                assertEquals(listOf(DesktopNotification("jnks", "Build #42 on project service-a passed (2m 14s)")), recorder.sent)
+                assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed (2m 14s)")), recorder.sent)
             }
         }
     }
@@ -177,7 +177,7 @@ class WatchNotificationsIntegrationTest {
         val allRecorder = RecordingNotifier()
         val allRes = JnksCommand(makeDeps(configDir, mock, { allRecorder })).test(listOf("run", "watch", "service-a#q7", "--notify"))
         assertEquals(ExitCode.QUEUE_CANCELLED.code, allRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Queue #q7 on project service-a cancelled")), allRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Queue #q7 on project service-a cancelled")), allRecorder.sent)
 
         val failRecorder = RecordingNotifier()
         val failRes = JnksCommand(makeDeps(configDir, mock, { failRecorder })).test(listOf("run", "watch", "service-a#q7", "--notify=failure"))
@@ -222,7 +222,7 @@ class WatchNotificationsIntegrationTest {
         assertEquals(ExitCode.BUILD_FAILURE.code, groupRes.statusCode)
         assertEquals(1, mainPolls.get())
         assertEquals(1, featPolls.get())
-        assertEquals(listOf(DesktopNotification("jnks", "2 builds · 2 failed")), groupRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "2 builds · 2 failed")), groupRecorder.sent)
         assertFalse(groupRecorder.sent.single().body.contains("secret-branch"))
 
         // One failure on pass 1, another on pass 2 -> two separate alerts in order.
@@ -253,8 +253,8 @@ class WatchNotificationsIntegrationTest {
         assertEquals(ExitCode.BUILD_FAILURE.code, seqRes.statusCode)
         assertEquals(
             listOf(
-                DesktopNotification("jnks", "Build #1 on project service-mb failed (5s)"),
-                DesktopNotification("jnks", "Build #2 on project service-mb failed (8s)"),
+                DesktopNotification("Jenkins CLI", "Build #1 on project service-mb failed (5s)"),
+                DesktopNotification("Jenkins CLI", "Build #2 on project service-mb failed (8s)"),
             ),
             seqRecorder.sent,
         )
@@ -292,7 +292,7 @@ class WatchNotificationsIntegrationTest {
         assertTrue(queueItemPolls.get() >= 1, "queue item 7 must actually be polled")
         assertTrue(mock.recordedRequests.any { it.url.contains("/queue/item/7/api/json") })
         assertTrue(mock.recordedRequests.any { it.url.contains("/job/Platform/job/CI-Service-A/42/api/json") })
-        assertEquals(listOf(DesktopNotification("jnks", "Build #42 on project service-a passed (20s)")), recorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed (20s)")), recorder.sent)
 
         // Discovered downstream failure alone never triggers a notification (COMMANDS-10).
         val dsMock =
@@ -319,7 +319,7 @@ class WatchNotificationsIntegrationTest {
         val dsAllRecorder = RecordingNotifier()
         val dsAllRes = JnksCommand(makeDeps(configDir, dsMock, { dsAllRecorder })).test(listOf("run", "watch", "service-a#50", "--notify"))
         assertEquals(ExitCode.SUCCESS.code, dsAllRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #50 on project service-a passed (12s)")), dsAllRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #50 on project service-a passed (12s)")), dsAllRecorder.sent)
     }
 
     @Test
@@ -343,7 +343,7 @@ class WatchNotificationsIntegrationTest {
         val failJson = JsonCodec.decode(RunWatchJson.serializer(), failRes.stdout)
         assertEquals(RunStatus.FAILURE, failJson.results.single().status)
         assertNotNull(failJson.results.single().saveError)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #42 on project service-a failed (9s)")), failRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #42 on project service-a failed (9s)")), failRecorder.sent)
 
         // Success + save error -> silent in failure mode, exit 15.
         val okSaveTarget = Files.createDirectories(tempDir.resolve("save-ok-fail"))
@@ -393,7 +393,7 @@ class WatchNotificationsIntegrationTest {
         val retryRes = JnksCommand(makeDeps(configDir, retryMock, { retryRecorder })).test(listOf("run", "watch", "service-a#1", "--notify", "--interval", "1ms"))
         assertEquals(0, retryRes.statusCode)
         assertEquals(2, retryCalls.get())
-        assertEquals(listOf(DesktopNotification("jnks", "Build #1 on project service-a passed (3s)")), retryRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #1 on project service-a passed (3s)")), retryRecorder.sent)
 
         // One isolated 404 error alongside an unstable build -> only unstable notifies, exit 14 precedence kept.
         val mixedMock =
@@ -412,7 +412,7 @@ class WatchNotificationsIntegrationTest {
         val mixedRecorder = RecordingNotifier()
         val mixedRes = JnksCommand(makeDeps(configDir, mixedMock, { mixedRecorder })).test(listOf("run", "watch", "--notify=failure", "--interval", "1ms"))
         assertEquals(ExitCode.NOT_FOUND.code, mixedRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #10 on project service-a unstable (6s)")), mixedRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #10 on project service-a unstable (6s)")), mixedRecorder.sent)
     }
 
     @Test
@@ -477,7 +477,7 @@ class WatchNotificationsIntegrationTest {
             JnksCommand(makeDeps(configDir, unmappedMock, { unmappedRecorder }))
                 .test(listOf("run", "watch", "Secret/Nested/Internal-Job#8", "--notify"))
         assertEquals(0, unmappedRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #8 passed (2s)")), unmappedRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #8 passed (2s)")), unmappedRecorder.sent)
     }
 
     @Test
@@ -603,7 +603,7 @@ class WatchNotificationsIntegrationTest {
             JnksCommand(makeDeps(configDir, badAliasMock, { advRecorder }))
                 .test(listOf("run", "watch", "Platform/CI-Service-A#42", "-q", "--notify"))
         assertEquals(ExitCode.BUILD_FAILURE.code, advRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #42 on project service-a failed (10s)")), advRecorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #42 on project service-a failed (10s)")), advRecorder.sent)
         assertTrue(advRes.stderr.contains(unavailableWarning))
         assertFalse(advRes.stderr.contains("secret-backend-token-999"))
 
@@ -652,7 +652,7 @@ class WatchNotificationsIntegrationTest {
 
         assertEquals(0, unflaggedRes.statusCode)
         assertEquals(0, flaggedRes.statusCode)
-        assertEquals(listOf(DesktopNotification("jnks", "Build #42 on project service-a passed (12s)")), recorder.sent)
+        assertEquals(listOf(DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed (12s)")), recorder.sent)
 
         val unflaggedFiles = Files.walk(unflaggedDir).use { s -> s.filter(Files::isRegularFile).map { unflaggedDir.relativize(it).toString() }.sorted().toList() }
         val flaggedFiles = Files.walk(flaggedDir).use { s -> s.filter(Files::isRegularFile).map { flaggedDir.relativize(it).toString() }.sorted().toList() }

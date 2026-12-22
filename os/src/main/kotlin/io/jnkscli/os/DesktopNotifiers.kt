@@ -3,6 +3,7 @@ package io.jnkscli.os
 import io.jnkscli.core.model.DesktopNotification
 import io.jnkscli.core.model.DesktopNotifier
 import io.jnkscli.core.model.NotificationDeliveryResult
+import io.jnkscli.core.model.NotificationMessageFormatter
 import io.jnkscli.core.model.ProcessResult
 import io.jnkscli.core.model.ProcessRunner
 import io.jnkscli.core.model.RuntimeJnksException
@@ -103,7 +104,7 @@ internal object NotificationPayloadEncoder {
 }
 
 private fun sanitizeNotification(notification: DesktopNotification): Pair<String, String> {
-    val title = NotificationPayloadEncoder.sanitizePlainText(notification.title, NotificationPayloadEncoder.MAX_TITLE_CODE_POINTS).ifEmpty { "jnks" }
+    val title = NotificationPayloadEncoder.sanitizePlainText(notification.title, NotificationPayloadEncoder.MAX_TITLE_CODE_POINTS).ifEmpty { NotificationMessageFormatter.FIXED_TITLE }
     val body = NotificationPayloadEncoder.sanitizePlainText(notification.body, NotificationPayloadEncoder.MAX_BODY_CODE_POINTS).ifEmpty { "Build completed" }
     return title to body
 }
@@ -202,7 +203,7 @@ internal class LinuxDesktopNotifier(
             val command =
                 buildList {
                     add(notifySend)
-                    add("--app-name=jnks")
+                    add("--app-name=${NotificationMessageFormatter.FIXED_TITLE}")
                     if (iconPath != null) add("--icon=$iconPath")
                     add("--")
                     add(title)
@@ -225,7 +226,7 @@ internal class LinuxDesktopNotifier(
                 "--dest=org.freedesktop.Notifications",
                 "--object-path=/org/freedesktop/Notifications",
                 "--method=org.freedesktop.Notifications.Notify",
-                NotificationPayloadEncoder.escapeGVariantString("jnks"),
+                NotificationPayloadEncoder.escapeGVariantString(NotificationMessageFormatter.FIXED_TITLE),
                 "0",
                 NotificationPayloadEncoder.escapeGVariantString(iconPath.orEmpty()),
                 NotificationPayloadEncoder.escapeGVariantString(title),
@@ -287,7 +288,7 @@ internal class WindowsDesktopNotifier(
             $title = $reader.ReadLine()
             $body = $reader.ReadLine()
             $iconUri = $reader.ReadLine()
-            if ($null -eq $title) { $title = 'jnks' }
+            if ($null -eq $title) { $title = 'Jenkins CLI' }
             if ($null -eq $body) { $body = '' }
             [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
             [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
