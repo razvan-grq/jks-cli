@@ -68,8 +68,9 @@ class RunViewCommand : JksSubcommand(name = "view") {
             )
 
         val wfApi = client.getWfApiDescribe(input.jenkinsJobPath, input.runId.child, buildNumber)
-        if (wfApi == null && !ctx.global.quiet) {
-            echo("Warning: Stage View API (wfapi) unavailable (HTTP 404); stage summary omitted.", err = true)
+        val warnings = WarningLog { echo(it, err = true) }
+        if (wfApi == null) {
+            if (ctx.global.quiet) warnings.record(STAGES_OMITTED_WARNING) else warnings.warn(STAGES_OMITTED_WARNING)
         }
 
         val waitAnalysis = NodeWaitResolver.resolveForRun(client, input.jenkinsJobPath, input.runId.child, buildNumber)
@@ -84,7 +85,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
                 profile = input.profile,
                 parent =
                     DownstreamParent(input.jenkinsJobPath, input.runId.child, buildNumber, details.summary.timestampMillis),
-                onWarning = { echo(it, err = true) },
+                onWarning = warnings::warn,
             ).map(DiscoveredDownstream::ref)
 
         return RunViewJson(
@@ -100,6 +101,7 @@ class RunViewCommand : JksSubcommand(name = "view") {
             stages = stages,
             testReport = testReport,
             downstream = downstream,
+            warnings = warnings.messages,
         )
     }
 
@@ -144,5 +146,9 @@ class RunViewCommand : JksSubcommand(name = "view") {
             echo("Downstream:")
             view.downstream.forEach { ds -> echo("  - ${clean(ds.runId)}: ${ds.status.wireName}") }
         }
+    }
+
+    private companion object {
+        const val STAGES_OMITTED_WARNING = "Warning: Stage View API (wfapi) unavailable (HTTP 404); stage summary omitted."
     }
 }

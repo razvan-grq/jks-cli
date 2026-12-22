@@ -293,6 +293,7 @@ data class SavedRunMetadata(
     val downstreamRunIds: List<String> = emptyList(),
     @SerialName("skipped_artifacts")
     val skippedArtifacts: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable

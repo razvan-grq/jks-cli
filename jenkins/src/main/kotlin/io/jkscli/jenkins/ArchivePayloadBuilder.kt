@@ -54,6 +54,7 @@ internal object ArchivePayloadBuilder {
         partial: Boolean,
         downstreamRunIds: List<String>,
         skippedArtifacts: List<String>,
+        warnings: List<String>,
     ): SavedRunMetadata {
         val safeParameters =
             buildMap {
@@ -75,6 +76,7 @@ internal object ArchivePayloadBuilder {
             causes = runDetails.summary.causes,
             downstreamRunIds = downstreamRunIds,
             skippedArtifacts = skippedArtifacts,
+            warnings = warnings,
         )
     }
 }

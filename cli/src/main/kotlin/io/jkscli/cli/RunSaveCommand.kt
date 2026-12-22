@@ -27,12 +27,13 @@ class RunSaveCommand : JksSubcommand(name = "save") {
         val archiveResult =
             ctx.openClient(input.profile).use { client ->
                 runBlocking {
+                    val warnings = WarningLog { echo(it, err = true) }
                     val downstream =
                         RunDiscovery.discoverDownstream(
                             client = client,
                             profile = input.profile,
                             parent = DownstreamParent(input.jenkinsJobPath, input.runId.child, buildNum),
-                            onWarning = { echo(it, err = true) },
+                            onWarning = warnings::warn,
                         )
                     RunArchiver(client).save(
                         target =
@@ -47,6 +48,7 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         partial = partial,
                         downstreamTargets = downstream.map(DiscoveredDownstream::archiveTarget),
                         windowsSafe = windowsSafe || SafePathResolver.isWindowsHost(),
+                        warnings = warnings.messages,
                     )
                 }
             }
@@ -73,6 +75,7 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         downstreamDirectories = archiveResult.downstreamDirectories.map(Path::toString),
                         skippedActiveDownstream = archiveResult.skippedActiveDownstream,
                         skippedArtifacts = archiveResult.skippedArtifacts,
+                        warnings = archiveResult.metadata.warnings,
                     )
                 echoMachine(JsonCodec.encode(RunSaveJson.serializer(), payload))
             }

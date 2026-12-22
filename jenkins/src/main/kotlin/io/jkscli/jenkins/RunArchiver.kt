@@ -45,7 +45,7 @@ class RunArchiver internal constructor(
     )
 
     /**
-     * Saves [target] (and [downstreamTargets]) into [targetDir].
+     * Saves [target] (and [downstreamTargets]) into [targetDir], recording [warnings] in its `metadata.json`.
      *
      * Throws [UsageException] (exit `10`) when the target is refused (symlink, not a directory, foreign
      * non-empty folder, active run without [partial]) and [RuntimeJksException] (exit `15`) for HTTP and
@@ -57,6 +57,7 @@ class RunArchiver internal constructor(
         partial: Boolean = false,
         downstreamTargets: List<ArchiveTarget> = emptyList(),
         windowsSafe: Boolean = SafePathResolver.isWindowsHost(),
+        warnings: List<String> = emptyList(),
     ): ArchiveResult {
         val normalizedDir = targetDir.toAbsolutePath().normalize()
         val options = ArchiveOptions(partial = partial, windowsSafe = windowsSafe)
@@ -69,6 +70,7 @@ class RunArchiver internal constructor(
                 downstreamTargets = downstreamTargets,
                 options = options,
                 visited = visited,
+                warnings = warnings,
             )
         }
     }
@@ -79,6 +81,7 @@ class RunArchiver internal constructor(
         downstreamTargets: List<ArchiveTarget>,
         options: ArchiveOptions,
         visited: MutableSet<BuildKey>,
+        warnings: List<String> = emptyList(),
     ): ArchiveResult {
         visited.add(target.identityKey())
 
@@ -122,6 +125,7 @@ class RunArchiver internal constructor(
                 partial = options.partial,
                 downstreamRunIds = downstream.runIds,
                 skippedArtifacts = artifacts.skippedEntries,
+                warnings = warnings,
             )
         commitArchiveFiles(targetDir, summary, metadata)
 

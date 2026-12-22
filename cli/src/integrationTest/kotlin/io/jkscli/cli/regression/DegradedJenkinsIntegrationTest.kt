@@ -5,6 +5,7 @@ import io.jkscli.cli.milestone2.TriggerIntegrationHarness
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.SavedRunMetadata
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.fixtures.JenkinsServerBuilder
 import io.jkscli.jenkins.fixtures.givenJenkins
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,7 +23,7 @@ import kotlin.test.assertTrue
  * Runs the CLI against a Jenkins that is only partly healthy: unreadable sibling jobs, outages in the
  * middle of a build, sign-on redirects, and downstream jobs busier than one page of builds.
  */
-@Spec("COMMANDS-01", "COMMANDS-04", "COMMANDS-06", "COMMANDS-07", "AUTH-03", "IO-04")
+@Spec("COMMANDS-01", "COMMANDS-04", "COMMANDS-06", "COMMANDS-07", "AUTH-03", "CLI-02", "IO-04")
 class DegradedJenkinsIntegrationTest : TriggerIntegrationHarness() {
     private val e2e = "Platform/E2E"
     private val e2eJobApi = "/job/Platform/job/E2E/api/json"
@@ -71,6 +73,91 @@ class DegradedJenkinsIntegrationTest : TriggerIntegrationHarness() {
                 assertTrue("configured job 'e2e'" in err, "$command with HTTP $status must warn: $err")
             }
         }
+    }
+
+    @Test
+    @Spec("CLI-02", "COMMANDS-07")
+    fun `JSON payloads list the same incomplete-result warnings as stderr`(@TempDir home: Path) {
+        for (status in listOf(200, 403)) {
+            val caseHome = home.resolve("http-$status")
+            val archive = caseHome.resolve("saved")
+            val watchArchive = caseHome.resolve("watched")
+            val mock =
+                givenJenkins {
+                    successfulRun()
+                    rawEndpoint(e2eJobApi, if (status == 200) e2eBuilds(2 downTo 1) else "nope", status = status)
+                }
+            val d = deps(caseHome, mock, twoJobs)
+            val commands =
+                mapOf<List<String>, (String) -> List<String>>(
+                    listOf("run", "view", "service-a#14") to { JsonCodec.decode(RunViewJson.serializer(), it).warnings },
+                    listOf("run", "list", "-j", "service-a") to { JsonCodec.decode(RunListJson.serializer(), it).warnings },
+                    listOf("run", "save", "service-a#14", archive.toString()) to
+                        { JsonCodec.decode(RunSaveJson.serializer(), it).warnings },
+                    listOf("run", "watch", "service-a#14", "--save", watchArchive.toString()) to
+                        { JsonCodec.decode(RunWatchJson.serializer(), it).results.single().warnings },
+                )
+            for ((command, warningsIn) in commands) {
+                val (rc, out, err) = capture(d, *command.toTypedArray(), "--json")
+                assertEquals(0, rc, "$command: $err")
+                assertTrue("\"warnings\"" in out, out)
+                val warnings = warningsIn(out)
+                assertEquals(if (status == 200) 0 else 1, warnings.size, "$command: $out")
+                warnings.forEach { assertTrue(it in err && "configured job 'e2e'" in it, "$command: $it / $err") }
+            }
+            for (dir in listOf(archive, watchArchive)) {
+                val saved = JsonCodec.decode(SavedRunMetadata.serializer(), dir.resolve("metadata.json").readText()).warnings
+                assertEquals(if (status == 200) 0 else 1, saved.size, "$dir: $saved")
+            }
+        }
+    }
+
+    @Test
+    @Spec("CLI-02", "COMMANDS-07", "COMMANDS-11")
+    fun `scans over all configured jobs list a missing job in their JSON warnings`(@TempDir home: Path) {
+        val mock =
+            givenJenkins {
+                successfulRun()
+                rawEndpoint(e2eJobApi, "nope", status = 404)
+            }
+        val d = deps(home, mock, twoJobs)
+        val scans =
+            listOf<Triple<String, Int, (String) -> List<String>>>(
+                Triple("status", 0) { JsonCodec.decode(StatusSnapshotJson.serializer(), it).warnings },
+                Triple("run list --mine", 0) { JsonCodec.decode(RunListJson.serializer(), it).warnings },
+                Triple("run watch", ExitCode.NOTHING_TO_WATCH.code) { JsonCodec.decode(RunWatchJson.serializer(), it).warnings },
+            )
+        for ((command, exit, warningsIn) in scans) {
+            val (rc, out, err) = capture(d, *command.split(' ').toTypedArray(), "--json")
+            assertEquals(exit, rc, "$command: $err")
+            val warning = warningsIn(out).single()
+            assertTrue("'e2e'" in warning && "404" in warning && warning in err, "$command: $warning")
+        }
+
+        val running =
+            givenJenkins {
+                job(svc) { run(14, result = RunStatus.RUNNING, user = "jdoe") }
+                dynamicEndpoint(runApi) { 200 to parentJson(result = "SUCCESS") }
+                rawEndpoint(e2eJobApi, "nope", status = 404)
+            }
+        val (rcWatch, outWatch, errWatch) = capture(deps(home.resolve("running"), running, twoJobs), "run", "watch", "--json")
+        assertEquals(0, rcWatch, errWatch)
+        val watched = JsonCodec.decode(RunWatchJson.serializer(), outWatch)
+        assertEquals(1, watched.warnings.size, outWatch)
+        assertEquals(1, watched.results.single().warnings.size, outWatch)
+    }
+
+    @Test
+    @Spec("CLI-02", "COMMANDS-04")
+    fun `run view reports omitted stages in JSON even when --quiet hides the stderr warning`(@TempDir home: Path) {
+        val mock =
+            givenJenkins {
+                job(svc) { run(14, result = RunStatus.SUCCESS, timestampMillis = PARENT_STARTED) { disableWfApi() } }
+            }
+        val (rc, out, err) = capture(deps(home, mock), "run", "view", "service-a#14", "--json", "--quiet")
+        assertEquals(0, rc, err)
+        assertFalse("wfapi" in err, err)
+        assertTrue("stage summary omitted" in JsonCodec.decode(RunViewJson.serializer(), out).warnings.single(), out)
     }
 
     @Test

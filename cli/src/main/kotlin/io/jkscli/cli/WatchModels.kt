@@ -46,6 +46,12 @@ internal data class WatchPollOptions(
     val onPassEvents: ((List<WatchCompletionEvent>) -> Unit)? = null,
 )
 
+/** Downstream runs of a completed target, with the reasons (if any) why the list may be incomplete. */
+internal data class DownstreamDiscoveryResult(
+    val runs: List<DiscoveredDownstream>,
+    val warnings: List<String>,
+)
+
 internal sealed interface QueueHandoffResult {
     data class Assigned(
         val buildNumber: Int,

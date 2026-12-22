@@ -30,9 +30,9 @@
 
 ### CLI-02 — Versioned `--json` output (`schema_version: 1`)
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
-- **Rule:** Every structured command supports `--json` on stdout with `"schema_version": 1` and stable snake_case field names (including `"profile"` on run payloads). Errors and warnings always go to stderr, never polluting JSON stdout.
-- **Done when:** All `0.1` commands emit valid decodable JSON with `schema_version: 1` on stdout and route warnings/errors exclusively to stderr.
-- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `spike/jenkins-api.md`
+- **Rule:** Every structured command supports `--json` on stdout with `"schema_version": 1` and stable snake_case field names (including `"profile"` on run payloads). Errors and warnings always go to stderr as text and never interleave with JSON stdout. Warnings that a result may be incomplete are additionally listed, with the same text, in the payload's `warnings` array (empty when nothing is missing): `run list`, `run view`, `run save`, `status`, `run watch` (per result, plus a top-level array for the initial scan), and `run start --watch` (inside `watch_result`).
+- **Done when:** All `0.1` commands emit valid decodable JSON with `schema_version: 1` on stdout and route warning/error text to stderr; a skipped or partly searched job appears in both stderr and the payload's `warnings`.
+- **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `DegradedJenkinsIntegrationTest`, `spike/jenkins-api.md`
 
 ### CLI-03 — Non-interactive by default & global flags
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`

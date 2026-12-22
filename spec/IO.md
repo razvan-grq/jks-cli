@@ -3,7 +3,7 @@
 ### Saved Run Layout (`IO-04`)
 ```text
 <target-dir>/
-  metadata.json               # written LAST (commit marker): schema_version, profile, run_id, params, downstream_run_ids, skipped_artifacts
+  metadata.json               # written LAST (commit marker): schema_version, profile, run_id, params, downstream_run_ids, skipped_artifacts, warnings (why the archive may be incomplete)
   summary.json                # derived stage timings, node-wait breakdown (or null), test counts
   console.txt                 # raw consoleText (byte-for-byte, streamed directly to disk)
   wfapi.json                  # raw wfapi/describe response (present if plugin installed)

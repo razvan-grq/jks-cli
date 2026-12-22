@@ -145,7 +145,8 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
 
         return ctx.openClient(profile).use { client ->
             runBlocking {
-                val snapshot = RunDiscovery.collectAllConfiguredSnapshot(client, profile, onWarning = ctx::warn)
+                val warnings = WarningLog(ctx::warn)
+                val snapshot = RunDiscovery.collectAllConfiguredSnapshot(client, profile, onWarning = warnings::warn)
                 val mineActive =
                     RunDiscovery.filterMine(
                         allRuns = snapshot.runs,
@@ -160,6 +161,7 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                         profile = profile.name,
                         exitCode = ExitCode.NOTHING_TO_WATCH.code,
                         results = emptyList(),
+                        warnings = warnings.messages,
                     )
                 }
 
@@ -180,7 +182,7 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                         saveRoot = saveDir?.let { Path.of(it) },
                         multiRunLayout = true,
                         onPassEvents = dispatcher?.let { d -> d::submitPass },
-                    )
+                    ).copy(warnings = warnings.messages)
                 }
             }
         }

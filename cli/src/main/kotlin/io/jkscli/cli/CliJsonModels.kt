@@ -68,6 +68,7 @@ data class RunListJson(
     val schemaVersion: Int = JSON_SCHEMA_VERSION,
     val profile: String,
     val runs: List<RunSummary>,
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
@@ -94,6 +95,7 @@ data class RunViewJson(
     val downstream: List<DownstreamRunRef> = emptyList(),
     @SerialName("queue_item")
     val queueItem: QueueItem? = null,
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
@@ -112,6 +114,7 @@ data class WatchResultEntryJson(
     @SerialName("save_error")
     val saveError: String? = null,
     val error: String? = null,
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
@@ -122,6 +125,7 @@ data class RunWatchJson(
     @SerialName("exit_code")
     val exitCode: Int,
     val results: List<WatchResultEntryJson>,
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
@@ -186,6 +190,7 @@ data class RunSaveJson(
     val skippedActiveDownstream: List<String> = emptyList(),
     @SerialName("skipped_artifacts")
     val skippedArtifacts: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
@@ -223,4 +228,5 @@ data class StatusSnapshotJson(
     val active: List<StatusRunJson> = emptyList(),
     @SerialName("recent_failures")
     val recentFailures: List<StatusRunJson> = emptyList(),
+    val warnings: List<String> = emptyList(),
 )

@@ -231,23 +231,25 @@ internal class RunPoller(
             )
         if (details.summary.status.isActive) return PollTargetOutcome.Pending
 
+        val warnings = WarningLog(onErr)
         val downstream =
             RunDiscovery.discoverDownstream(
                 client = client,
                 profile = profile,
                 parent =
                     DownstreamParent(target.jenkinsJobPath, target.child, buildNumber, details.summary.timestampMillis),
-                onWarning = onErr,
+                onWarning = warnings::warn,
             )
-        val saveOutcome = saveCompletedRunIfRequested(target, buildNumber, details.summary.runId, options, downstream)
-        return buildCompletedOutcome(target, buildNumber, details.summary, downstream, saveOutcome)
+        val discovery = DownstreamDiscoveryResult(downstream, warnings.messages)
+        val saveOutcome = saveCompletedRunIfRequested(target, buildNumber, details.summary.runId, options, discovery)
+        return buildCompletedOutcome(target, buildNumber, details.summary, discovery, saveOutcome)
     }
 
     private fun buildCompletedOutcome(
         target: WatchedTarget,
         buildNumber: Int,
         summary: io.jkscli.core.model.RunSummary,
-        downstream: List<DiscoveredDownstream>,
+        discovery: DownstreamDiscoveryResult,
         saveOutcome: SaveRunOutcome,
     ): PollTargetOutcome.Finished {
         val savedPath = (saveOutcome as? SaveRunOutcome.Saved)?.directory
@@ -282,9 +284,10 @@ internal class RunPoller(
                     status = summary.status,
                     exitCode = entryExit.code,
                     durationMillis = summary.durationMillis,
-                    downstream = downstream.map(DiscoveredDownstream::ref),
+                    downstream = discovery.runs.map(DiscoveredDownstream::ref),
                     savedTo = savedPath,
                     saveError = saveError,
+                    warnings = discovery.warnings,
                 ),
             notificationEvent = notificationEvent,
         )
@@ -295,11 +298,11 @@ internal class RunPoller(
         buildNumber: Int,
         runId: String,
         options: WatchPollOptions,
-        downstream: List<DiscoveredDownstream>,
+        discovery: DownstreamDiscoveryResult,
     ): SaveRunOutcome {
         val saveRoot = options.saveRoot ?: return SaveRunOutcome.NotRequested
         return try {
-            SaveRunOutcome.Saved(archiveCompletedRun(target, buildNumber, saveRoot, options.multiRunLayout, downstream))
+            SaveRunOutcome.Saved(archiveCompletedRun(target, buildNumber, saveRoot, options.multiRunLayout, discovery))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -315,7 +318,7 @@ internal class RunPoller(
         buildNumber: Int,
         saveRoot: Path,
         multiRunLayout: Boolean,
-        downstream: List<DiscoveredDownstream>,
+        discovery: DownstreamDiscoveryResult,
     ): String {
         val destDir =
             if (multiRunLayout) {
@@ -334,7 +337,8 @@ internal class RunPoller(
                         jobDisplayName = target.jobDisplayName,
                     ),
                 targetDir = destDir,
-                downstreamTargets = downstream.map(DiscoveredDownstream::archiveTarget),
+                downstreamTargets = discovery.runs.map(DiscoveredDownstream::archiveTarget),
+                warnings = discovery.warnings,
             )
         ArchiveOutcomeReporter.emitArchiveWarnings(result, onErr)
         return result.directory.toString()

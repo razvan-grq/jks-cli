@@ -43,16 +43,17 @@ class RunListCommand : JksSubcommand(name = "list") {
         // current branch are included identically to `run watch`.
         val resolvedJob = ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = gitContext)
 
+        val warnings = WarningLog(ctx::warn)
         val runs =
             ctx.openClient(profile).use { client ->
                 runBlocking {
-                    val fetched = fetchRuns(ctx, client, profile, resolvedJob, gitContext)
+                    val fetched = fetchRuns(warnings, client, profile, resolvedJob, gitContext)
                     val filtered = expectedStatus?.let { s -> fetched.filter { it.status == s } } ?: fetched
                     RunDiscovery.sortNewestFirst(filtered).take(limit)
                 }
             }
 
-        renderRuns(ctx, profile, runs)
+        renderRuns(ctx, profile, runs, warnings.messages)
     }
 
     private fun validateFlags() {
@@ -61,7 +62,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 
     private suspend fun fetchRuns(
-        ctx: CliContext,
+        warnings: WarningLog,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
@@ -69,8 +70,8 @@ class RunListCommand : JksSubcommand(name = "list") {
     ): List<RunSummary> =
         when {
             allFlag -> fetchAllBranchRuns(client, profile, resolvedJob)
-            mineFlag || resolvedJob == null -> fetchMineRuns(ctx, client, profile, resolvedJob, gitContext)
-            else -> fetchDefaultTargetRuns(ctx, client, profile, resolvedJob, gitContext)
+            mineFlag || resolvedJob == null -> fetchMineRuns(warnings, client, profile, resolvedJob, gitContext)
+            else -> fetchDefaultTargetRuns(warnings, client, profile, resolvedJob, gitContext)
         }
 
     private suspend fun fetchAllBranchRuns(
@@ -97,7 +98,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 
     private suspend fun fetchMineRuns(
-        ctx: CliContext,
+        warnings: WarningLog,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
@@ -108,7 +109,7 @@ class RunListCommand : JksSubcommand(name = "list") {
                 client = client,
                 profile = profile,
                 buildsPerJob = limit,
-                onWarning = ctx::warn,
+                onWarning = warnings::warn,
             )
         val inferredBranch = branchFlag ?: gitContext?.localBranch
         return RunDiscovery.filterMine(
@@ -121,7 +122,7 @@ class RunListCommand : JksSubcommand(name = "list") {
     }
 
     private suspend fun fetchDefaultTargetRuns(
-        ctx: CliContext,
+        warnings: WarningLog,
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget,
@@ -153,7 +154,7 @@ class RunListCommand : JksSubcommand(name = "list") {
                 buildsPerJob = limit,
                 includeQueue = false,
                 excludeJobPaths = excludedPaths,
-                onWarning = ctx::warn,
+                onWarning = warnings::warn,
                 // COMMANDS-07: this scan only decorates the target job's runs with downstream refs.
                 jobErrorPolicy = JobErrorPolicy.WARN_AND_SKIP,
             )
@@ -170,10 +171,13 @@ class RunListCommand : JksSubcommand(name = "list") {
         ctx: CliContext,
         profile: ResolvedProfileConfig,
         runs: List<RunSummary>,
+        warnings: List<String>,
     ) {
         when {
-            ctx.global.json ->
-                echoMachine(JsonCodec.encode(RunListJson.serializer(), RunListJson(profile = profile.name, runs = runs)))
+            ctx.global.json -> {
+                val payload = RunListJson(profile = profile.name, runs = runs, warnings = warnings)
+                echoMachine(JsonCodec.encode(RunListJson.serializer(), payload))
+            }
 
             ctx.global.quiet -> runs.forEach { echoMachine(it.runId) }
 

@@ -133,15 +133,16 @@ class StatusCommand : JksSubcommand(name = "status") {
     ): StatusSnapshotJson {
         val nowMillis = ctx.deps.nowMillis()
         val scanDepth = maxOf(limit, DEFAULT_SCAN_BUILDS)
+        val warnings = WarningLog(ctx::warn)
         val collected =
             RunDiscovery.collectAllConfiguredSnapshot(
                 client = client,
                 profile = profile,
                 buildsPerJob = scanDepth,
                 includeQueue = true,
-                onWarning = ctx::warn,
+                onWarning = warnings::warn,
             )
-        return buildSnapshotJson(client, profile, collected.runs, nowMillis)
+        return buildSnapshotJson(client, profile, collected.runs, nowMillis).copy(warnings = warnings.messages)
     }
 
     private suspend fun buildSnapshotJson(
