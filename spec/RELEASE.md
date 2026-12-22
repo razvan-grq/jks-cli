@@ -1,7 +1,7 @@
 # Domain: `RELEASE` — Native Binaries, Test DSL, CI & Cross-Platform Support
 
 ### Installation & macOS Gatekeeper Note
-Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signing/notarization is configured, macOS users downloading a release tarball may need to clear Gatekeeper quarantine once: `xattr -d com.apple.quarantine ./jks`.
+Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signing/notarization is configured, macOS users downloading a release tarball may need to clear Gatekeeper quarantine once: `xattr -d com.apple.quarantine ./jnks`.
 
 ---
 
@@ -21,16 +21,16 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Axes:** `ops` | `0.1` | `must` | `verified-live`
 - **Rule:** Before cutting any `v*` release tag:
   - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
-  - Inject release version dynamically via `-PjksVersion=...` into generated `jks-version.properties` read by `jks --version` (verified in `release.yml` against the tag).
-  - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjksEdition=readonly`, omitting `run start` and `api` at compile time via `ReadOnlyMain.kt`, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjksEdition=all`). Both editions ship `SKILL.md` and `jks-logo.png` in the archive and publish combined SHA-256 `checksums.txt`. *(Note: `JenkinsClient` still holds a `JenkinsTriggerService` delegate unused by `ReadOnlyMainKt`; splitting a `ReadOnlyJenkinsClient` is tracked post-`0.6`.)*
-- **Done when:** All workflow actions are SHA-pinned, `jks --version` reads `jks-version.properties`, read-only builds omit `run start`/`api` at compile time, and `release.yml` verifies tag version + publishes `checksums.txt`.
-- **Verified by:** `JksCommandTest`, `.github/workflows/release.yml`
+  - Inject release version dynamically via `-PjnksVersion=...` into generated `jnks-version.properties` read by `jnks --version` (verified in `release.yml` against the tag).
+  - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjnksEdition=readonly`, omitting `run start` and `api` at compile time via `ReadOnlyMain.kt`, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjnksEdition=all`). Both editions ship `SKILL.md` and `jnks-logo.png` in the archive and publish combined SHA-256 `checksums.txt`. *(Note: `JenkinsClient` still holds a `JenkinsTriggerService` delegate unused by `ReadOnlyMainKt`; splitting a `ReadOnlyJenkinsClient` is tracked post-`0.6`.)*
+- **Done when:** All workflow actions are SHA-pinned, `jnks --version` reads `jnks-version.properties`, read-only builds omit `run start`/`api` at compile time, and `release.yml` verifies tag version + publishes `checksums.txt`.
+- **Verified by:** `JnksCommandTest`, `.github/workflows/release.yml`
 
 ### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix
 - **Axes:** `compat` | `0.3` | `must` | `verified-test`
-- **Rule:** Ship standalone Windows x64 (`jks.exe` + `scripts/install.ps1`), `linux-arm64`, and `macos-x86_64` native binaries alongside `linux-amd64` and `macos-arm64` with SLSA build provenance attestations (`actions/attest-build-provenance`), add `jks completion powershell`, and enforce Windows owner-only NTFS ACL checks on `credentials.yaml` via JDK `AclFileAttributeView` matching `AUTH-01` POSIX `0600` semantics.
-- **Done when:** Windows CI builds and verifies `jks.exe` (`.github/scripts/verify-native.ps1`), `jks completion powershell` outputs a valid `Register-ArgumentCompleter` script, and overly permissive Windows ACLs (`Everyone`, `BUILTIN\Users`, other users) exit `11`.
-- **Verified by:** `WindowsAclSecurityTest`, `JksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.ps1`, `.github/workflows/release.yml`
+- **Rule:** Ship standalone Windows x64 (`jnks.exe` + `scripts/install.ps1`), `linux-arm64`, and `macos-x86_64` native binaries alongside `linux-amd64` and `macos-arm64` with SLSA build provenance attestations (`actions/attest-build-provenance`), add `jnks completion powershell`, and enforce Windows owner-only NTFS ACL checks on `credentials.yaml` via JDK `AclFileAttributeView` matching `AUTH-01` POSIX `0600` semantics.
+- **Done when:** Windows CI builds and verifies `jnks.exe` (`.github/scripts/verify-native.ps1`), `jnks completion powershell` outputs a valid `Register-ArgumentCompleter` script, and overly permissive Windows ACLs (`Everyone`, `BUILTIN\Users`, other users) exit `11`.
+- **Verified by:** `WindowsAclSecurityTest`, `JnksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.ps1`, `.github/workflows/release.yml`
 
 ### RELEASE-05 — Desktop delivery on native release targets
 - **Axes:** `ops` | `0.6` | `must` | `verified-test`

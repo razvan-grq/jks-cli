@@ -4,8 +4,8 @@ plugins {
     `jacoco-report-aggregation`
 }
 
-group = "io.jkscli"
-version = providers.gradleProperty("jksVersion").get()
+group = "io.jnkscli"
+version = providers.gradleProperty("jnksVersion").get()
 
 dependencies {
     testReportAggregation(projects.core.model)

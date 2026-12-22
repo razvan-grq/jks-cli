@@ -14,8 +14,8 @@ Spins up a non-root Jenkins LTS instance bound strictly to `127.0.0.1:18080` und
 docker compose -f spike/jenkins/docker-compose.yml up -d --build --wait
 
 # Read the generated API tokens for `jdoe` (admin) or `jdoe-ro` (read-only)
-docker exec jks-dev-jenkins cat /tmp/jdoe.token
-docker exec jks-dev-jenkins cat /tmp/jdoe-ro.token
+docker exec jnks-dev-jenkins cat /tmp/jdoe.token
+docker exec jnks-dev-jenkins cat /tmp/jdoe-ro.token
 
 # Stop and remove ephemeral state
 docker compose -f spike/jenkins/docker-compose.yml down -v

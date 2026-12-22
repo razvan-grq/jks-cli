@@ -3,7 +3,7 @@
 All specs in this domain target **`0.2.0`** (Milestone 2: Trigger, Aliases, Guards & MR/PR).
 
 ### Alias & Parameter Resolution Precedence (`TRIGGER-02`)
-When running `jks run start -a smoke -p e2e=false -p EXTRA=1`:
+When running `jnks run start -a smoke -p e2e=false -p EXTRA=1`:
 1. Expand `-a/--alias` bundles in order (job aliases > profile aliases > `config.yaml` aliases; `<name>.aliases.yaml` > inline `profiles/<name>.yaml`; later `-a` > earlier `-a`).
 2. Apply explicit `-p/--param key=value` overrides.
 3. Resolve all keys through the target job's `param_aliases` (unmapped keys stay as-is).
@@ -14,13 +14,13 @@ When running `jks run start -a smoke -p e2e=false -p EXTRA=1`:
 
 ### TRIGGER-01 — `job list` and `job params`
 - **Axes:** `contract` | `0.2` | `must` | `verified-live`
-- **Rule:** `jks job list` lists configured jobs (alias, Jenkins path, `repo_match`, `triggerable`). `jks job params [target] [-j J] [-b B] [--upstream]` fetches live `parameterDefinitions` (name, type, choices, default, description, configured `param_aliases`) and reports clearly when an unbuilt branch has no registered `parameterDefinitions` yet.
+- **Rule:** `jnks job list` lists configured jobs (alias, Jenkins path, `repo_match`, `triggerable`). `jnks job params [target] [-j J] [-b B] [--upstream]` fetches live `parameterDefinitions` (name, type, choices, default, description, configured `param_aliases`) and reports clearly when an unbuilt branch has no registered `parameterDefinitions` yet.
 - **Done when:** Output matches Jenkins `parameterDefinitions` across string, boolean, choice, text, and password types; unbuilt branches print a clear message instead of crashing.
 - **Verified by:** `TriggerAndAliasIntegrationTest`, `TriggerAndChangeRequestTest`
 
 ### TRIGGER-02 — `alias list` / `alias show` & deterministic expansion
 - **Axes:** `contract` | `0.2` | `must` | `verified-live`
-- **Rule:** `jks alias list [-j job]` lists available `param_aliases` and `aliases` bundles across `config.yaml`, `profiles/<name>.yaml`, and `profiles/<name>.aliases.yaml`. `jks alias show <name> [-j job]` prints the exact expanded key-value map. Expansion is identical in `alias show`, `run start --dry-run`, and real `run start`.
+- **Rule:** `jnks alias list [-j job]` lists available `param_aliases` and `aliases` bundles across `config.yaml`, `profiles/<name>.yaml`, and `profiles/<name>.aliases.yaml`. `jnks alias show <name> [-j job]` prints the exact expanded key-value map. Expansion is identical in `alias show`, `run start --dry-run`, and real `run start`.
 - **Done when:** Precedence rules hold across all 3 config layers and unknown alias names exit `10`.
 - **Verified by:** `TriggerEngineTest`, `TriggerAndAliasIntegrationTest`
 
@@ -37,13 +37,13 @@ When running `jks run start -a smoke -p e2e=false -p EXTRA=1`:
 ### TRIGGER-04 — Default MR/PR job targeting (`--branch-job` opt-out)
 - **Axes:** `contract` | `0.2` | `must` | `verified-test`
 - **Rule:** When a branch has an active same-repo change-request / MR / PR job (requiring explicit `SCMHeadOrigin$Default` — fork PRs and PRs with missing/unknown `origin` fail closed and are never auto-targeted), `run start` targets that job by default unless `--branch-job` is passed. Note: whether live GitHub/GitLab Branch Source servers export `sourceBranch`/`originName`/`target`/`origin` over Jenkins JSON is still `[unknown]` until verified against a real GitHub/GitLab Branch Source instance; when absent, MR/PR jobs fall back to source-unknown (`TRIGGER-06`).
-- **Done when:** On a branch with an open same-repo MR/PR, `jks run start` targets the MR/PR job, `--branch-job` targets the branch job, and fork/missing-origin PRs are never auto-targeted.
+- **Done when:** On a branch with an open same-repo MR/PR, `jnks run start` targets the MR/PR job, `--branch-job` targets the branch job, and fork/missing-origin PRs are never auto-targeted.
 - **Verified by:** `TriggerAndChangeRequestTest`, `TriggerAndAliasIntegrationTest`
 
 ### TRIGGER-05 — Queue-to-build handoff (`--queue-timeout`, `--watch`, `--save`)
 - **Axes:** `contract` | `0.2` | `must` | `verified-live`
 - **Rule:** Jenkins accepts build triggers with `201 Created` (new queue item) or `303 See Other` (identical trigger deduplicated to an existing queue item on live Jenkins `2.580.3`), both carrying a bound-origin anchored `/queue/item/<id>/` `Location` header under the profile's context path (never followed as a redirect; other 3xx statuses fail with exit `15`).
-  - If Jenkins returns `201`/`303` with a missing, off-origin, or malformed `Location` header, `jks` **never** requests that `Location`, exits `15`, warns on `stderr` that Jenkins accepted the build trigger, and in `--json` mode prints a `RunStartJson` object with `queue_id` (extracted best-effort only when the URI path matches `…/queue/item/<id>/` with no query/fragment/`..`, else `null`) plus `error`.
+  - If Jenkins returns `201`/`303` with a missing, off-origin, or malformed `Location` header, `jnks` **never** requests that `Location`, exits `15`, warns on `stderr` that Jenkins accepted the build trigger, and in `--json` mode prints a `RunStartJson` object with `queue_id` (extracted best-effort only when the URI path matches `…/queue/item/<id>/` with no query/fragment/`..`, else `null`) plus `error`.
   - Immediately after trigger acceptance (and **before** any queue-handoff or watch wait), `run start` emits `Triggered <run_id> (queue_id=<id>)` to `stderr` in every output mode so `SIGINT`/`SIGTERM`/tool timeouts never lose `#q<id>`.
   - After trigger acceptance, `run start` polls `/queue/item/<id>/api/json` up to `--queue-timeout` (default `30s`; `0s` returns `#q<id>` immediately):
     - Prints canonical `<job>[:<child>]#<n>` if assigned a build number.
@@ -73,4 +73,4 @@ When running `jks run start -a smoke -p e2e=false -p EXTRA=1`:
 - **Axes:** `contract` | `0.2` | `must` | `verified-test`
 - **Rule:** An AI agent starts a Jenkins build only when the user explicitly asked for it. Documented prominently in `SKILL.md` (`CLI-05`) and backed mechanically by `require_tty_for_protected: true` (`TRIGGER-06`) and the read-only default release edition (`RELEASE-03`).
 - **Done when:** Documented in companion `SKILL.md` and enforced via `TRIGGER-06` TTY guardrail.
-- **Verified by:** `SKILL.md`, `TriggerSafetyEdgeCaseTest`, `JksCommandTest`
+- **Verified by:** `SKILL.md`, `TriggerSafetyEdgeCaseTest`, `JnksCommandTest`

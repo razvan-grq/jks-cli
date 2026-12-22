@@ -1,6 +1,6 @@
 plugins {
-    id("jks.library")
-    id("jks.serialization")
+    id("jnks.library")
+    id("jnks.serialization")
     `java-test-fixtures`
 }
 

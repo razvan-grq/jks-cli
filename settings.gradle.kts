@@ -30,7 +30,7 @@ dependencyResolutionManagement {
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-rootProject.name = "jkscli"
+rootProject.name = "jnkscli"
 
 include(
     ":core:model",

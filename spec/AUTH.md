@@ -3,7 +3,7 @@
 All token storage goes through a narrow `CredentialStore` interface so future backends plug in without changing CLI or HTTP code.
 
 ```yaml
-# ~/.config/jks/credentials.yaml (mode 0600, origin-bound secrets only)
+# ~/.config/jnks/credentials.yaml (mode 0600, origin-bound secrets only)
 # For headless machines without an interactive TTY, write this file directly with chmod 0600.
 profiles:
   work:
@@ -11,13 +11,13 @@ profiles:
     token: "11a2b3c4d5e6..."
 ```
 
-> **Honest agent-isolation boundary:** Storing tokens in `~/.config/jks/credentials.yaml` (`0600`) keeps them out of repos, config/alias YAML, shell history, logs, and default agent context. A `jks` process running inside a workspace sandbox that blocks `~/.config/jks/` cannot read `credentials.yaml` either; isolation holds when an agent's file-reading tools stay workspace-sandboxed while `jks` runs with user-approved access outside that sandbox. Against an **unsandboxed** shell running as the same OS user, protection relies on Jenkins permissions, origin binding, explicit user consent (`TRIGGER-08`), and future OS Keychain / Touch-ID helpers (`AUTH-08`).
+> **Honest agent-isolation boundary:** Storing tokens in `~/.config/jnks/credentials.yaml` (`0600`) keeps them out of repos, config/alias YAML, shell history, logs, and default agent context. A `jnks` process running inside a workspace sandbox that blocks `~/.config/jnks/` cannot read `credentials.yaml` either; isolation holds when an agent's file-reading tools stay workspace-sandboxed while `jnks` runs with user-approved access outside that sandbox. Against an **unsandboxed** shell running as the same OS user, protection relies on Jenkins permissions, origin binding, explicit user consent (`TRIGGER-08`), and future OS Keychain / Touch-ID helpers (`AUTH-08`).
 
 ---
 
 ### AUTH-01 — Origin-bound `0600` credentials file outside git repos
 - **Axes:** `invariant` | `0.1` | `must` | `verified-live`
-- **Rule:** API tokens live only in `~/.config/jks/credentials.yaml` (overridable via `JKS_CREDENTIALS`) or a future `CredentialStore` backend — never in `config.yaml`, `profiles/*.yaml`, `*.aliases.yaml`, CLI args, env vars, logs, JSON, or `toString()`. Each entry records the exact canonical `origin` (`scheme://host[:port]`); origin mismatch against the profile URL fails with exit `11`. On POSIX, permissions looser than `0600` are refused. Any credentials path inside a directory containing `.git` below `$HOME` is refused on load; `auth login` also refuses git-tracked paths. Headless machines may write `credentials.yaml` (`0600`) directly.
+- **Rule:** API tokens live only in `~/.config/jnks/credentials.yaml` (overridable via `JNKS_CREDENTIALS`) or a future `CredentialStore` backend — never in `config.yaml`, `profiles/*.yaml`, `*.aliases.yaml`, CLI args, env vars, logs, JSON, or `toString()`. Each entry records the exact canonical `origin` (`scheme://host[:port]`); origin mismatch against the profile URL fails with exit `11`. On POSIX, permissions looser than `0600` are refused. Any credentials path inside a directory containing `.git` below `$HOME` is refused on load; `auth login` also refuses git-tracked paths. Headless machines may write `credentials.yaml` (`0600`) directly.
 - **Done when:** Loading `0644` credentials, repo-local credentials, or origin-mismatched credentials exits `11`; `Credential.toString()` redacts the token.
 - **Verified by:** `FileCredentialStoreTest`, `OriginAndSluggerTest`, `.github/scripts/verify-native.sh`
 
@@ -41,13 +41,13 @@ profiles:
 
 ### AUTH-05 — Interactive `auth login` with verified-before-write semantics
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
-- **Rule:** `jks auth login [-P <name>]` guards credential path safety first, prints `<url>/me/security/` (never `/me/configure`, which returns `404` on Jenkins `2.580.3` LTS), reads the hidden API token via JDK `System.console().readPassword()` (avoiding Mordant PTY echo under native-image), and verifies `/whoAmI/api/json` **before** persisting `profiles/<name>.yaml`, `config.yaml`, or `credentials.yaml`. A rejected token leaves zero files behind.
+- **Rule:** `jnks auth login [-P <name>]` guards credential path safety first, prints `<url>/me/security/` (never `/me/configure`, which returns `404` on Jenkins `2.580.3` LTS), reads the hidden API token via JDK `System.console().readPassword()` (avoiding Mordant PTY echo under native-image), and verifies `/whoAmI/api/json` **before** persisting `profiles/<name>.yaml`, `config.yaml`, or `credentials.yaml`. A rejected token leaves zero files behind.
 - **Done when:** Real PTY login hides the secret (`secret_echoed=False`), writes `0600` credentials, and succeeds on `auth status`; wrong token exits `11` and creates no profile/config/credentials files.
 - **Verified by:** `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`, `.github/scripts/verify-native.sh`
 
 ### AUTH-06 — `auth status` and `auth logout`
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
-- **Rule:** `jks auth status [-P <name>]` performs a read-only `GET /whoAmI/api/json` check and reports profile, URL, configured user, and resolved Jenkins user. `jks auth logout [-P <name>]` removes the stored token; explicit `-P <name>` removes orphaned tokens even if `profiles/<name>.yaml` was already deleted.
+- **Rule:** `jnks auth status [-P <name>]` performs a read-only `GET /whoAmI/api/json` check and reports profile, URL, configured user, and resolved Jenkins user. `jnks auth logout [-P <name>]` removes the stored token; explicit `-P <name>` removes orphaned tokens even if `profiles/<name>.yaml` was already deleted.
 - **Done when:** `auth status` returns `0` when valid and `11` after `auth logout`; `auth logout -P deleted` cleans up orphaned entries cleanly.
 - **Verified by:** `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.sh`, `spike/jenkins-api.md`
 

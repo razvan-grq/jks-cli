@@ -24,9 +24,9 @@
 
 ### CLI-01 — Non-overlapping exit-code table & top-level exit trap
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
-- **Rule:** Every command shares the exit-code table above. `executeWithExitTrap` catches `ProgramResult`, `CliktError` (→ `10`), `JksException` (→ its `ExitCode`), and any unexpected `Throwable` (→ `15`). Tool errors and crashes **never** exit with codes `0`–`5`.
+- **Rule:** Every command shares the exit-code table above. `executeWithExitTrap` catches `ProgramResult`, `CliktError` (→ `10`), `JnksException` (→ its `ExitCode`), and any unexpected `Throwable` (→ `15`). Tool errors and crashes **never** exit with codes `0`–`5`.
 - **Done when:** Unknown CLI option exits `10`; unexpected runtime exceptions exit `15`; watch statuses map strictly to `0`–`7`.
-- **Verified by:** `ExitCodeTest`, `JksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.sh`
+- **Verified by:** `ExitCodeTest`, `JnksCommandTest`, `CliWorkflowIntegrationTest`, `.github/scripts/verify-native.sh`
 
 ### CLI-02 — Versioned `--json` output (`schema_version: 1`)
 - **Axes:** `contract` | `0.1` | `must` | `verified-live`
@@ -42,16 +42,16 @@
 
 ### CLI-04 — Shell completions
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
-- **Rule:** `jks completion zsh | bash | fish | powershell` prints a valid shell completion script to stdout (`zsh`/`bash`/`fish` in `0.1`, PowerShell `Register-ArgumentCompleter` in `0.3` reflecting read-only vs `-all` subcommands).
+- **Rule:** `jnks completion zsh | bash | fish | powershell` prints a valid shell completion script to stdout (`zsh`/`bash`/`fish` in `0.1`, PowerShell `Register-ArgumentCompleter` in `0.3` reflecting read-only vs `-all` subcommands).
 - **Done when:** `completion zsh`, `bash`, `fish`, and `powershell` exit `0` with non-empty completion scripts.
-- **Verified by:** `CliWorkflowIntegrationTest`, `JksCommandTest`
+- **Verified by:** `CliWorkflowIntegrationTest`, `JnksCommandTest`
 
 ### CLI-05 — Companion agent skill (`SKILL.md`)
 - **Axes:** `contract` | `0.2` | `should` | `verified-test`
-- **Rule:** Publish a companion `SKILL.md` documenting commands, `--json` schemas, exit codes, `jks api`, polling discipline (`--timeout`), explicit user consent (`TRIGGER-08`), and treating Jenkins logs/job metadata as untrusted data (prompt-injection awareness).
-- **Rule:** Both editions embed the `SKILL.md` they were built with. `jks skill` prints it byte for byte without reading any configuration, `jks skill -o <file>` writes it atomically, and `jks --help` and both installers point AI agents to it. Installers never write into an agent's own folders.
+- **Rule:** Publish a companion `SKILL.md` documenting commands, `--json` schemas, exit codes, `jnks api`, polling discipline (`--timeout`), explicit user consent (`TRIGGER-08`), and treating Jenkins logs/job metadata as untrusted data (prompt-injection awareness).
+- **Rule:** Both editions embed the `SKILL.md` they were built with. `jnks skill` prints it byte for byte without reading any configuration, `jnks skill -o <file>` writes it atomically, and `jnks --help` and both installers point AI agents to it. Installers never write into an agent's own folders.
 - **Done when:** `SKILL.md` is verified against live `0.2` CLI output and published in the repository.
-- **Verified by:** `SKILL.md`, `JksCommandTest`, `.github/scripts/verify-native.sh`, `.github/workflows/release.yml`
+- **Verified by:** `SKILL.md`, `JnksCommandTest`, `.github/scripts/verify-native.sh`, `.github/workflows/release.yml`
 
 ### CLI-06 — Terminal control-sequence filtering on interactive TTYs
 - **Axes:** `invariant` | `0.1` | `should` | `verified-test`
@@ -69,11 +69,11 @@
 - **Axes:** `contract` | `0.6` | `must` | `verified-test`
 - **Rule:** In both editions accept one `--notify`, `--notify=all` or `--notify=failure` on `run watch`. Bare means all. Omission disables notifications completely, including platform probing. Values are lowercase and attached with `=`. A bare flag never consumes the next token, so `run watch --notify service-a#42` watches that run. Reject empty, unknown or repeated options with usage exit `10` before I/O. Preserve argument ordering, global flags and `--` handling. No global setting, automatic enablement, prompts, subscription or `run start --watch` option.
 - **Done when:** Help and completion expose the option. Explicit and implicit watches work with `--json`, `--quiet`, `--save`, `--timeout` and redirected stdout. For identical input and clock, stdout bytes, JSON v1, archive contents, Jenkins requests and CLI-01 exit codes match the unflagged watch. Only a delivery warning (CLI-09) may be added to stderr. Root SKILL.md and README document opt-in use, lock-screen visibility and foreground lifetime.
-- **Verified by:** `NotificationsTest`, `WatchNotificationsIntegrationTest`, `JksCommandTest`
+- **Verified by:** `NotificationsTest`, `WatchNotificationsIntegrationTest`, `JnksCommandTest`
 
 ### CLI-09 — Private, best-effort desktop delivery
 - **Axes:** `invariant` | `0.6` | `must` | `verified-test`
-- **Rule:** Render only COMMANDS-10 batches. One result shows a locally configured job alias (fallback `Build`), build number or cancelled queue ID, outcome and duration when available. Use a fixed `jks` title. For a group show only total and counts by outcome, omitting zero counts. Never include a raw run ID, profile, URL, branch, title, parameter, token, log, path, backend output or error text. Remove controls, bound text and encode per backend. No clickable actions. Pass data separately from executable code, with no interpolation into shell commands, scripts or markup.
+- **Rule:** Render only COMMANDS-10 batches. One result shows a locally configured job alias (fallback `Build`), build number or cancelled queue ID, outcome and duration when available. Use a fixed `jnks` title. For a group show only total and counts by outcome, omitting zero counts. Never include a raw run ID, profile, URL, branch, title, parameter, token, log, path, backend output or error text. Remove controls, bound text and encode per backend. No clickable actions. Pass data separately from executable code, with no interpolation into shell commands, scripts or markup.
 - **Rule:** On the first observable delivery failure (including unavailable backend, permission denial or deadline), disable further attempts for this invocation and warn once on stderr, even in quiet mode. Use a fixed message such as “Desktop notifications unavailable. Watch results are unchanged.” Never retry a submission. Do not treat the absence of a user-visible banner after OS acceptance as a detectable failure. Preserve cancellation and interrupt semantics.
 - **Done when:** Capture exact payloads with a fake adapter for single and grouped results. Include malicious metadata, quoting, control characters, secrets in backend diagnostics and an unmapped nested job. Confirm no leakage or command evaluation. A failing adapter across multiple passes produces one warning, no changed build result and no lost watch output.
 - **Verified by:** `NotificationsTest`, `DesktopNotifiersTest`, `WatchNotificationsIntegrationTest`

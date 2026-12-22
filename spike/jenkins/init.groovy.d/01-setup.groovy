@@ -39,8 +39,8 @@ def writeToken = { userObj, tokenName, outPath ->
     userObj.save()
     new File(outPath).text = tokenResult.plainValue
 }
-writeToken(adminUser, "jks-spike", "/tmp/jdoe.token")
-writeToken(readOnlyUser, "jks-spike-ro", "/tmp/jdoe-ro.token")
+writeToken(adminUser, "jnks-spike", "/tmp/jdoe.token")
+writeToken(readOnlyUser, "jnks-spike-ro", "/tmp/jdoe-ro.token")
 
 // Create Folder: Platform
 def folder = instance.createProject(Folder.class, "Platform")
@@ -139,4 +139,4 @@ mb.save()
 mb.scheduleBuild2(0)
 
 instance.save()
-println("JKS SPIKE INIT COMPLETE")
+println("JNKS SPIKE INIT COMPLETE")

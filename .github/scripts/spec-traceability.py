@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Portable specification traceability generator & strict verifier for jkscli.
+Portable specification traceability generator & strict verifier for jnkscli.
 
 Scans:
   - `spec/*.md` for spec cards (`### <ID> — <Title>`, `- **Axes:** ...`, `- **Verified by:** ...`)

@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Installs the standalone `jks.exe` binary on Windows without administrator rights.
+    Installs the standalone `jnks.exe` binary on Windows without administrator rights.
 .DESCRIPTION
     Downloads the requested GitHub Release zip and `checksums.txt`, verifies SHA-256,
-    installs `jks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jks`, and adds it
+    installs `jnks.exe` and `SKILL.md` into `%LOCALAPPDATA%\Programs\jnks`, and adds it
     to the current user's PATH.
 .EXAMPLE
     .\install.ps1                  # Installs latest read-only default release
@@ -11,14 +11,14 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = $(if ($env:JKS_VERSION) { $env:JKS_VERSION } else { "latest" }),
+    [string]$Version = $(if ($env:JNKS_VERSION) { $env:JNKS_VERSION } else { "latest" }),
     [switch]$All,
-    [string]$Repo = $(if ($env:JKS_REPO) { $env:JKS_REPO } else { "razvan-grq/jks-cli" }),
-    [string]$InstallDir = $(if ($env:JKS_INSTALL_DIR) { $env:JKS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\jks" })
+    [string]$Repo = $(if ($env:JNKS_REPO) { $env:JNKS_REPO } else { "razvan-grq/jnks-cli" }),
+    [string]$InstallDir = $(if ($env:JNKS_INSTALL_DIR) { $env:JNKS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\jnks" })
 )
 
 $ErrorActionPreference = "Stop"
-if (-not $All -and $env:JKS_EDITION -eq "all") {
+if (-not $All -and $env:JNKS_EDITION -eq "all") {
     $All = $true
 }
 
@@ -32,7 +32,7 @@ function Resolve-LatestReleaseTag {
         $req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repository/releases/latest")
         $req.Method = "HEAD"
         $req.AllowAutoRedirect = $false
-        $req.UserAgent = "jks-installer"
+        $req.UserAgent = "jnks-installer"
         $resp = $null
         $location = $null
         try {
@@ -53,7 +53,7 @@ function Resolve-LatestReleaseTag {
     } catch {
         # Fall back to GitHub REST API below if redirect probe is unavailable.
     }
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers @{ "User-Agent" = "jks-installer" }
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers @{ "User-Agent" = "jnks-installer" }
     return $release.tag_name
 }
 
@@ -72,9 +72,14 @@ if ($Version -eq "latest") {
     }
 }
 
-$archiveName = "jks-$tag-windows-x86_64.zip"
+# Releases before 0.7.0 were published as `jks` and need the installer from their own tag.
+if ($tag -match '^v0\.[0-6]\.') {
+    throw "$tag was released under the former name jks. Install it with https://raw.githubusercontent.com/$Repo/$tag/scripts/install.ps1"
+}
+
+$archiveName = "jnks-$tag-windows-x86_64.zip"
 $baseUrl = "https://github.com/$Repo/releases/download/$tag"
-$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jks-install-" + [System.Guid]::NewGuid().ToString("N"))
+$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jnks-install-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
 try {
@@ -82,7 +87,7 @@ try {
     $checksumsPath = Join-Path $tmpDir "checksums.txt"
 
     Write-Host "Downloading $archiveName ($tag)..."
-    $headers = @{ "User-Agent" = "jks-installer" }
+    $headers = @{ "User-Agent" = "jnks-installer" }
     Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -Headers $headers -UseBasicParsing
     Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath -Headers $headers -UseBasicParsing
 
@@ -99,15 +104,15 @@ try {
     Write-Host "SHA-256 verified ($actualHash)."
 
     Expand-Archive -LiteralPath $zipPath -DestinationPath $tmpDir -Force
-    $extractedDir = Join-Path $tmpDir "jks-$tag-windows-x86_64"
+    $extractedDir = Join-Path $tmpDir "jnks-$tag-windows-x86_64"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    $targetExe = Join-Path $InstallDir "jks.exe"
+    $targetExe = Join-Path $InstallDir "jnks.exe"
     try {
-        Copy-Item -LiteralPath (Join-Path $extractedDir "jks.exe") -Destination $targetExe -Force
+        Copy-Item -LiteralPath (Join-Path $extractedDir "jnks.exe") -Destination $targetExe -Force
     } catch {
-        throw "Could not overwrite '$targetExe'. Close any running jks.exe processes and retry: $($_.Exception.Message)"
+        throw "Could not overwrite '$targetExe'. Close any running jnks.exe processes and retry: $($_.Exception.Message)"
     }
-    foreach ($doc in @("SKILL.md", "README.md", "LICENSE", "jks-logo.png")) {
+    foreach ($doc in @("SKILL.md", "README.md", "LICENSE", "jnks-logo.png")) {
         $src = Join-Path $extractedDir $doc
         if (Test-Path -LiteralPath $src) {
             Copy-Item -LiteralPath $src -Destination (Join-Path $InstallDir $doc) -Force
@@ -148,7 +153,7 @@ try {
         $env:Path = if ($rawSessionPath) { "$normalizedInstallDir;$rawSessionPath" } else { $normalizedInstallDir }
     }
 
-    $installedExe = Join-Path $InstallDir "jks.exe"
+    $installedExe = Join-Path $InstallDir "jnks.exe"
     $ver = & $installedExe --version
     if ($LASTEXITCODE -ne 0) {
         throw "Installed binary '$installedExe' failed to start (exit $LASTEXITCODE). If missing runtime DLLs, install the Microsoft Visual C++ Redistributable (x64)."
@@ -156,9 +161,13 @@ try {
     Write-Host "Installed: $ver -> $installedExe"
     $installedSkill = Join-Path $InstallDir "SKILL.md"
     if (Test-Path -LiteralPath $installedSkill) {
-        Write-Host "Using an AI agent? Copy $installedSkill into its skills folder so it uses jks safely."
+        Write-Host "Using an AI agent? Copy $installedSkill into its skills folder so it uses jnks safely."
     }
-    Write-Host "Optional PowerShell completion: add 'jks completion powershell | Out-String | Invoke-Expression' to `$PROFILE"
+    $formerDir = Join-Path $env:LOCALAPPDATA "Programs\jks"
+    if (Test-Path -LiteralPath (Join-Path $formerDir "jks.exe")) {
+        Write-Host "The former jks command is still in $formerDir; delete that folder once you no longer need it."
+    }
+    Write-Host "Optional PowerShell completion: add 'jnks completion powershell | Out-String | Invoke-Expression' to `$PROFILE"
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

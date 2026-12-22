@@ -10,17 +10,17 @@ if (-not (Test-Path -Path $BinaryPath -PathType Leaf)) {
     throw "Native binary not found at: $BinaryPath"
 }
 
-$isolatedDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jks-native-verify-" + [System.Guid]::NewGuid().ToString("N"))
+$isolatedDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jnks-native-verify-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $isolatedDir | Out-Null
 
 try {
-    $bin = Join-Path $isolatedDir "jks.exe"
+    $bin = Join-Path $isolatedDir "jnks.exe"
     Copy-Item -Path $BinaryPath -Destination $bin
 
     Write-Host "==> Checking --version (standalone isolated copy):"
     $versionOut = & $bin --version
     if ($LASTEXITCODE -ne 0) {
-        throw "jks --version exited with $LASTEXITCODE"
+        throw "jnks --version exited with $LASTEXITCODE"
     }
     Write-Host "    output: $versionOut"
 
@@ -41,7 +41,7 @@ try {
     Write-Host "==> Checking --help exits 0:"
     & $bin --help | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        throw "jks --help exited with $LASTEXITCODE"
+        throw "jnks --help exited with $LASTEXITCODE"
     }
 
     Write-Host "==> Checking exit-code trap (unknown option must exit 10):"
@@ -55,7 +55,7 @@ try {
     Write-Host "==> Checking PowerShell completion output:"
     $compOut = & $bin completion powershell | Out-String
     if ($LASTEXITCODE -ne 0 -or $compOut -notmatch "Register-ArgumentCompleter") {
-        throw "jks completion powershell failed (rc=$LASTEXITCODE)"
+        throw "jnks completion powershell failed (rc=$LASTEXITCODE)"
     }
 
     if ($ExpectedEdition -eq "readonly") {
@@ -148,7 +148,7 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 try:
     origin = f"https://127.0.0.1:{port}"
-    cfg_dir = os.path.join(work_dir, "jks-config")
+    cfg_dir = os.path.join(work_dir, "jnks-config")
     profiles_dir = os.path.join(cfg_dir, "profiles")
     os.makedirs(profiles_dir, exist_ok=True)
     with open(os.path.join(profiles_dir, "untrusted.yaml"), "w") as f:
@@ -165,9 +165,9 @@ try:
         )
 
     env = os.environ.copy()
-    env["JKS_CONFIG_DIR"] = cfg_dir
-    env.pop("JKS_CREDENTIALS", None)
-    env.pop("JKS_PROFILE", None)
+    env["JNKS_CONFIG_DIR"] = cfg_dir
+    env.pop("JNKS_CREDENTIALS", None)
+    env.pop("JNKS_PROFILE", None)
 
     # 1. Loose ACL (Everyone:R) must be refused with exit 11
     subprocess.check_call(["icacls", creds_path, "/grant", "Everyone:(R)"], stdout=subprocess.DEVNULL)

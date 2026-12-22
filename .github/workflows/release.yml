@@ -93,14 +93,14 @@ jobs:
           fi
           # Default `vX.Y.Z` tags ship the read-only edition; `vX.Y.Z-all` tags opt in to full trigger/api commands.
           if [[ "$RELEASE_TAG" == *-all ]]; then
-            JKS_EDITION="all"
+            JNKS_EDITION="all"
           else
-            JKS_EDITION="readonly"
+            JNKS_EDITION="readonly"
           fi
-          echo "Building jks edition=$JKS_EDITION for tag=$RELEASE_TAG"
+          echo "Building jnks edition=$JNKS_EDITION for tag=$RELEASE_TAG"
           ./gradlew :cli:nativeCompile \
-            -PjksVersion="${RELEASE_TAG#v}" \
-            -PjksEdition="$JKS_EDITION" \
+            -PjnksVersion="${RELEASE_TAG#v}" \
+            -PjnksEdition="$JNKS_EDITION" \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
       - name: Compile native binary (Windows)
@@ -117,10 +117,10 @@ jobs:
           }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           $ver = $env:RELEASE_TAG.TrimStart('v')
-          Write-Host "Building jks.exe edition=$edition for tag=$($env:RELEASE_TAG)"
+          Write-Host "Building jnks.exe edition=$edition for tag=$($env:RELEASE_TAG)"
           .\gradlew.bat :cli:nativeCompile `
-            "-PjksVersion=$ver" `
-            "-PjksEdition=$edition" `
+            "-PjnksVersion=$ver" `
+            "-PjnksEdition=$edition" `
             "-Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME"
 
       - name: Verify standalone native binary, version & exit-code trap (POSIX)
@@ -129,19 +129,19 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           set -euo pipefail
-          .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
-          ACTUAL_VER=$(cli/build/native/nativeCompile/jks --version)
+          .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
+          ACTUAL_VER=$(cli/build/native/nativeCompile/jnks --version)
           echo "Release binary version: $ACTUAL_VER"
-          EXPECTED_BASE="jks version ${RELEASE_TAG#v}"
+          EXPECTED_BASE="jnks version ${RELEASE_TAG#v}"
           if [[ "$RELEASE_TAG" == *-all ]]; then
             [[ "$ACTUAL_VER" == "$EXPECTED_BASE" ]]
-            cli/build/native/nativeCompile/jks run start --help >/dev/null
+            cli/build/native/nativeCompile/jnks run start --help >/dev/null
           else
             [[ "$ACTUAL_VER" == "$EXPECTED_BASE (read-only)" ]]
             set +e
-            cli/build/native/nativeCompile/jks run start >/dev/null 2>&1
+            cli/build/native/nativeCompile/jnks run start >/dev/null 2>&1
             RC_START=$?
-            cli/build/native/nativeCompile/jks api /whoAmI/api/json >/dev/null 2>&1
+            cli/build/native/nativeCompile/jnks api /whoAmI/api/json >/dev/null 2>&1
             RC_API=$?
             set -e
             [[ "$RC_START" -eq 10 ]]
@@ -162,11 +162,11 @@ jobs:
           }
           $edition = if ($env:RELEASE_TAG -like "*-all") { "all" } else { "readonly" }
           pwsh -File .github/scripts/verify-native.ps1 `
-            -BinaryPath "cli\build\native\nativeCompile\jks.exe" `
+            -BinaryPath "cli\build\native\nativeCompile\jnks.exe" `
             -ExpectedEdition $edition
-          $actualVer = (& "cli\build\native\nativeCompile\jks.exe" --version).Trim()
+          $actualVer = (& "cli\build\native\nativeCompile\jnks.exe" --version).Trim()
           $ver = $env:RELEASE_TAG.TrimStart('v')
-          $expectedVer = if ($edition -eq "all") { "jks version $ver" } else { "jks version $ver (read-only)" }
+          $expectedVer = if ($edition -eq "all") { "jnks version $ver" } else { "jnks version $ver (read-only)" }
           if ($actualVer -ne $expectedVer) {
             throw "Expected exact version '$expectedVer', got '$actualVer'"
           }
@@ -179,14 +179,14 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          STAGE="dist/jks-${RELEASE_TAG}-${TARGET}"
+          STAGE="dist/jnks-${RELEASE_TAG}-${TARGET}"
           mkdir -p "$STAGE"
-          cp cli/build/native/nativeCompile/jks "$STAGE/jks"
-          chmod +x "$STAGE/jks"
-          cp LICENSE README.md SKILL.md docs/assets/jks-logo.png "$STAGE/"
+          cp cli/build/native/nativeCompile/jnks "$STAGE/jnks"
+          chmod +x "$STAGE/jnks"
+          cp LICENSE README.md SKILL.md docs/assets/jnks-logo.png "$STAGE/"
 
-          ARCHIVE="jks-${RELEASE_TAG}-${TARGET}.tar.gz"
-          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${ARCHIVE}" "jks-${RELEASE_TAG}-${TARGET}"
+          ARCHIVE="jnks-${RELEASE_TAG}-${TARGET}.tar.gz"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${ARCHIVE}" "jnks-${RELEASE_TAG}-${TARGET}"
 
           (
             cd dist
@@ -205,11 +205,11 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
           TARGET: ${{ matrix.target }}
         run: |
-          $stageName = "jks-$($env:RELEASE_TAG)-$($env:TARGET)"
+          $stageName = "jnks-$($env:RELEASE_TAG)-$($env:TARGET)"
           $stage = Join-Path "dist" $stageName
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item "cli\build\native\nativeCompile\jks.exe" (Join-Path $stage "jks.exe")
-          Copy-Item "LICENSE", "README.md", "SKILL.md", "docs/assets/jks-logo.png" $stage
+          Copy-Item "cli\build\native\nativeCompile\jnks.exe" (Join-Path $stage "jnks.exe")
+          Copy-Item "LICENSE", "README.md", "SKILL.md", "docs/assets/jnks-logo.png" $stage
 
           $archive = "$stageName.zip"
           $archivePath = Join-Path "dist" $archive
@@ -224,10 +224,10 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: |
-            dist/jks-*.tar.gz
-            dist/jks-*.tar.gz.sha256
-            dist/jks-*.zip
-            dist/jks-*.zip.sha256
+            dist/jnks-*.tar.gz
+            dist/jnks-*.tar.gz.sha256
+            dist/jnks-*.zip
+            dist/jnks-*.zip.sha256
 
   publish:
     name: Publish GitHub Release
@@ -278,7 +278,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          FLAGS=(--generate-notes --title "jks ${RELEASE_TAG}")
+          FLAGS=(--generate-notes --title "jnks ${RELEASE_TAG}")
           # Only treat actual prerelease qualifiers as prereleases (`vX.Y.Z-all` is a full stable release).
           if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|dev)([0-9.-]|$) ]]; then
             FLAGS+=(--prerelease)

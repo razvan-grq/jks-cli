@@ -1,4 +1,4 @@
-# Detekt 2.x local & CI quality gate for jkscli (enforced: ignoreFailures = false).
+# Detekt 2.x local & CI quality gate for jnkscli (enforced: ignoreFailures = false).
 # Sweet-spot thresholds: cognitive complexity <= 10, long method <= 50, string literal duplication,
 # unused code, equals/hashCode hygiene without noisy false positives on CLI/protocol code.
 

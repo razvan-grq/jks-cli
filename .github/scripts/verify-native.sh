@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verifies that the GraalVM native binary `jks` is truly standalone, starts cleanly,
+# Verifies that the GraalVM native binary `jnks` is truly standalone, starts cleanly,
 # upholds the SPEC Section 4 exit-code trap, validates private-CA TLS (`tls_trust: /path/to/ca.pem`),
-# and hides API tokens in a real PTY (`jks auth login` via JDK System.console().readPassword()).
+# and hides API tokens in a real PTY (`jnks auth login` via JDK System.console().readPassword()).
 #
-# Usage: .github/scripts/verify-native.sh [path/to/jks] [readonly|all]
+# Usage: .github/scripts/verify-native.sh [path/to/jnks] [readonly|all]
 
-BIN_SRC="${1:-cli/build/native/nativeCompile/jks}"
+BIN_SRC="${1:-cli/build/native/nativeCompile/jnks}"
 EXPECTED_EDITION="${2:-}"
 
 if [[ ! -x "$BIN_SRC" ]]; then
@@ -20,13 +20,13 @@ echo "==> Build output directory contents ($BIN_DIR):"
 ls -lh "$BIN_DIR"
 
 # Phase 0 follow-up (spike/stack-gates.md finding #6):
-# Copy ONLY the `jks` binary into an isolated directory without any sibling
+# Copy ONLY the `jnks` binary into an isolated directory without any sibling
 # libawt*.so / libjava.so / libjvm.so shims emitted by GraalVM on Linux.
 ISOLATED_DIR="$(mktemp -d)"
 trap 'rm -rf "$ISOLATED_DIR"' EXIT
-cp "$BIN_SRC" "$ISOLATED_DIR/jks"
-chmod +x "$ISOLATED_DIR/jks"
-BIN="$ISOLATED_DIR/jks"
+cp "$BIN_SRC" "$ISOLATED_DIR/jnks"
+chmod +x "$ISOLATED_DIR/jnks"
+BIN="$ISOLATED_DIR/jnks"
 
 echo "==> Checking dynamic library dependencies:"
 if command -v ldd >/dev/null 2>&1; then
@@ -122,7 +122,7 @@ if [[ -z "$ERR_OUT" ]]; then
   exit 1
 fi
 
-echo "==> Checking private-CA TLS (tls_trust) + real-PTY hidden prompt (jks auth login):"
+echo "==> Checking private-CA TLS (tls_trust) + real-PTY hidden prompt (jnks auth login):"
 cat > "$ISOLATED_DIR/openssl.cnf" <<'EOF'
 [req]
 distinguished_name = dn
@@ -204,7 +204,7 @@ thread.start()
 
 try:
     origin = f"https://127.0.0.1:{port}"
-    cfg_dir = os.path.join(work_dir, "jks-config")
+    cfg_dir = os.path.join(work_dir, "jnks-config")
     profiles_dir = os.path.join(cfg_dir, "profiles")
     os.makedirs(profiles_dir, exist_ok=True)
 
@@ -226,9 +226,9 @@ try:
     os.chmod(creds_path, 0o600)
 
     base_env = os.environ.copy()
-    base_env["JKS_CONFIG_DIR"] = cfg_dir
-    base_env.pop("JKS_CREDENTIALS", None)
-    base_env.pop("JKS_PROFILE", None)
+    base_env["JNKS_CONFIG_DIR"] = cfg_dir
+    base_env.pop("JNKS_CREDENTIALS", None)
+    base_env.pop("JNKS_PROFILE", None)
 
     # Check 1: Untrusted CA must fail with exit 15
     res_untrusted = subprocess.run(
@@ -248,7 +248,7 @@ try:
     if res_trusted.returncode != 0 or "ci-user" not in res_trusted.stdout:
         raise AssertionError(f"Expected exit 0 + ci-user with ca.pem, got rc={res_trusted.returncode}: {res_trusted.stderr}")
 
-    # Check 3: Real PTY hidden prompt (`jks auth login -P ptytest`)
+    # Check 3: Real PTY hidden prompt (`jnks auth login -P ptytest`)
     with open(os.path.join(profiles_dir, "ptytest.yaml"), "w") as f:
         f.write(f"url: {origin}\nuser: ci-user\ntls_trust: {ca_pem}\n")
 
@@ -300,7 +300,7 @@ try:
     if mode != 0o600:
         raise AssertionError(f"Expected credentials.yaml mode 0600, got {oct(mode)}")
 
-    # Check 4: Verify saved credential via `jks auth status -P ptytest --json`
+    # Check 4: Verify saved credential via `jnks auth status -P ptytest --json`
     res_status = subprocess.run(
         [bin_path, "auth", "status", "-P", "ptytest", "--json"],
         capture_output=True, text=True, env=base_env,

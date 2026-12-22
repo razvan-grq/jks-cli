@@ -1,0 +1,100 @@
+package io.jnkscli.cli
+
+import io.jnkscli.core.config.ResolvedProfileConfig
+import io.jnkscli.core.model.QueueItem
+import io.jnkscli.core.model.QueueTaskMatcher
+import io.jnkscli.core.model.RunSummary
+import io.jnkscli.core.model.Spec
+import io.jnkscli.jenkins.JenkinsClient
+import io.jnkscli.jenkins.JobChildSummary
+
+/**
+ * Shared discovery facade for `run list`, `run view`, `run watch`, `run log --downstream`,
+ * `run save`, and `run start`, delegating to [RunCollector], [DownstreamDiscovery],
+ * [DownstreamAndMineResolver], and [QueueTaskMatcher].
+ */
+@Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-03", "COMMANDS-07", "API-03", "TRIGGER-04")
+internal object RunDiscovery {
+    suspend fun collectAllConfiguredSnapshot(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        buildsPerJob: Int = 10,
+        includeQueue: Boolean = true,
+        excludeJobPaths: Set<String> = emptySet(),
+        onWarning: ((String) -> Unit)? = null,
+    ): ConfiguredRunsSnapshot =
+        RunCollector.collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, excludeJobPaths, onWarning)
+
+    suspend fun collectAllConfiguredRuns(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        buildsPerJob: Int = 10,
+        includeQueue: Boolean = true,
+        excludeJobPaths: Set<String> = emptySet(),
+        onWarning: ((String) -> Unit)? = null,
+        jobErrorPolicy: JobErrorPolicy = JobErrorPolicy.PROPAGATE,
+    ): List<RunSummary> =
+        RunCollector.collectAllConfiguredSnapshot(
+            client,
+            profile,
+            buildsPerJob,
+            includeQueue,
+            excludeJobPaths,
+            onWarning,
+            jobErrorPolicy,
+        ).runs
+
+    suspend fun collectRunsForJob(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        query: JobRunQuery,
+    ): List<RunSummary> = RunCollector.collectRunsForJob(client, profile, query)
+
+    fun filterMine(
+        allRuns: List<RunSummary>,
+        profile: ResolvedProfileConfig,
+        targetJobDisplayName: String? = null,
+        targetBranch: String? = null,
+        changeRequestChildrenByJobAndBranch: Map<JobBranchKey, Set<String>> = emptyMap(),
+    ): List<RunSummary> =
+        DownstreamAndMineResolver.filterMine(
+            allRuns = allRuns,
+            profile = profile,
+            targetJobDisplayName = targetJobDisplayName,
+            targetBranch = targetBranch,
+            changeRequestChildrenByJobAndBranch = changeRequestChildrenByJobAndBranch,
+        )
+
+    fun findChangeRequestForBranch(
+        children: List<JobChildSummary>,
+        branch: String,
+    ): JobChildSummary? = DownstreamAndMineResolver.findChangeRequestForBranch(children, branch)
+
+    fun sortNewestFirst(runs: List<RunSummary>): List<RunSummary> =
+        DownstreamAndMineResolver.sortNewestFirst(runs)
+
+    suspend fun discoverDownstream(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        parent: DownstreamParent,
+        onWarning: (String) -> Unit,
+    ): List<DiscoveredDownstream> = DownstreamDiscovery.discover(client, profile, parent, onWarning)
+
+    fun attachDownstreamRefs(
+        runs: List<RunSummary>,
+        profile: ResolvedProfileConfig,
+    ): List<RunSummary> = DownstreamAndMineResolver.attachDownstreamRefs(runs, profile)
+
+    fun verifyQueueItemMatchesJob(
+        item: QueueItem,
+        jenkinsJobPath: String,
+        child: String?,
+        baseUrl: String,
+    ) = QueueTaskMatcher.verifyQueueItemMatchesJob(item, jenkinsJobPath, child, baseUrl)
+
+    fun queueItemToRunSummary(
+        item: QueueItem,
+        profile: ResolvedProfileConfig,
+        baseUrl: String = profile.url,
+    ): RunSummary? = QueueTaskMatcher.queueItemToRunSummary(item, profile.name, profile, baseUrl)
+}

@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: jks-dev-jenkins
+    container_name: jnks-dev-jenkins
     ports:
       - "127.0.0.1:18080:8080"
     healthcheck:

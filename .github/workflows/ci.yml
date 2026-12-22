@@ -44,7 +44,7 @@ jobs:
 
       - name: Verify read-only edition launcher & command boundary
         run: |
-          ./gradlew :cli:installDist -PjksEdition=readonly -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
+          ./gradlew :cli:installDist -PjnksEdition=readonly -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
           ./cli/build/install/cli/bin/cli --version | grep -q "(read-only)"
           set +e
           START_ERR="$(./cli/build/install/cli/bin/cli run start 2>&1 >/dev/null)"
@@ -144,4 +144,4 @@ jobs:
         run: ./gradlew :cli:nativeCompile -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
       - name: Verify standalone native binary & exit-code trap
-        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jks
+        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks

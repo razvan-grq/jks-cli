@@ -16,7 +16,7 @@ Jenkins `/checkJobName` (verified on Jenkins `2.580.3` LTS) forbids `:`, `@`, `#
 ### NAMING-02 — Multibranch `NameEncoder` encoding & URL decoding
 - **Axes:** `compat` | `0.1` | `must` | `verified-live`
 - **Rule:** Matches Jenkins `branch-api`'s `jenkins.branch.NameEncoder.encode(String)`: handles `""`, `"."` (`%2E`), and `".."` (`%2E%2E`), and percent-encodes **only** `#`, `%`, `/`, `?`, `[`, `]`, and `\` in uppercase hex, keeping all other characters (`(`, `)`, `@`, `=`, `,`, `+`, spaces, non-ASCII UTF-8) unencoded in the child job's `name` while `displayName` holds the raw branch name. HTTP `/job/<segment>` paths then percent-encode that job `name`. Decoding Jenkins path segments, `task.url`, and `upstreamProject` must never turn `+` into a space.
-- **Done when:** Live native `jks run list`, `run view`, `run log`, and `run save` succeed (`rc=0`) against real Jenkins `2.580.3` LTS across all 8 branches (`main`, `feature/x`, `fix#12`, `rel/1.0+b`, `feature/add(x)`, `team/@scope/pkg`, `a=b,c`, `feature/übung`) and contract tests pass on the captured 8-branch fixture (with `displayName`).
+- **Done when:** Live native `jnks run list`, `run view`, `run log`, and `run save` succeed (`rc=0`) against real Jenkins `2.580.3` LTS across all 8 branches (`main`, `feature/x`, `fix#12`, `rel/1.0+b`, `feature/add(x)`, `team/@scope/pkg`, `a=b,c`, `feature/übung`) and contract tests pass on the captured 8-branch fixture (with `displayName`).
 - **Verified by:** `MultibranchGoldenFixtureTest`, `spike/jenkins-api.md`
 
 ### NAMING-03 — Collision-free, case-insensitive-safe, bounded directory slugs

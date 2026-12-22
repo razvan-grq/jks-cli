@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Zero-dependency POSIX installer for jks (macOS arm64/x86_64, Linux amd64/arm64).
+# Zero-dependency POSIX installer for jnks (macOS arm64/x86_64, Linux amd64/arm64).
 # Downloads the requested GitHub Release tarball and checksums.txt, verifies SHA-256,
-# installs `jks` into ~/.local/bin (or --install-dir), and places companion docs/SKILL.md
-# alongside in ~/.local/share/jks.
+# installs `jnks` into ~/.local/bin (or --install-dir), and places companion docs/SKILL.md
+# alongside in ~/.local/share/jnks.
 #
 # Usage:
 #   sh install.sh                         # Installs latest read-only default release
@@ -12,11 +12,11 @@
 
 set -eu
 
-REPO="${JKS_REPO:-razvan-grq/jks-cli}"
-VERSION="${JKS_VERSION:-latest}"
-EDITION="${JKS_EDITION:-readonly}"
-INSTALL_DIR="${JKS_INSTALL_DIR:-$HOME/.local/bin}"
-SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/jks"
+REPO="${JNKS_REPO:-razvan-grq/jnks-cli}"
+VERSION="${JNKS_VERSION:-latest}"
+EDITION="${JNKS_EDITION:-readonly}"
+INSTALL_DIR="${JNKS_INSTALL_DIR:-$HOME/.local/bin}"
+SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/jnks"
 
 usage() {
     cat <<'EOF'
@@ -26,7 +26,7 @@ Options:
   --all                 Install the full (-all) edition instead of the read-only default
   --version <tag>       Install a specific release tag (default: latest)
   --install-dir <dir>   Binary install directory (default: ~/.local/bin)
-  --repo <owner/repo>   GitHub repository (default: razvan-grq/jks-cli)
+  --repo <owner/repo>   GitHub repository (default: razvan-grq/jnks-cli)
   -h, --help            Show this help message
 EOF
 }
@@ -101,9 +101,9 @@ download() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --tlsv1.2 -fsSL -H "User-Agent: jks-installer" "$url" -o "$dest"
+        curl --proto '=https' --tlsv1.2 -fsSL -H "User-Agent: jnks-installer" "$url" -o "$dest"
     elif command -v wget >/dev/null 2>&1; then
-        wget --https-only --secure-protocol=TLSv1_2 -qO "$dest" --header="User-Agent: jks-installer" "$url"
+        wget --https-only --secure-protocol=TLSv1_2 -qO "$dest" --header="User-Agent: jnks-installer" "$url"
     else
         echo "Error: either curl or wget is required" >&2
         exit 1
@@ -126,7 +126,7 @@ resolve_latest_tag() {
     meta_file="$1"
     # Prefer the non-API /releases/latest redirect (not subject to GitHub's 60 req/hr unauthenticated API limit).
     if command -v curl >/dev/null 2>&1; then
-        effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' -H "User-Agent: jks-installer" "https://github.com/$REPO/releases/latest" || true)"
+        effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' -H "User-Agent: jnks-installer" "https://github.com/$REPO/releases/latest" || true)"
         case "$effective_url" in
             */releases/tag/*)
                 tag_part="${effective_url##*/releases/tag/}"
@@ -165,8 +165,19 @@ resolve_tag() {
     printf '%s' "$tag"
 }
 
+# Releases before 0.7.0 were published as `jks` and need the installer from their own tag.
+require_renamed_release() {
+    case "$1" in
+        v0.[0-6].*)
+            echo "Error: $1 was released under the former name jks. Install it with:" >&2
+            echo "  https://raw.githubusercontent.com/$REPO/$1/scripts/install.sh" >&2
+            exit 1
+            ;;
+    esac
+}
+
 TARGET="$(detect_target)"
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jks-install.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jnks-install.XXXXXX")"
 cleanup() {
     rm -rf "$TMP_DIR"
 }
@@ -175,7 +186,8 @@ trap 'cleanup; trap - INT; kill -INT $$' INT
 trap 'cleanup; trap - TERM; kill -TERM $$' TERM
 
 TAG="$(resolve_tag "$TMP_DIR/release.json")"
-ARCHIVE="jks-${TAG}-${TARGET}.tar.gz"
+require_renamed_release "$TAG"
+ARCHIVE="jnks-${TAG}-${TARGET}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
 echo "Downloading ${ARCHIVE} (${TAG})..."
@@ -196,22 +208,26 @@ fi
 echo "SHA-256 verified (${ACTUAL_HASH})."
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
-EXTRACTED_DIR="${TMP_DIR}/jks-${TAG}-${TARGET}"
+EXTRACTED_DIR="${TMP_DIR}/jnks-${TAG}-${TARGET}"
 
 mkdir -p "$INSTALL_DIR" "$SHARE_DIR"
-install -m 0755 "${EXTRACTED_DIR}/jks" "${INSTALL_DIR}/jks"
+install -m 0755 "${EXTRACTED_DIR}/jnks" "${INSTALL_DIR}/jnks"
 
-for doc in SKILL.md README.md LICENSE jks-logo.png; do
+for doc in SKILL.md README.md LICENSE jnks-logo.png; do
     if [ -f "${EXTRACTED_DIR}/${doc}" ]; then
         cp "${EXTRACTED_DIR}/${doc}" "${SHARE_DIR}/${doc}"
     fi
 done
 
-VER="$("${INSTALL_DIR}/jks" --version)"
-echo "Installed: ${VER} -> ${INSTALL_DIR}/jks"
+VER="$("${INSTALL_DIR}/jnks" --version)"
+echo "Installed: ${VER} -> ${INSTALL_DIR}/jnks"
 echo "Companion docs: ${SHARE_DIR}"
 if [ -f "${SHARE_DIR}/SKILL.md" ]; then
-    echo "Using an AI agent? Copy ${SHARE_DIR}/SKILL.md into its skills folder so it uses jks safely."
+    echo "Using an AI agent? Copy ${SHARE_DIR}/SKILL.md into its skills folder so it uses jnks safely."
+fi
+
+if [ -x "${INSTALL_DIR}/jks" ]; then
+    echo "The former jks command is still at ${INSTALL_DIR}/jks; delete it once you no longer need it."
 fi
 
 case ":${PATH}:" in
@@ -223,4 +239,4 @@ case ":${PATH}:" in
         ;;
 esac
 
-echo "Optional shell completion: jks completion zsh | bash | fish"
+echo "Optional shell completion: jnks completion zsh | bash | fish"

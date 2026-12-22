@@ -1,7 +1,7 @@
 # Domain: `CONFIG` — Directory Layout, Profiles, Aliases & Git Inference
 
 ```text
-~/.config/jks/                  # overridable via JKS_CONFIG_DIR
+~/.config/jnks/                  # overridable via JNKS_CONFIG_DIR
   config.yaml                   # default_profile + shared defaults (protected_branches, protected_params, aliases)
   credentials.yaml              # 0600, origin-bound tokens only (AUTH-01)
   profiles/
@@ -39,7 +39,7 @@ user: jdoe                                  # required; Jenkins username paired 
 tls_trust: certs/corporate-ca.pem           # optional; PEM CA bundle (relative paths resolve against configDir; ~/ supported)
 
 allow_unlisted_jobs: false                  # default: false (TRIGGER-07)
-allow_unrestricted_api: false               # default: false; scopes `jks api` to configured jobs (API-02)
+allow_unrestricted_api: false               # default: false; scopes `jnks api` to configured jobs (API-02)
 allow_insecure_localhost: false             # default: false; allows plain HTTP only on literal loopback (AUTH-02)
 require_tty_for_protected: true             # default: true; requires TTY for `--allow-protected` (TRIGGER-06)
 request_timeout_seconds: 30                 # optional (default: 30s); response header timeout (API-03)
@@ -96,12 +96,13 @@ jobs:
 ### CONFIG-01 — Split multi-profile YAML configuration
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
 - **Rule:** Configuration is split into `config.yaml` (shared defaults), `profiles/<name>.yaml` (instance URL, user, TLS trust, timeouts, jobs, safety rules), and optional `profiles/<name>.aliases.yaml` (agent-editable parameter aliases & bundles). Every YAML file is decoded in strict mode (unknown keys exit `10`). Switching `-P` targets an isolated instance, origin-bound token, aliases, and safety rules.
+- **Rule:** Up to `0.6` the command was `jks` and the folder `~/.config/jks`. While `~/.config/jnks` does not exist and the former folder does, every command that uses the configuration says on stderr which folder to rename. `jnks` never reads, copies or moves it by itself.
 - **Done when:** All three documented YAML examples decode strictly without error; multi-profile configs merge global defaults per profile with zero cross-profile leakage; unknown YAML keys exit `10`.
 - **Verified by:** `CoreConfigTest`, `CliWorkflowIntegrationTest`
 
 ### CONFIG-02 — Profile isolation & warning-skip for malformed unrelated profiles
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
-- **Rule:** Explicit profile selection (`-P <name>`, `<profile>@`, `JKS_PROFILE`) loads only `profiles/<name>.yaml` without reading unrelated profile files. Implicit inference and `profile list` load valid profiles while skipping malformed unrelated profile files with a stderr warning so one broken file never breaks other profiles. Explicitly naming the broken profile (`-P broken`) still fails with exit `10`.
+- **Rule:** Explicit profile selection (`-P <name>`, `<profile>@`, `JNKS_PROFILE`) loads only `profiles/<name>.yaml` without reading unrelated profile files. Implicit inference and `profile list` load valid profiles while skipping malformed unrelated profile files with a stderr warning so one broken file never breaks other profiles. Explicitly naming the broken profile (`-P broken`) still fails with exit `10`.
 - **Done when:** With `default_profile: work` and a broken `profiles/broken.yaml`, `profile list` and inferred `run list` warn on stderr and succeed using `work`, while `-P broken` exits `10`.
 - **Verified by:** `CoreConfigTest`, `CliSecurityRegressionTest`
 
@@ -113,9 +114,9 @@ jobs:
 
 ### CONFIG-04 — Git repository context inference
 - **Axes:** `contract` | `0.1` | `should` | `verified-test`
-- **Rule:** Inside a git working tree, `jks` resolves:
+- **Rule:** Inside a git working tree, `jnks` resolves:
   1. **Normalized remote URL:** reads `origin` (or sole remote; multiple remotes without `origin` exits `10`), strips scheme/credentials/port/trailing `.git`, normalizes SCP `git@host:org/repo` to `host/org/repo`.
-  2. **Profile:** `-P/--profile` → `JKS_PROFILE` → `repo_match` glob across profiles → `default_profile`.
+  2. **Profile:** `-P/--profile` → `JNKS_PROFILE` → `repo_match` glob across profiles → `default_profile`.
   3. **Job:** explicit target/flag → `repo_match` glob in active profile.
   4. **Branch:** explicit target/flag → local branch (`git branch --show-current`; detached `HEAD` fails with exit `10` asking for `-b`). Never auto-follows `@{u}`; prints a one-line stderr warning if `@{u}` differs (`--upstream` opts in).
   Ambiguous `repo_match` (>1 profile or >1 job) or conflicting positional target + `-j`/`-b` exits `10`.
@@ -124,7 +125,7 @@ jobs:
 
 ### CONFIG-05 — `profile list` and safe comment-preserving `profile use`
 - **Axes:** `contract` | `0.1` | `must` | `verified-test`
-- **Rule:** `jks profile list` lists valid profiles, job counts, and active default (skipping broken profiles with warnings per `CONFIG-02`). `jks profile use <name>` validates `<name>` in isolation and edits only a top-level `default_profile:` line in `config.yaml` (never indented nested keys), quotes the value (`"<name>"`) so YAML keywords/symbols like `null` or `-` stay strings, preserves inline comments and CRLF/LF line endings, and inserts new keys below leading `---` markers and directives.
+- **Rule:** `jnks profile list` lists valid profiles, job counts, and active default (skipping broken profiles with warnings per `CONFIG-02`). `jnks profile use <name>` validates `<name>` in isolation and edits only a top-level `default_profile:` line in `config.yaml` (never indented nested keys), quotes the value (`"<name>"`) so YAML keywords/symbols like `null` or `-` stay strings, preserves inline comments and CRLF/LF line endings, and inserts new keys below leading `---` markers and directives.
 - **Done when:** `profile use` preserves comments, inline comments, CRLF, nested `default_profile` keys, leading `---` document markers, and special names (`null`, `-`).
 - **Verified by:** `CoreConfigTest`, `CliWorkflowIntegrationTest`, `CliSecurityRegressionTest`
 
@@ -134,9 +135,9 @@ jobs:
 - **Done when:** Profile/job rules cannot remove a global protected branch or widen a global `safe_values` list.
 - **Verified by:** `CoreConfigTest`
 
-### CONFIG-07 — Interactive `jks init` setup wizard
+### CONFIG-07 — Interactive `jnks init` setup wizard
 - **Axes:** `contract` | `0.5` | `must` | `verified-test`
-- **Rule:** `jks init` (available in both read-only and full editions) guides a developer from a fresh or existing profile to a mapped repository and job without hand-editing YAML:
+- **Rule:** `jnks init` (available in both read-only and full editions) guides a developer from a fresh or existing profile to a mapped repository and job without hand-editing YAML:
   1. Reuses valid existing profiles and credentials (including `keychain` and `token_cmd`) or creates/authenticates one via the shared `auth login` flow, explaining any `default_profile` change before login.
   2. Accepts one Jenkins job URL or path, validates origin and context-path prefix match locally on segment boundaries (rejecting embedded credentials or mismatched controllers with exit `10` before any network request), and reads only that single job (never scanning the controller).
   3. Suggests a valid short alias and, inside a git checkout, an optional credential-free `repo_match` glob.

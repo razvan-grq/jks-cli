@@ -1,4 +1,4 @@
-# jks roadmap
+# jnks roadmap
 
 The [spec catalog](spec/INDEX.md) governs releases. Features without adopted cards remain proposals.
 
@@ -11,9 +11,9 @@ Start with two questions developers ask after a push.
 
 | Target | Capability | Status | What a developer can do |
 |---|---|---|---|
-| 0.5.0 | Interactive setup (`jks init`, `CONFIG-07`) | Shipped in `v0.6.0` | Go from a fresh install to the first build list without editing YAML |
-| 0.6.0 | Desktop notifications (`CLI-08`/`09`, `COMMANDS-10`, `RELEASE-05`) & `jks status` (`COMMANDS-11`) | Shipped in `v0.6.0` | Watch active runs/failures and get notified when builds finish |
-| 0.7.0 | One job or branch in `jks status` and `run watch`, `--follow` (`COMMANDS-11`/`12`) & `jks skill` (`CLI-05`) | On `main` | Keep an eye on a project or merge request, whoever starts its builds |
+| 0.5.0 | Interactive setup (`jnks init`, `CONFIG-07`) | Shipped in `v0.6.0` | Go from a fresh install to the first build list without editing YAML |
+| 0.6.0 | Desktop notifications (`CLI-08`/`09`, `COMMANDS-10`, `RELEASE-05`) & `jnks status` (`COMMANDS-11`) | Shipped in `v0.6.0` | Watch active runs/failures and get notified when builds finish |
+| 0.7.0 | New name `jnks` (was `jks`, which is also the Java keystore format); one job or branch in `jnks status` and `run watch`, `--follow` (`COMMANDS-11`/`12`) & `jnks skill` (`CLI-05`) | On `main` | Keep an eye on a project or merge request, whoever starts its builds |
 | 1.0.0 | Stable CLI and JSON contracts | Next (dogfooding) | Rely on workflows verified in daily use |
 | After 1.0 | Jenkins URLs, live logs and failed tests | Proposed | Follow a shared build link through to the failing test |
 | After 1.0 | Offline comparison (`COMMANDS-09`) | Proposed | Explain changes between saved runs offline |
@@ -24,7 +24,7 @@ All shipped features above work in the read-only edition. Syntax outside adopted
 
 Keep the first release focused on one repository and one job. Accept a job URL during setup. General support for pasted build URLs in run commands can ship independently.
 
-### Proposed `jks init` walkthrough
+### Proposed `jnks init` walkthrough
 
 1. Show the effective profile and controller. Offer to reuse that profile, select another or create one through the existing `auth login` flow. Explain any default-profile change before login. Reuse valid credentials, including dynamic providers, without asking for a token again.
 2. Ask for one Jenkins job URL or path. Show the resolved folder and job. Check that the selected profile can read it. Avoid scanning the entire controller.
@@ -38,9 +38,9 @@ Keep the first release focused on one repository and one job. Accept a job URL d
 
 Use a disposable read-only demo profile with an isolated config directory and pre-authenticate off screen. Prepare a repository with a known failing build and a successful one.
 
-- **Minute 1** — Start in the checkout. Run `jks init`, paste the job link and confirm the suggested mapping.
-- **Minute 2** — Run `jks run list`, then `jks run view service-a#42` with the actual alias and build number. Point out the failed stage and executor wait if available.
-- **Minute 3** — Show `jks run log service-a#42 --tail 20` using sanitized demo logs, then `jks run save service-a#42 ./demo-42`. Show what a teammate could inspect offline.
+- **Minute 1** — Start in the checkout. Run `jnks init`, paste the job link and confirm the suggested mapping.
+- **Minute 2** — Run `jnks run list`, then `jnks run view service-a#42` with the actual alias and build number. Point out the failed stage and executor wait if available.
+- **Minute 3** — Show `jnks run log service-a#42 --tail 20` using sanitized demo logs, then `jnks run save service-a#42 ./demo-42`. Show what a teammate could inspect offline.
 
 Before the wizard ships, rehearse with a preconfigured mapping and start at minute 2. Keep a sanitized saved run available if Jenkins is unreachable.
 
@@ -49,8 +49,8 @@ Before the wizard ships, rehearse with a preconfigured mapping and start at minu
 See the [0.6.0 implementation brief and acceptance matrix](docs/0.6.0-notifications.md). Notifications are opt-in and stop when the watch ends.
 
 ```sh
-jks run watch service-a#42 --notify
-jks run watch --notify=failure
+jnks run watch service-a#42 --notify
+jnks run watch --notify=failure
 ```
 
 The first command reports any terminal outcome. The second groups failed and unstable builds observed in the same polling pass. Persistent subscriptions remain outside this release.
@@ -62,8 +62,8 @@ The first command reports any terminal outcome. The second groups failed and uns
 Pick two completed builds of the same job, ideally the same revision with one cache setting changed. Record the intended difference and any known differences in node, workload or parameters. Use fresh directories and substitute real run IDs.
 
 ```sh
-jks run save service-a#41 ./baseline --json
-jks run save service-a#42 ./candidate --json
+jnks run save service-a#41 ./baseline --json
+jnks run save service-a#42 ./candidate --json
 ```
 
 Ask an agent to work offline from those directories using this brief.
@@ -100,23 +100,23 @@ Example when exactly one other profile matches the controller:
 
 ```text
 This build belongs to profile 'work'. Your active profile is 'personal'.
-Try once with jks run view <build-url> -P work
-To change your default, run jks profile use work
+Try once with jnks run view <build-url> -P work
+To change your default, run jnks profile use work
 ```
 
 If several profiles match, list the choices without guessing. If none match, suggest setup. Verify zero network calls on mismatch, including same-host controllers under different prefixes.
 
 ### Live logs
 
-Propose `jks run log <run> --follow`. Resume after a transient disconnect without duplicating bytes, drain final output and preserve existing pipe and TTY behavior. Test a split multibyte character and a build that ends between polls.
+Propose `jnks run log <run> --follow`. Resume after a transient disconnect without duplicating bytes, drain final output and preserve existing pipe and TTY behavior. Test a split multibyte character and a build that ends between polls.
 
 ### Failed test inspection
 
-Propose `jks run tests <run> --failed`. Show suite, case and duration when available, with structured JSON for scripts. Distinguish missing reports, counts-only reports and zero failures. Reuse case identities for offline comparisons.
+Propose `jnks run tests <run> --failed`. Show suite, case and duration when available, with structured JSON for scripts. Distinguish missing reports, counts-only reports and zero failures. Reuse case identities for offline comparisons.
 
 ## After 1.0 — offline comparison
 
-Prioritize **`jks run compare <baseline-dir> <candidate-dir>`** within [COMMANDS-09](spec/COMMANDS.md). The card still says 0.4 while the catalog defers it. Before implementation, reconcile the target and separate comparison from abort and replay so that read-only work can ship independently.
+Prioritize **`jnks run compare <baseline-dir> <candidate-dir>`** within [COMMANDS-09](spec/COMMANDS.md). The card still says 0.4 while the catalog defers it. Before implementation, reconcile the target and separate comparison from abort and replay so that read-only work can ship independently.
 
 | Order | Deliverable | Acceptance example |
 |---|---|---|
@@ -126,9 +126,9 @@ Prioritize **`jks run compare <baseline-dir> <candidate-dir>`** within [COMMANDS
 
 Start with a pure comparison in `:core:model`, archive reads in `:core:io` and rendering in `:cli`. Keep inputs unchanged. Specify archive compatibility, matching rules, exit codes and JSON examples before writing code. A difference between builds is a successful comparison. An unreadable archive is a tool error.
 
-## Terminal dashboard — `jks status` *(shipped in `v0.6.0`, `COMMANDS-11`)*
+## Terminal dashboard — `jnks status` *(shipped in `v0.6.0`, `COMMANDS-11`)*
 
-`jks status` (single snapshot) and `jks status --watch` (refresh loop with NDJSON under `--json`) are implemented in both editions. They show the selected profile, queued and running builds, current stage, elapsed time and recent failures across configured jobs, keep the last snapshot visibly `STALE` on transient refresh errors, truncate only `TITLE` on narrow terminals, and exit `130` cleanly on interruption. Keyboard navigation remains deferred until the snapshot proves whether it's needed.
+`jnks status` (single snapshot) and `jnks status --watch` (refresh loop with NDJSON under `--json`) are implemented in both editions. They show the selected profile, queued and running builds, current stage, elapsed time and recent failures across configured jobs, keep the last snapshot visibly `STALE` on transient refresh errors, truncate only `TITLE` on narrow terminals, and exit `130` cleanly on interruption. Keyboard navigation remains deferred until the snapshot proves whether it's needed.
 
 ## Later — let investigations determine scope
 

@@ -56,19 +56,19 @@ jobs:
         include:
           - target: linux-amd64
             os: ubuntu-latest
-            bin: cli/build/native/nativeCompile/jks
+            bin: cli/build/native/nativeCompile/jnks
           - target: linux-arm64
             os: ubuntu-24.04-arm
-            bin: cli/build/native/nativeCompile/jks
+            bin: cli/build/native/nativeCompile/jnks
           - target: macos-arm64
             os: macos-latest
-            bin: cli/build/native/nativeCompile/jks
+            bin: cli/build/native/nativeCompile/jnks
           - target: macos-x86_64
             os: macos-15-intel
-            bin: cli/build/native/nativeCompile/jks
+            bin: cli/build/native/nativeCompile/jnks
           - target: windows-x86_64
             os: windows-latest
-            bin: cli/build/native/nativeCompile/jks.exe
+            bin: cli/build/native/nativeCompile/jnks.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -106,6 +106,6 @@ jobs:
       - name: Upload standalone native binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: jks-${{ matrix.target }}
+          name: jnks-${{ matrix.target }}
           retention-days: 14
           path: ${{ matrix.bin }}
