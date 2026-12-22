@@ -141,7 +141,7 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Compile native binary
-        run: ./gradlew :cli:nativeCompile -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
+        run: ./gradlew :cli:nativeCompile -PjnksEdition=all -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 
       - name: Verify standalone native binary & exit-code trap
-        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
+        run: .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks all
