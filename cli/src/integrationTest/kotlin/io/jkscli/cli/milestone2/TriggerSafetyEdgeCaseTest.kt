@@ -5,6 +5,7 @@ import io.jkscli.cli.*
 import io.jkscli.core.io.AtomicFileWriter
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.Credential
+import io.jkscli.core.model.DesktopNotifier
 import io.jkscli.core.model.Origin
 import io.jkscli.core.model.ProcessResult
 import io.jkscli.core.model.ProcessRunner
@@ -41,6 +42,7 @@ abstract class TriggerIntegrationHarness {
         profileBody: String = "jobs:\n  service-a: { path: $svc }\n",
         sleep: suspend (Long) -> Unit = {},
         now: () -> Long = { System.currentTimeMillis() },
+        notifier: () -> DesktopNotifier = { error("unexpected desktop notification") },
     ): CliDependencies {
         val dir = home.resolve(".config/jks")
         val creds = dir.resolve("credentials.yaml")
@@ -58,6 +60,7 @@ abstract class TriggerIntegrationHarness {
             nowMillis = now,
             isStdoutTty = { false },
             lineReader = { null },
+            desktopNotifierFactory = notifier,
         )
     }
 

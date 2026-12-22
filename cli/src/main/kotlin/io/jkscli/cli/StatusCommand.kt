@@ -31,17 +31,21 @@ import kotlinx.coroutines.sync.withPermit
 class StatusCommand : JksSubcommand(name = "status") {
     private val watchFlag by option("--watch", help = "Continuously refresh status snapshot").flag()
     private val intervalRaw by option("--interval", help = "Refresh interval for --watch (default 10s)").default("10s")
-    private val limit by option("--limit", help = "Maximum recent failures to show (1..50)").int().default(DEFAULT_FAILURE_LIMIT)
+    private val jobFlag by option("-j", "--job", help = "Show only this job (alias or Jenkins path)")
+    private val branchFlag by option("-b", "--branch", help = BRANCH_OPTION_HELP)
+    private val allFlag by option("--all", help = "Show all recent runs, including successful ones").flag()
+    private val limit by option("--limit", help = "Maximum recent failures, or runs with --all, to show (1..50)").int().default(DEFAULT_FAILURE_LIMIT)
 
     override fun run() {
         val ctx = effectiveContext()
         val intervalMs = validateOptions(ctx)
         val profile = ctx.resolveProfile()
+        val scope = StatusScope(profile, JobTarget.resolve(profile, jobFlag, branchFlag))
 
-        if (profile.jobs.isEmpty()) {
+        if (scope.isEmpty) {
             renderSnapshot(
                 ctx,
-                profile,
+                scope,
                 StatusSnapshotJson(profile = profile.name, url = profile.url, capturedAtMillis = ctx.deps.nowMillis()),
             )
             return
@@ -50,10 +54,10 @@ class StatusCommand : JksSubcommand(name = "status") {
         ctx.openClient(profile).use { client ->
             runWithInterruptExit {
                 runBlocking {
-                    val first = fetchSnapshot(ctx, client, profile)
-                    renderSnapshot(ctx, profile, first)
+                    val first = fetchSnapshot(ctx, client, scope)
+                    renderSnapshot(ctx, scope, first)
                     if (!watchFlag) return@runBlocking
-                    runWatchLoop(ctx, client, profile, intervalMs, first)
+                    runWatchLoop(ctx, client, scope, intervalMs, first)
                 }
             }
         }
@@ -83,6 +87,7 @@ class StatusCommand : JksSubcommand(name = "status") {
     }
 
     private fun validateOptions(ctx: CliContext): Long {
+        JobTarget.requireJobForBranch(jobFlag, branchFlag)
         requireUsage(limit in 1..MAX_FAILURE_LIMIT) {
             "--limit must be between 1 and $MAX_FAILURE_LIMIT, got $limit"
         }
@@ -96,17 +101,17 @@ class StatusCommand : JksSubcommand(name = "status") {
     private suspend fun runWatchLoop(
         ctx: CliContext,
         client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        scope: StatusScope,
         intervalMs: Long,
         initial: StatusSnapshotJson,
     ) {
         var lastSnapshot = initial
         while (true) {
             ctx.deps.sleepMillis(intervalMs)
-            val next = refreshOrMarkStale(ctx, client, profile, lastSnapshot)
+            val next = refreshOrMarkStale(ctx, client, scope, lastSnapshot)
             lastSnapshot = next
             if (!ctx.global.json && !ctx.global.quiet) echoStyled("")
-            renderSnapshot(ctx, profile, next)
+            renderSnapshot(ctx, scope, next)
         }
     }
 
@@ -114,11 +119,11 @@ class StatusCommand : JksSubcommand(name = "status") {
     private suspend fun refreshOrMarkStale(
         ctx: CliContext,
         client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        scope: StatusScope,
         lastSnapshot: StatusSnapshotJson,
     ): StatusSnapshotJson =
         try {
-            fetchSnapshot(ctx, client, profile)
+            fetchSnapshot(ctx, client, scope)
         } catch (e: RuntimeJksException) {
             lastSnapshot.copy(
                 stale = true,
@@ -129,20 +134,25 @@ class StatusCommand : JksSubcommand(name = "status") {
     private suspend fun fetchSnapshot(
         ctx: CliContext,
         client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        scope: StatusScope,
     ): StatusSnapshotJson {
         val nowMillis = ctx.deps.nowMillis()
         val scanDepth = maxOf(limit, DEFAULT_SCAN_BUILDS)
         val warnings = WarningLog(ctx::warn)
-        val collected =
-            RunDiscovery.collectAllConfiguredSnapshot(
-                client = client,
-                profile = profile,
-                buildsPerJob = scanDepth,
-                includeQueue = true,
-                onWarning = warnings::warn,
-            )
-        return buildSnapshotJson(client, profile, collected.runs, nowMillis).copy(warnings = warnings.messages)
+        val runs =
+            if (scope.target != null) {
+                RunDiscovery.collectRunsForJob(client, scope.profile, scope.target.query(scanDepth))
+            } else {
+                RunDiscovery.collectAllConfiguredSnapshot(
+                    client = client,
+                    profile = scope.profile,
+                    buildsPerJob = scanDepth,
+                    includeQueue = true,
+                    onWarning = warnings::warn,
+                ).runs
+            }
+        return buildSnapshotJson(client, scope.profile, runs, nowMillis)
+            .copy(target = scope.target?.label, warnings = warnings.messages)
     }
 
     private suspend fun buildSnapshotJson(
@@ -155,13 +165,14 @@ class StatusCommand : JksSubcommand(name = "status") {
         val activeRuns = ordered.filter { it.status.isActive }
         val failureRuns = ordered.filter { it.status in FAILURE_STATUSES }.take(limit)
         val activeEntries = fetchActiveEntriesConcurrently(client, profile, activeRuns, nowMillis)
-        val failureEntries = failureRuns.map { toFailureEntry(it, nowMillis) }
+        val finishedRuns = if (allFlag) ordered.filterNot { it.status.isActive }.take(limit) else emptyList()
         return StatusSnapshotJson(
             profile = profile.name,
             url = profile.url,
             capturedAtMillis = nowMillis,
             active = activeEntries,
-            recentFailures = failureEntries,
+            recentFailures = failureRuns.map { toFinishedEntry(it, nowMillis) },
+            recentRuns = finishedRuns.map { toFinishedEntry(it, nowMillis) },
         )
     }
 
@@ -216,7 +227,7 @@ class StatusCommand : JksSubcommand(name = "status") {
         return (active ?: wfApi.stages.lastOrNull())?.name
     }
 
-    private fun toFailureEntry(
+    private fun toFinishedEntry(
         run: RunSummary,
         nowMillis: Long,
     ): StatusRunJson {
@@ -251,19 +262,19 @@ class StatusCommand : JksSubcommand(name = "status") {
 
     private fun renderSnapshot(
         ctx: CliContext,
-        profile: ResolvedProfileConfig,
+        scope: StatusScope,
         snapshot: StatusSnapshotJson,
     ) {
         when {
             ctx.global.json ->
                 echoMachine(JsonCodec.encode(StatusSnapshotJson.serializer(), snapshot, pretty = !watchFlag))
             ctx.global.quiet -> renderQuiet(snapshot)
-            else -> renderHuman(ctx, profile, snapshot)
+            else -> renderHuman(ctx, scope, snapshot)
         }
     }
 
     private fun renderQuiet(snapshot: StatusSnapshotJson) {
-        val entries = snapshot.active + snapshot.recentFailures
+        val entries = snapshot.active + if (allFlag) snapshot.recentRuns else snapshot.recentFailures
         if (snapshot.stale && entries.isEmpty()) {
             echoMachine("STALE")
             return
@@ -276,26 +287,32 @@ class StatusCommand : JksSubcommand(name = "status") {
 
     private fun renderHuman(
         ctx: CliContext,
-        profile: ResolvedProfileConfig,
+        scope: StatusScope,
         snapshot: StatusSnapshotJson,
     ) {
         val clean = TerminalSanitizer::sanitizeCell
         echoStyled("Profile: ${clean(snapshot.profile)} (${clean(snapshot.url)})")
+        snapshot.target?.let { echoStyled("Job: ${clean(it)}") }
         if (snapshot.stale) {
             val reason = snapshot.error?.let { ": ${clean(it)}" }.orEmpty()
             echoStyled("STALE -- last refresh failed$reason")
         }
-        if (profile.jobs.isEmpty()) {
+        if (scope.isEmpty) {
+            val profileName = clean(scope.profile.name)
             echoStyled(
-                "No configured jobs in profile '${clean(profile.name)}'. " +
-                    "Run 'jks init' or add entries under 'jobs:' in profiles/${clean(profile.name)}.yaml.",
+                "No configured jobs in profile '$profileName'. " +
+                    "Run 'jks init', add entries under 'jobs:' in profiles/$profileName.yaml, or name a job with -j.",
             )
             return
         }
         val formatter = ctx.tableFormatter()
         renderActiveSection(formatter, snapshot.active)
         echoStyled("")
-        renderFailuresSection(formatter, snapshot.recentFailures)
+        if (allFlag) {
+            renderFinishedSection(formatter, "Recent runs", snapshot.recentRuns)
+        } else {
+            renderFinishedSection(formatter, "Recent failures", snapshot.recentFailures)
+        }
     }
 
     private fun renderActiveSection(
@@ -329,16 +346,17 @@ class StatusCommand : JksSubcommand(name = "status") {
         echoStyled(formatter.render(columns, rows))
     }
 
-    private fun renderFailuresSection(
+    private fun renderFinishedSection(
         formatter: AlignedTableFormatter,
-        failures: List<StatusRunJson>,
+        title: String,
+        finished: List<StatusRunJson>,
     ) {
-        echoStyled("Recent failures (${failures.size}):")
-        if (failures.isEmpty()) {
-            echoStyled("  No recent failures.")
+        echoStyled("$title (${finished.size}):")
+        if (finished.isEmpty()) {
+            echoStyled("  No ${title.lowercase()}.")
             return
         }
-        val hasTitle = failures.any { !it.title.isNullOrBlank() }
+        val hasTitle = finished.any { !it.title.isNullOrBlank() }
         val columns =
             buildList {
                 add(TableColumn("RUN"))
@@ -348,7 +366,7 @@ class StatusCommand : JksSubcommand(name = "status") {
                 if (hasTitle) add(TableColumn("TITLE", truncatable = true))
             }
         val rows =
-            failures.map { entry ->
+            finished.map { entry ->
                 buildList {
                     add(TableCell(entry.runId))
                     add(TableCell(entry.status.wireName, CellStyle.forRunStatus(entry.status)))
@@ -358,6 +376,15 @@ class StatusCommand : JksSubcommand(name = "status") {
                 }
             }
         echoStyled(formatter.render(columns, rows))
+    }
+
+    /** What the dashboard covers: every configured job, or only [target]. */
+    private class StatusScope(
+        val profile: ResolvedProfileConfig,
+        val target: JobTarget?,
+    ) {
+        val isEmpty: Boolean
+            get() = target == null && profile.jobs.isEmpty()
     }
 
     private companion object {

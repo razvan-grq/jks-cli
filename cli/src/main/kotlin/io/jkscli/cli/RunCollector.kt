@@ -2,6 +2,8 @@ package io.jkscli.cli
 
 import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.config.ResolvedProfileConfig
+import io.jkscli.core.model.ConfiguredJobLookup
+import io.jkscli.core.model.ConfiguredJobRef
 import io.jkscli.core.model.ForbiddenException
 import io.jkscli.core.model.JksException
 import io.jkscli.core.model.NotFoundException
@@ -71,6 +73,7 @@ internal object RunCollector {
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
         val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
+        val branchProjects = HashSet<String>()
         val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/') }
         val jobs = profile.jobs.values.filterNot { it.path.trim('/') in excludedNormalized }
         val fetched = fetchConfiguredTrees(client, profile, jobs, buildsPerJob, jobErrorPolicy)
@@ -80,9 +83,12 @@ internal object RunCollector {
             tree.builds.forEach { byId.putIfAbsent(it.runId, it) }
             tree.children.forEach { child -> child.builds.forEach { byId.putIfAbsent(it.runId, it) } }
             indexChangeRequests(tree, job.alias, crIndex)
+            if (tree.isBranchProject()) branchProjects += job.alias
         }
         if (includeQueue) {
-            collectActiveQueueRuns(client, profile).forEach { byId.putIfAbsent(it.runId, it) }
+            collectActiveQueueRuns(client, profile.name, profile)
+                .filterNot { it.child == null && it.job in branchProjects }
+                .forEach { byId.putIfAbsent(it.runId, it) }
         }
         return ConfiguredRunsSnapshot(
             runs = DownstreamAndMineResolver.attachDownstreamRefs(byId.values.toList(), profile),
@@ -146,18 +152,32 @@ internal object RunCollector {
         profile: ResolvedProfileConfig,
         query: JobRunQuery,
     ): List<RunSummary> {
-        val (fetchedRuns, matchedChildren) = fetchJobOrBranchBuildsWithChangeRequests(client, profile, query)
-        val queuedRuns =
-            if (query.includeQueue) {
-                collectActiveQueueRuns(client, profile).filter { q ->
-                    (q.job == query.jobDisplayName || q.job == query.jenkinsJobPath) &&
-                        (query.branch == null || q.child in matchedChildren)
-                }
-            } else {
-                emptyList()
-            }
-        return fetchedRuns + queuedRuns
+        val fetched = fetchJobOrBranchBuildsWithChangeRequests(client, profile, query)
+        if (!query.includeQueue) return fetched.runs
+        // COMMANDS-03: match only the job asked for, so it need not be configured and an alias for one of its
+        // branches cannot claim the entry.
+        val queued = collectActiveQueueRuns(client, profile.name, SingleJobLookup(query))
+        return fetched.runs + queued.filter { fetched.ownsQueued(it.child) }
     }
+
+    private class JobBuilds(
+        val runs: List<RunSummary>,
+        val ownsQueued: (child: String?) -> Boolean,
+    )
+
+    private class SingleJobLookup(
+        private val query: JobRunQuery,
+    ) : ConfiguredJobLookup {
+        override fun configuredJobRefs() = listOf(ConfiguredJobRef(alias = query.jobDisplayName, path = query.jenkinsJobPath))
+
+        override fun aliasForJobPath(jobPath: String): String = if (jobPath == query.jenkinsJobPath) query.jobDisplayName else jobPath
+
+        override fun fullPathForJobRef(jobRef: String): String = if (jobRef == query.jobDisplayName) query.jenkinsJobPath else jobRef
+    }
+
+    /** Whether builds belong to the branches, so a queue entry for the job itself is a scan for branches (`COMMANDS-03`). */
+    private fun JobTreeItem.isBranchProject(): Boolean =
+        builds.isEmpty() && (children.isNotEmpty() || clazz.orEmpty().endsWith("MultiBranchProject"))
 
     private fun indexChangeRequests(
         tree: JobTreeItem,
@@ -201,7 +221,7 @@ internal object RunCollector {
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         query: JobRunQuery,
-    ): Pair<List<RunSummary>, Set<String>> {
+    ): JobBuilds {
         val aliasResolver: (String) -> String = { path ->
             if (path == query.jenkinsJobPath) query.jobDisplayName else profile.aliasForJobPath(path)
         }
@@ -209,7 +229,8 @@ internal object RunCollector {
         if (branch == null) {
             val tree = fetchTreeOrNull(client, query.jenkinsJobPath, query.limit, profile, aliasResolver, query.allowNotFound)
             val all = if (tree != null) tree.builds + tree.children.flatMap(JobTreeItem::builds) else emptyList()
-            return all to emptySet()
+            val scansForBranches = tree?.isBranchProject() == true
+            return JobBuilds(all) { child -> child != null || !scansForBranches }
         }
 
         // COMMANDS-02: inspect multibranch tree so branch listings include both the branch child
@@ -218,7 +239,7 @@ internal object RunCollector {
         extractMatchingBranchBuilds(tree, branch)?.let { return it }
 
         val fallback = fetchBranchFallbackRuns(client, profile, query, branch)
-        return fallback to setOf(branch)
+        return JobBuilds(fallback) { it == branch }
     }
 
     private suspend fun fetchBranchFallbackRuns(
@@ -242,7 +263,7 @@ internal object RunCollector {
     private fun extractMatchingBranchBuilds(
         tree: JobTreeItem?,
         branch: String,
-    ): Pair<List<RunSummary>, Set<String>>? {
+    ): JobBuilds? {
         if (tree == null || tree.children.isEmpty()) return null
         val matchingChildren =
             tree.children.filter { child ->
@@ -255,12 +276,13 @@ internal object RunCollector {
                 matchingChildren.forEach { add(it.decodedName) }
                 add(branch)
             }
-        return matchingChildren.flatMap(JobTreeItem::builds) to childNames
+        return JobBuilds(matchingChildren.flatMap(JobTreeItem::builds)) { it in childNames }
     }
 
     private suspend fun collectActiveQueueRuns(
         client: JenkinsClient,
-        profile: ResolvedProfileConfig,
+        profileName: String,
+        jobs: ConfiguredJobLookup,
     ): List<RunSummary> {
         // COMMANDS-07: never swallow auth/forbidden/server errors; only degrade if the queue endpoint itself is 404.
         val queueItems =
@@ -273,7 +295,7 @@ internal object RunCollector {
             if (item.cancelled || item.executableNumber != null) {
                 null
             } else {
-                QueueTaskMatcher.queueItemToRunSummary(item, profile.name, profile, client.config.normalizedBaseUrl)
+                QueueTaskMatcher.queueItemToRunSummary(item, profileName, jobs, client.config.normalizedBaseUrl)
             }
         }
     }

@@ -73,13 +73,13 @@ internal class RunPoller(
         val completed =
             buildList {
                 while (pending.isNotEmpty()) {
-                    addAll(pollSinglePass(pending, options))
+                    addAll(pollPass(pending, options))
                     if (pending.isEmpty()) break
                     if (isPastDeadline(options.deadlineMs)) {
                         addAll(buildTimeoutEntries(pending, options.streamHumanEntries))
                         break
                     }
-                    ctx.deps.sleepMillis(computeClampedSleepMillis(options.intervalMs, options.deadlineMs))
+                    sleepUntilNextPass(options)
                 }
             }
 
@@ -91,7 +91,8 @@ internal class RunPoller(
         )
     }
 
-    private suspend fun pollSinglePass(
+    /** Polls every pending target once, removing and returning those that finished. */
+    suspend fun pollPass(
         pending: MutableList<WatchedTarget>,
         options: WatchPollOptions,
     ): List<WatchResultEntryJson> {
@@ -344,6 +345,9 @@ internal class RunPoller(
         return result.directory.toString()
     }
 
+    suspend fun sleepUntilNextPass(options: WatchPollOptions) =
+        ctx.deps.sleepMillis(computeClampedSleepMillis(options.intervalMs, options.deadlineMs))
+
     private fun computeClampedSleepMillis(
         intervalMs: Long,
         deadlineMs: Long?,
@@ -353,7 +357,7 @@ internal class RunPoller(
         return minOf(intervalMs, remaining)
     }
 
-    private fun buildTimeoutEntries(
+    fun buildTimeoutEntries(
         pending: List<WatchedTarget>,
         streamHumanEntries: Boolean,
     ): List<WatchResultEntryJson> =
@@ -378,6 +382,6 @@ internal class RunPoller(
         }
     }
 
-    private fun isPastDeadline(deadlineMs: Long?): Boolean =
+    fun isPastDeadline(deadlineMs: Long?): Boolean =
         deadlineMs != null && ctx.deps.nowMillis() >= deadlineMs
 }

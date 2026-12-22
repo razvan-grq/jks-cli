@@ -35,14 +35,24 @@ irm https://raw.githubusercontent.com/razvan-grq/jks-cli/main/scripts/install.ps
 
 See [docs/setup-and-notes.md](docs/setup-and-notes.md) for macOS Gatekeeper, Windows VC++ Redistributable, SLSA provenance verification, and Jenkins read-only role setup.
 
+### Using jks with AI agents
+
+An agent doesn't find the skill by itself. Save it into the agent's skills folder; it always matches the installed version:
+
+```sh
+jks skill -o <agent-skills-folder>/jks-jenkins-cli/SKILL.md
+```
+
 ## Quickstart
 
 ```sh
 jks init                                       # interactive setup: profile, login, single job mapping
 jks status                                     # active runs, current stage, elapsed time & recent failures
 jks status --watch                             # live refresh (keeps last snapshot visibly STALE on transient errors)
+jks status -j service-a --all --watch          # one job, anyone's branches, successful runs too (-b for one branch)
 jks run list --mine                            # auto-infers job/branch from git
 jks run watch --notify=failure --timeout 20m   # opt-in foreground desktop alert
+jks run watch -j service-a -b PR-42 --follow --notify   # alert on every new build until you stop it
 jks run log service-a#14 --tail 200
 jks run start --alias smoke --dry-run          # -all edition only
 ```

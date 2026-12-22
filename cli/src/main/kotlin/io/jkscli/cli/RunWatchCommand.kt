@@ -6,30 +6,36 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.optionalValue
 import io.jkscli.core.config.ContextResolver
+import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.io.JsonCodec
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.NotifyMode
-import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
 import io.jkscli.core.model.Slugger
 import io.jkscli.core.model.Spec
 import io.jkscli.core.model.requireUsage
+import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.RunArchiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
 /**
- * Watches a single run (`jks run watch <run>`) or all currently active runs in `--mine`
- * (`jks run watch`) using [RunPoller] (`COMMANDS-06`, `COMMANDS-07`, `COMMANDS-10`, `IO-04`, `CLI-08`, `CLI-09`).
+ * Watches a single run (`jks run watch <run>`), the latest or every new run of a job (`-j`, `--follow`), or all
+ * currently active runs in `--mine` (`jks run watch`) using [RunPoller]
+ * (`COMMANDS-06`, `COMMANDS-07`, `COMMANDS-10`, `COMMANDS-12`, `IO-04`, `CLI-08`, `CLI-09`).
  */
-@Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "COMMANDS-10", "IO-04", "API-03", "CLI-08", "CLI-09", "RELEASE-05")
+@Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "COMMANDS-10", "COMMANDS-12", "IO-04", "API-03", "CLI-08", "CLI-09", "RELEASE-05")
 class RunWatchCommand : JksSubcommand(name = "watch") {
     private val runArg by argument(name = "run", help = "$RUN_ID_ARG_HELP (omit to watch all active runs in --mine)").optional()
+    private val jobFlag by option("-j", "--job", help = "Watch the latest run of this job (alias or Jenkins path)")
+    private val branchFlag by option("-b", "--branch", help = BRANCH_OPTION_HELP)
+    private val followFlag by option("--follow", help = "Keep watching --job: report every new build until stopped").flag()
     private val saveDir by option("--save", help = "Save completed run(s) to this directory")
     private val intervalRaw by option("--interval", help = "Poll interval (default 20s)").default("20s")
     private val timeoutRaw by option("--timeout", help = "Maximum watch duration (default: none)")
@@ -45,25 +51,43 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
 
     override fun run() {
         val ctx = effectiveContext()
-        val notifyMode = validateNotifyOption()
-        val intervalMs = validateInterval(ctx)
-        val deadlineMs =
-            timeoutRaw?.let {
-                DurationParser.computeDeadlineMillis(ctx.deps.nowMillis(), DurationParser.parseMillis(it))
-            }
+        validateSelection()
+        val timing =
+            WatchTiming(
+                notifyMode = validateNotifyOption(),
+                intervalMs = validateInterval(ctx),
+                deadlineMs =
+                    timeoutRaw?.let {
+                        DurationParser.computeDeadlineMillis(ctx.deps.nowMillis(), DurationParser.parseMillis(it))
+                    },
+            )
 
-        val runTarget = runArg
-        val watchOutcome =
-            if (runTarget != null) {
-                watchSingleRun(ctx, runTarget, intervalMs, deadlineMs, notifyMode)
-            } else {
-                watchAllMine(ctx, intervalMs, deadlineMs, notifyMode)
-            }
-
-        renderOutcome(ctx, watchOutcome)
-        if (watchOutcome.exitCode != ExitCode.SUCCESS.code) {
-            throw ProgramResult(watchOutcome.exitCode)
+        val exitCode = watchSelection(ctx, timing)
+        if (exitCode != ExitCode.SUCCESS.code) {
+            throw ProgramResult(exitCode)
         }
+    }
+
+    private fun watchSelection(
+        ctx: CliContext,
+        timing: WatchTiming,
+    ): Int {
+        runArg?.let { return render(ctx, watchSingleRun(ctx, it, timing)) }
+        val profile = ctx.resolveProfile()
+        val jobTarget = JobTarget.resolve(profile, jobFlag, branchFlag)
+        return when {
+            jobTarget == null -> render(ctx, watchAllMine(ctx, profile, timing))
+            followFlag -> followJob(ctx, profile, jobTarget, timing).code
+            else -> render(ctx, watchLatest(ctx, profile, jobTarget, timing))
+        }
+    }
+
+    private fun validateSelection() {
+        requireUsage(runArg == null || (jobFlag == null && branchFlag == null && !followFlag)) {
+            "Name either one run or a job (-j/--job, -b/--branch, --follow), not both"
+        }
+        JobTarget.requireJobForBranch(jobFlag, branchFlag)
+        requireUsage(!followFlag || jobFlag != null) { "--follow needs a job: add -j/--job" }
     }
 
     private fun validateNotifyOption(): NotifyMode? {
@@ -84,21 +108,9 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
     private fun watchSingleRun(
         ctx: CliContext,
         rawRunId: String,
-        intervalMs: Long,
-        deadlineMs: Long?,
-        notifyMode: NotifyMode?,
+        timing: WatchTiming,
     ): RunWatchJson {
         val input = ctx.resolveRunInput(rawRunId)
-        // IO-04: validate single-run `--save` target before polling starts (exit 10 on unusable/foreign target).
-        saveDir?.let { rawDir ->
-            val expectedRunId =
-                if (input.runId.ref is RunRef.BuildNumber) {
-                    RunId(null, input.jobDisplayName, input.runId.child, input.runId.ref).canonical()
-                } else {
-                    null
-                }
-            RunArchiver.checkSaveTarget(Path.of(rawDir), expectedRunId = expectedRunId)
-        }
         val target =
             WatchedTarget(
                 jenkinsJobPath = input.jenkinsJobPath,
@@ -107,36 +119,88 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                 currentRef = input.runId.ref,
                 configuredJobAlias = input.configuredJob?.alias,
             )
+        // IO-04: validate single-run `--save` target before polling starts (exit 10 on unusable/foreign target).
+        precheckSingleRunSaveTarget(target)
 
         return ctx.openClient(input.profile).use { client ->
+            runBlocking { pollTargets(ctx, client, input.profile, listOf(target), timing, multiRunLayout = false) }
+        }
+    }
+
+    /** Watches the newest run of the job or branch, reporting it at once if it has already finished (`COMMANDS-12`). */
+    private fun watchLatest(
+        ctx: CliContext,
+        profile: ResolvedProfileConfig,
+        jobTarget: JobTarget,
+        timing: WatchTiming,
+    ): RunWatchJson =
+        ctx.openClient(profile).use { client ->
             runBlocking {
-                withNotificationDispatcher(ctx, notifyMode) { dispatcher ->
-                    RunPoller(
-                        ctx = ctx,
+                val runs = RunDiscovery.collectRunsForJob(client, profile, jobTarget.query(limit = 1))
+                val latest = RunDiscovery.sortNewestFirst(runs).firstOrNull() ?: return@runBlocking nothingToWatch(profile)
+                val target = WatchedTarget.of(profile, latest)
+                precheckSingleRunSaveTarget(target)
+                notice(ctx, "Watching ${latest.runId}")
+                pollTargets(ctx, client, profile, listOf(target), timing, multiRunLayout = false)
+            }
+        }
+
+    /** Watches until `--timeout` or an interrupt, printing results as builds finish (`COMMANDS-12`). */
+    private fun followJob(
+        ctx: CliContext,
+        profile: ResolvedProfileConfig,
+        jobTarget: JobTarget,
+        timing: WatchTiming,
+    ): ExitCode {
+        saveDir?.let { ArchiveOutcomeReporter.validateMultiRunSaveRoot(Path.of(it)) }
+        return ctx.openClient(profile).use { client ->
+            runBlocking {
+                withNotificationDispatcher(ctx, timing.notifyMode) { dispatcher ->
+                    RunFollower(
                         client = client,
-                        profile = input.profile,
-                        onInfo = { echoStyled(it) },
+                        profile = profile,
+                        target = jobTarget,
+                        poller = poller(ctx, client, profile),
                         onErr = { echo(it, err = true) },
-                    ).pollTargetsSharedLoop(
-                        targets = listOf(target),
-                        intervalMs = intervalMs,
-                        deadlineMs = deadlineMs,
-                        saveRoot = saveDir?.let { Path.of(it) },
-                        multiRunLayout = false,
-                        onPassEvents = dispatcher?.let { d -> d::submitPass },
+                        onResults = { if (ctx.global.json) echoMachine(encodeFollowedResults(profile, it)) },
+                    ).follow(
+                        options =
+                            WatchPollOptions(
+                                intervalMs = timing.intervalMs,
+                                deadlineMs = timing.deadlineMs,
+                                saveRoot = saveDir?.let { Path.of(it) },
+                                multiRunLayout = true,
+                                onPassEvents = dispatcher?.let { d -> d::submitPass },
+                            ),
+                        onStarted = { active ->
+                            notice(ctx, "Following ${jobTarget.label} ($active active). Press Ctrl+C to stop.")
+                        },
                     )
                 }
             }
         }
     }
 
+    // CLI-02: one compact object per polling pass that finished a build, like `status --watch --json`.
+    private fun encodeFollowedResults(
+        profile: ResolvedProfileConfig,
+        results: List<WatchResultEntryJson>,
+    ): String =
+        JsonCodec.encode(
+            RunWatchJson.serializer(),
+            RunWatchJson(
+                profile = profile.name,
+                exitCode = ExitCode.highestSeverity(results.map { ExitCode.fromCode(it.exitCode) }).code,
+                results = results,
+            ),
+            pretty = false,
+        )
+
     private fun watchAllMine(
         ctx: CliContext,
-        intervalMs: Long,
-        deadlineMs: Long?,
-        notifyMode: NotifyMode?,
+        profile: ResolvedProfileConfig,
+        timing: WatchTiming,
     ): RunWatchJson {
-        val profile = ctx.resolveProfile()
         // IO-04: validate multi-run `--save` root before polling starts (refuse symlinks or non-directory paths).
         saveDir?.let { ArchiveOutcomeReporter.validateMultiRunSaveRoot(Path.of(it)) }
         val gitContext = ctx.gitContext()
@@ -157,35 +221,58 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
                     ).filter { it.status.isActive }
 
                 if (mineActive.isEmpty()) {
-                    return@runBlocking RunWatchJson(
-                        profile = profile.name,
-                        exitCode = ExitCode.NOTHING_TO_WATCH.code,
-                        results = emptyList(),
-                        warnings = warnings.messages,
-                    )
+                    return@runBlocking nothingToWatch(profile).copy(warnings = warnings.messages)
                 }
 
-                val targets = mineActive.map { active -> toWatchedTarget(profile, active.runId) }
+                val targets = mineActive.map { active -> WatchedTarget.of(profile, active) }
                 saveDir?.let { precheckMultiRunSaveTargets(Path.of(it), targets) }
-
-                withNotificationDispatcher(ctx, notifyMode) { dispatcher ->
-                    RunPoller(
-                        ctx = ctx,
-                        client = client,
-                        profile = profile,
-                        onInfo = { echoStyled(it) },
-                        onErr = { echo(it, err = true) },
-                    ).pollTargetsSharedLoop(
-                        targets = targets,
-                        intervalMs = intervalMs,
-                        deadlineMs = deadlineMs,
-                        saveRoot = saveDir?.let { Path.of(it) },
-                        multiRunLayout = true,
-                        onPassEvents = dispatcher?.let { d -> d::submitPass },
-                    ).copy(warnings = warnings.messages)
-                }
+                pollTargets(ctx, client, profile, targets, timing, multiRunLayout = true)
+                    .copy(warnings = warnings.messages)
             }
         }
+    }
+
+    private suspend fun pollTargets(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        targets: List<WatchedTarget>,
+        timing: WatchTiming,
+        multiRunLayout: Boolean,
+    ): RunWatchJson =
+        withNotificationDispatcher(ctx, timing.notifyMode) { dispatcher ->
+            poller(ctx, client, profile).pollTargetsSharedLoop(
+                targets = targets,
+                intervalMs = timing.intervalMs,
+                deadlineMs = timing.deadlineMs,
+                saveRoot = saveDir?.let { Path.of(it) },
+                multiRunLayout = multiRunLayout,
+                onPassEvents = dispatcher?.let { d -> d::submitPass },
+            )
+        }
+
+    private fun poller(
+        ctx: CliContext,
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+    ): RunPoller =
+        RunPoller(
+            ctx = ctx,
+            client = client,
+            profile = profile,
+            onInfo = { echoStyled(it) },
+            onErr = { echo(it, err = true) },
+        )
+
+    private fun nothingToWatch(profile: ResolvedProfileConfig): RunWatchJson =
+        RunWatchJson(profile = profile.name, exitCode = ExitCode.NOTHING_TO_WATCH.code, results = emptyList())
+
+    /** Says what was picked on the user's behalf; stderr keeps stdout limited to results. */
+    private fun notice(
+        ctx: CliContext,
+        text: String,
+    ) {
+        if (!ctx.global.quiet) echo(TerminalSanitizer.sanitizeCell(text), err = true)
     }
 
     private suspend fun <T> withNotificationDispatcher(
@@ -220,20 +307,10 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
         }
     }
 
-    private fun toWatchedTarget(
-        profile: io.jkscli.core.config.ResolvedProfileConfig,
-        rawRunId: String,
-    ): WatchedTarget {
-        val parsed = RunId.parse(rawRunId)
-        val configuredJob = profile.findJobByAliasOrPath(parsed.job)
-        val fullJobPath = configuredJob?.path ?: parsed.job
-        return WatchedTarget(
-            jenkinsJobPath = fullJobPath,
-            jobDisplayName = parsed.job,
-            child = parsed.child,
-            currentRef = parsed.ref,
-            configuredJobAlias = configuredJob?.alias,
-        )
+    private fun precheckSingleRunSaveTarget(target: WatchedTarget) {
+        val rawDir = saveDir ?: return
+        val expectedRunId = if (target.currentRef is RunRef.BuildNumber) target.canonicalRunId() else null
+        RunArchiver.checkSaveTarget(Path.of(rawDir), expectedRunId = expectedRunId)
     }
 
     private fun precheckMultiRunSaveTargets(
@@ -247,14 +324,21 @@ class RunWatchCommand : JksSubcommand(name = "watch") {
         }
     }
 
-    private fun renderOutcome(
+    private fun render(
         ctx: CliContext,
         outcome: RunWatchJson,
-    ) {
+    ): Int {
         when {
             ctx.global.json -> echoMachine(JsonCodec.encode(RunWatchJson.serializer(), outcome))
             outcome.results.isEmpty() && !ctx.global.quiet -> echo("Nothing active to watch.")
             else -> Unit // Non-JSON entries were already streamed immediately as each run completed.
         }
+        return outcome.exitCode
     }
+
+    private data class WatchTiming(
+        val notifyMode: NotifyMode?,
+        val intervalMs: Long,
+        val deadlineMs: Long?,
+    )
 }

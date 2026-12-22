@@ -2,6 +2,7 @@ package io.jkscli.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.CliktError
+import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.ProgramResult
@@ -29,6 +30,9 @@ class JksCommand(
 
     override val invokeWithoutSubcommand: Boolean = true
 
+    // CLI-05: an agent that only finds the binary still learns where its rules are.
+    override fun helpEpilog(context: Context): String = "AI agents: run 'jks skill' first and follow it."
+
     init {
         versionOption(readCliVersion(readOnly))
         val commands =
@@ -40,6 +44,7 @@ class JksCommand(
                 add(JobCommand())
                 add(AliasCommand())
                 add(CompletionCommand())
+                add(SkillCommand())
                 if (!readOnly) {
                     add(ApiCommand())
                 }

@@ -6,7 +6,12 @@ import com.github.ajalt.clikt.testing.test
 import io.jkscli.core.model.AuthException
 import io.jkscli.core.model.ExitCode
 import io.jkscli.core.model.Spec
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -101,6 +106,26 @@ class JksCommandTest {
         assertTrue(text.contains("--timeout"), "SKILL.md must document polling --timeout discipline")
         assertTrue(text.contains("untrusted"), "SKILL.md must warn about untrusted Jenkins outputs")
         assertTrue(text.contains("schema_version"), "SKILL.md must document --json schema_version")
+    }
+
+    @Test
+    @Spec("CLI-05", "IO-01")
+    fun `skill prints the repository SKILL doc byte for byte in both editions and help points to it`(
+        @TempDir dir: Path,
+    ) {
+        val expected = Files.readAllBytes(listOf(Path.of("SKILL.md"), Path.of("..", "SKILL.md")).first(Files::isRegularFile))
+        for (readOnly in listOf(false, true)) {
+            val stdout = ByteArrayOutputStream()
+            val deps = CliDependencies(rawOut = stdout, configDirProvider = { error("must not read the config") })
+            assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(deps, readOnly), arrayOf("skill")))
+            assertContentEquals(expected, stdout.toByteArray())
+
+            val file = dir.resolve("skills-$readOnly/jks-jenkins-cli/SKILL.md")
+            assertEquals(ExitCode.SUCCESS.code, executeWithExitTrap(JksCommand(deps, readOnly), arrayOf("skill", "-o", "$file")))
+            assertContentEquals(expected, Files.readAllBytes(file))
+
+            assertTrue(JksCommand(readOnly = readOnly).test("--help").stdout.contains("AI agents: run 'jks skill' first"))
+        }
     }
 
     @Test

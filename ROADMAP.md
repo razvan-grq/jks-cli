@@ -13,6 +13,7 @@ Start with two questions developers ask after a push.
 |---|---|---|---|
 | 0.5.0 | Interactive setup (`jks init`, `CONFIG-07`) | Shipped in `v0.6.0` | Go from a fresh install to the first build list without editing YAML |
 | 0.6.0 | Desktop notifications (`CLI-08`/`09`, `COMMANDS-10`, `RELEASE-05`) & `jks status` (`COMMANDS-11`) | Shipped in `v0.6.0` | Watch active runs/failures and get notified when builds finish |
+| 0.7.0 | One job or branch in `jks status` and `run watch`, `--follow` (`COMMANDS-11`/`12`) & `jks skill` (`CLI-05`) | On `main` | Keep an eye on a project or merge request, whoever starts its builds |
 | 1.0.0 | Stable CLI and JSON contracts | Next (dogfooding) | Rely on workflows verified in daily use |
 | After 1.0 | Jenkins URLs, live logs and failed tests | Proposed | Follow a shared build link through to the failing test |
 | After 1.0 | Offline comparison (`COMMANDS-09`) | Proposed | Explain changes between saved runs offline |

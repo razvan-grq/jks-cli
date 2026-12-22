@@ -53,6 +53,8 @@ description: Use the `jks` CLI safely to inspect, watch, archive, and (with expl
 ```bash
 jks init                                      # Interactive single-repo/job setup (human TTY only; exits 10 without TTY)
 jks status [--limit 5] --json                 # Profile snapshot: active runs, current stage, elapsed time & recent failures
+jks status -j service-a [-b feature/x] --json # Only one job or branch, whoever started the runs (`target` names it)
+jks status -j service-a --all --json          # Also list successful runs in `recent_runs`
 jks status --watch [--interval 10s] --json    # Refresh loop (emits NDJSON; marks transient refresh failures STALE)
 jks auth login -P work [--store file|keychain] # Interactive login (hidden prompt; exits 11 without TTY)
 jks auth status --json                        # Verify active profile authentication
@@ -78,6 +80,8 @@ jks run view service-a:feature/x#14 --json
 # Watch one run or all active runs in --mine (ALWAYS pass --timeout!)
 jks run watch service-a:feature/x#14 --timeout 20m --json
 jks run watch --timeout 20m --json
+jks run watch -j service-a -b feature/x --timeout 20m --json       # latest run of a job/branch; finished runs report at once
+jks run watch -j service-a -b feature/x --follow --timeout 2h --json   # every new build; one JSON object per line as builds finish
 jks run watch service-a#14 --timeout 20m --save ./run-14 --json
 jks run watch service-a#14 --timeout 20m --notify --json          # opt-in foreground desktop alert (all outcomes)
 jks run watch --timeout 20m --notify=failure --json                # alert only on FAILURE/UNSTABLE
@@ -128,7 +132,7 @@ Tool errors (`10`–`15`) **never** overlap with Jenkins build or watch outcomes
 | `3` | Build ended `ABORTED` | Report to user |
 | `4` | Build ended `NOT_BUILT` | Report to user |
 | `5` | Queue item cancelled before build start | Report to user |
-| `6` | `run watch` found nothing active to watch | Check `run list --mine --json` |
+| `6` | `run watch` found nothing to watch | Check `run list --mine --json` |
 | `7` | `run watch --timeout` exceeded while still active | Report run ID(s) still running; ask user whether to keep watching |
 | `10` | Usage / validation / unknown param / policy refusal | Fix command flags or report validation message |
 | `11` | Auth missing/rejected (`HTTP 401`), origin mismatch, or disallowed HTTP | Ask user to run `jks auth login` |

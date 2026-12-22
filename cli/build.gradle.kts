@@ -34,6 +34,13 @@ val generateVersionResource =
         }
     }
 
+// CLI-05: `jks skill` prints the repository's SKILL.md, so the binary always carries its own version of it.
+tasks.named<ProcessResources>("processResources") {
+    from(isolated.rootProject.projectDirectory.file("SKILL.md")) {
+        rename { "jks-skill.md" }
+    }
+}
+
 sourceSets.named("main") {
     resources.srcDir(generateVersionResource.map { layout.buildDirectory.dir("generated/jks-version").get() })
 }

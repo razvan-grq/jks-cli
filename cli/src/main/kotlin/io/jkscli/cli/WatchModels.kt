@@ -1,7 +1,9 @@
 package io.jkscli.cli
 
+import io.jkscli.core.config.ResolvedProfileConfig
 import io.jkscli.core.model.RunId
 import io.jkscli.core.model.RunRef
+import io.jkscli.core.model.RunSummary
 import io.jkscli.core.model.WatchCompletionEvent
 import java.nio.file.Path
 
@@ -28,14 +30,31 @@ internal data class WatchedTarget(
      * failures are retried for about [WATCH_OUTAGE_TOLERANCE_MILLIS] so an outage does not end the watch.
      */
     fun maxTransientRetries(intervalMs: Long): Int =
-        if (hasBeenPolled) {
-            (WATCH_OUTAGE_TOLERANCE_MILLIS / intervalMs.coerceAtLeast(1L))
-                .coerceIn(MAX_TRANSIENT_POLL_RETRIES.toLong(), MAX_WATCH_OUTAGE_RETRIES)
-                .toInt()
-        } else {
-            MAX_TRANSIENT_POLL_RETRIES
+        if (hasBeenPolled) outageRetries(intervalMs) else MAX_TRANSIENT_POLL_RETRIES
+
+    companion object {
+        fun of(
+            profile: ResolvedProfileConfig,
+            run: RunSummary,
+        ): WatchedTarget {
+            val parsed = RunId.parse(run.runId)
+            val configuredJob = profile.findJobByAliasOrPath(parsed.job)
+            return WatchedTarget(
+                jenkinsJobPath = configuredJob?.path ?: parsed.job,
+                jobDisplayName = parsed.job,
+                child = parsed.child,
+                currentRef = parsed.ref,
+                configuredJobAlias = configuredJob?.alias,
+            )
         }
+    }
 }
+
+/** `COMMANDS-07`: consecutive failures to retry, about [WATCH_OUTAGE_TOLERANCE_MILLIS] at this interval. */
+internal fun outageRetries(intervalMs: Long): Int =
+    (WATCH_OUTAGE_TOLERANCE_MILLIS / intervalMs.coerceAtLeast(1L))
+        .coerceIn(MAX_TRANSIENT_POLL_RETRIES.toLong(), MAX_WATCH_OUTAGE_RETRIES)
+        .toInt()
 
 internal data class WatchPollOptions(
     val intervalMs: Long,

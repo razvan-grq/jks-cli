@@ -223,10 +223,13 @@ data class StatusSnapshotJson(
     val url: String,
     @SerialName("captured_at_millis")
     val capturedAtMillis: Long,
+    val target: String? = null,
     val stale: Boolean = false,
     val error: String? = null,
     val active: List<StatusRunJson> = emptyList(),
     @SerialName("recent_failures")
     val recentFailures: List<StatusRunJson> = emptyList(),
+    @SerialName("recent_runs")
+    val recentRuns: List<StatusRunJson> = emptyList(),
     val warnings: List<String> = emptyList(),
 )

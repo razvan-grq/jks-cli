@@ -9,7 +9,7 @@
 | `3` | Jenkins build ended `ABORTED` |
 | `4` | Jenkins build ended `NOT_BUILT` |
 | `5` | Queued item cancelled before receiving a build number |
-| `6` | Nothing active to watch (`run watch` with no `<run>` found zero active builds) |
+| `6` | Nothing to watch (`run watch` with no `<run>` found zero active builds, or `-j` found no build) |
 | `7` | Watch timed out (`--timeout` exceeded while build remained active) |
 | `10` | CLI usage error, invalid target/run ID, ambiguous `repo_match`, conflicting flags, policy/validation error |
 | `11` | Authentication required, rejected (`HTTP 401`), origin mismatch, or disallowed plain HTTP |
@@ -49,8 +49,9 @@
 ### CLI-05 — Companion agent skill (`SKILL.md`)
 - **Axes:** `contract` | `0.2` | `should` | `verified-test`
 - **Rule:** Publish a companion `SKILL.md` documenting commands, `--json` schemas, exit codes, `jks api`, polling discipline (`--timeout`), explicit user consent (`TRIGGER-08`), and treating Jenkins logs/job metadata as untrusted data (prompt-injection awareness).
+- **Rule:** Both editions embed the `SKILL.md` they were built with. `jks skill` prints it byte for byte without reading any configuration, `jks skill -o <file>` writes it atomically, and `jks --help` and both installers point AI agents to it. Installers never write into an agent's own folders.
 - **Done when:** `SKILL.md` is verified against live `0.2` CLI output and published in the repository.
-- **Verified by:** `SKILL.md`, `.github/workflows/release.yml`
+- **Verified by:** `SKILL.md`, `JksCommandTest`, `.github/scripts/verify-native.sh`, `.github/workflows/release.yml`
 
 ### CLI-06 — Terminal control-sequence filtering on interactive TTYs
 - **Axes:** `invariant` | `0.1` | `should` | `verified-test`

@@ -19,7 +19,7 @@ Every requirement card is cataloged across four independent axes:
 |---|---|---|---|
 | **Domain** | ID prefix (owning subsystem) | `AUTH` · `CONFIG` · `NAMING` · `COMMANDS` · `IO` · `API` · `TRIGGER` · `CLI` · `RELEASE` | Stable namespaces; adding items never renumbers another domain. |
 | **Kind** | Nature of rule / review lens *(curated, open to careful evolution)* | `contract` · `invariant` · `compat` · `ops` | `contract`: CLI UX/output; `invariant`: security/safety/integrity; `compat`: Jenkins/plugin/OS/FS quirks; `ops`: timeouts/concurrency/rate/release. |
-| **Scope** | Target SemVer & Priority | Target: `0.1` · `0.2` · `0.3` · `0.4` · `0.5` · `0.6` · `1.0`<br>Priority: `must` · `should` · `later` | A `must` blocks cutting `0.y.0`; a `should` may slip to `0.y.z` patch. |
+| **Scope** | Target SemVer & Priority | Target: `0.1` · `0.2` · `0.3` · `0.4` · `0.5` · `0.6` · `0.7` · `1.0`<br>Priority: `must` · `should` · `later` | A `must` blocks cutting `0.y.0`; a `should` may slip to `0.y.z` patch. |
 | **Evidence** | Epistemic proof level | `verified-live` · `verified-test` · `unverified` · `planned` | Distinguishes real Jenkins / native binary proof from offline tests and unbuilt plans. |
 
 ## 3. Versioning & Release Roadmap (Honest Pre-1.0 SemVer)
@@ -30,6 +30,7 @@ Every requirement card is cataloged across four independent axes:
 - **`0.4.0`** — `AUTH-08` pluggable credential backends (`token_cmd`, macOS Keychain, Linux Secret Service, Windows DPAPI) + security/streaming/CI hardening. *(Post-1.0 / on-demand only: `COMMANDS-09` `run abort`/`replay`/`compare`.)*
 - **`0.5.0`** — Interactive setup (`jks init`, `CONFIG-07`) in both editions. See [ROADMAP.md](../ROADMAP.md#050--interactive-setup).
 - **`0.6.0`** — Opt-in desktop alerts during `run watch` (`CLI-08`, `CLI-09`, `COMMANDS-10`, `RELEASE-05`) and `jks status` (`COMMANDS-11`) in both editions. See [implementation brief](../docs/0.6.0-notifications.md).
+- **`0.7.0`** — Dashboards and alerts for one job or branch (`status -j`, `run watch -j`, `--follow`: `COMMANDS-11`, `COMMANDS-12`) and the built-in agent skill (`jks skill`, `CLI-05`) in both editions.
 - **`1.0.0` (GA)** — Cut only once all `must` specs are implemented **and** proven in real daily use (including real corporate Jenkins instances) with `Evidence: verified-live`, frozen CLI grammar, and stable `--json` `schema_version: 1`. Classic SemVer (`MAJOR.MINOR.PATCH`) applies from `1.0.0` onward.
 
 ## 4. Non-Goals (Pre-1.0)
@@ -44,7 +45,7 @@ Every requirement card is cataloged across four independent axes:
 | [AUTH.md](AUTH.md) | Credentials, TLS, loopback, redirects | `AUTH-01`..`AUTH-08` | `0.4` complete (`AUTH-08` `verified-live` on macOS Keychain + `token_cmd`) |
 | [CONFIG.md](CONFIG.md) | YAML layout, profiles, isolation, git inference, `jks init` | `CONFIG-01`..`CONFIG-07` | `0.5` complete (`CONFIG-07` `verified-test`) |
 | [NAMING.md](NAMING.md) | Run IDs, target grammar, `NameEncoder`, slugs | `NAMING-01`..`NAMING-03` | `0.1`/`0.2` complete (`verified-live` on 8-branch Jenkins `2.580.3`) |
-| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, `status`, discovery, retries | `COMMANDS-01`..`COMMANDS-11` | `0.6` implemented (`COMMANDS-10`/`11` `verified-test`; `COMMANDS-09` deferred/later) |
+| [COMMANDS.md](COMMANDS.md) | `run list/view/watch/params`, `status`, discovery, retries | `COMMANDS-01`..`COMMANDS-12` | `0.6` implemented (`COMMANDS-10`..`12` `verified-test`; `COMMANDS-09` deferred/later) |
 | [IO.md](IO.md) | Byte-exact streaming, safe downloads, atomic archives | `IO-01`..`IO-05` | `0.1`/`0.2` complete |
 | [API.md](API.md) | `jks api` structural allowlist, scoping, timeouts, proxy | `API-01`..`API-04` | `0.2` complete (`EnvProxySelector` + `NO_PROXY`) |
 | [TRIGGER.md](TRIGGER.md) | `job`, `alias`, `run start`, MR/PR, safety guards | `TRIGGER-01`..`TRIGGER-08` | `0.2` complete (`verified-live` on local Jenkins LTS) |

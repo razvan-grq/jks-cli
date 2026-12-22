@@ -209,7 +209,10 @@ done
 
 VER="$("${INSTALL_DIR}/jks" --version)"
 echo "Installed: ${VER} -> ${INSTALL_DIR}/jks"
-echo "Companion docs & agent skill: ${SHARE_DIR}/SKILL.md"
+echo "Companion docs: ${SHARE_DIR}"
+if [ -f "${SHARE_DIR}/SKILL.md" ]; then
+    echo "Using an AI agent? Copy ${SHARE_DIR}/SKILL.md into its skills folder so it uses jks safely."
+fi
 
 case ":${PATH}:" in
     *":${INSTALL_DIR}:"*) ;;

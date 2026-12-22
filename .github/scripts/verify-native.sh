@@ -74,6 +74,9 @@ PY
 echo "==> Checking --help exits 0:"
 "$BIN" --help >/dev/null
 
+echo "==> Checking that the embedded agent skill matches SKILL.md:"
+"$BIN" skill | cmp - "$(dirname "${BASH_SOURCE[0]}")/../../SKILL.md"
+
 if [[ -n "$EXPECTED_EDITION" && "$EXPECTED_EDITION" != "readonly" && "$EXPECTED_EDITION" != "all" ]]; then
   echo "ERROR: Invalid expected edition '$EXPECTED_EDITION' (expected 'readonly' or 'all')" >&2
   exit 1

@@ -154,6 +154,10 @@ try {
         throw "Installed binary '$installedExe' failed to start (exit $LASTEXITCODE). If missing runtime DLLs, install the Microsoft Visual C++ Redistributable (x64)."
     }
     Write-Host "Installed: $ver -> $installedExe"
+    $installedSkill = Join-Path $InstallDir "SKILL.md"
+    if (Test-Path -LiteralPath $installedSkill) {
+        Write-Host "Using an AI agent? Copy $installedSkill into its skills folder so it uses jks safely."
+    }
     Write-Host "Optional PowerShell completion: add 'jks completion powershell | Out-String | Invoke-Expression' to `$PROFILE"
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

@@ -7,6 +7,7 @@ Detailed notes moved out of the top-level [README.md](../README.md) so the landi
 `jks run watch` supports opt-in local desktop alerts in both editions via `--notify`, `--notify=all`, or `--notify=failure` (lowercase, attached with `=`; bare `--notify` means `all`). Omitting it disables notifications and OS probing completely. Not supported on `run start --watch`.
 
 - **Foreground lifetime only:** alerts stop when `jks run watch` exits; there is no background daemon or persistent subscription.
+- **Following a job or merge request:** `jks run watch -j <job> [-b <branch>] --follow --notify` alerts for every new build until you stop it. Without `--follow` it watches only the latest build.
 - **Lock-screen visibility & formatting:** notifications use title `jks` and show `Build #<n> on project <alias> <passed|failed|unstable|aborted|not built> (<duration>)` (or `Queue #q<id> on project <alias> cancelled`, or aggregate counts when multiple builds complete in one pass) — never branch names, PR titles, parameters, URLs, logs, or tokens. Plain text is used across all OSes (inline red/green colors and bold spans are not reliably supported by native helpers). OS banners may still appear on lock screens depending on OS privacy settings.
 - **Best-effort & non-blocking:** on unavailable/headless backends, permission denial, or timeout, `jks` warns once on stderr (even with `-q`/`--quiet`) and leaves stdout, JSON, archives, and exit codes unchanged.
 - **System helpers, icons & permissions:**
@@ -23,7 +24,7 @@ Recommended minimal Jenkins Role-Based Authorization (`role-strategy`) setup for
 - **Global Role:** `Overall/Read` only (do **not** grant `Overall/SystemRead`, `Credentials/*`, or `Overall/Administer`).
 - **Item Role (scoped regex to your team's folders/jobs):** `Job/Read` (plus `View/Read` if desired). Do **not** grant `Job/Build`, `Job/Cancel`, `Job/Configure`, `Job/Workspace`, `Job/ExtendedRead`, or `Run/Replay`.
 
-Copy [SKILL.md](../SKILL.md) into your project or personal agent skills directory.
+Save the built-in [SKILL.md](../SKILL.md) into your project or personal agent skills directory with `jks skill -o <agent-skills-folder>/jks-jenkins-cli/SKILL.md`, and run it again after updating `jks`.
 
 ## Platform Notes & Release Provenance
 
