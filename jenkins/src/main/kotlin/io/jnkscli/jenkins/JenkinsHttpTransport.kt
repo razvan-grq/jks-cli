@@ -103,6 +103,7 @@ internal class JenkinsHttpTransport(
         initialUrl: String,
         redirectPolicy: RedirectPolicy = RedirectPolicy(),
         headerTimeoutMillis: Long = config.requestTimeoutMillis,
+        accept: String = ANY_CONTENT_TYPE,
         consumer: suspend (HttpResponse) -> T,
     ): T {
         var currentUrl = initialUrl
@@ -114,7 +115,7 @@ internal class JenkinsHttpTransport(
                 leftBoundOrigin = true
             }
             val attachAuth = isBoundOrigin && !leftBoundOrigin
-            when (val hopResult = executeSingleGetHop(currentUrl, attachAuth, headerTimeoutMillis, consumer)) {
+            when (val hopResult = executeSingleGetHop(currentUrl, attachAuth, headerTimeoutMillis, accept, consumer)) {
                 is HopResult.Completed -> return hopResult.value
                 is HopResult.Redirect if hop < JenkinsHttpSecurity.MAX_REDIRECT_HOPS -> currentUrl = hopResult.nextUrl
                 is HopResult.Redirect -> throw maxRedirectsExceeded(initialUrl)
@@ -151,7 +152,7 @@ internal class JenkinsHttpTransport(
                 }
             }.execute { response ->
                 markHeadersReceived()
-                val body = copyChannelCapped(response.bodyAsChannel(), MAX_POST_BODY_BYTES, url)
+                val body = copyChannelCapped(response.bodyAsChannel(), MAX_POST_BODY_BYTES, url).decodeToString()
                 outcome =
                     PostOutcome(
                         statusCode = response.status.value,
@@ -190,7 +191,7 @@ internal class JenkinsHttpTransport(
         channel: ByteReadChannel,
         maxBytes: Int,
         urlForError: String,
-    ): String {
+    ): ByteArray {
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
         val out = ByteArrayOutputStream()
         var total = 0
@@ -203,7 +204,7 @@ internal class JenkinsHttpTransport(
                 total += read
             }
         }
-        return out.toString(Charsets.UTF_8)
+        return out.toByteArray()
     }
 
     private fun verifyHopPolicy(
@@ -244,12 +245,14 @@ internal class JenkinsHttpTransport(
         url: String,
         attachAuth: Boolean,
         headerTimeoutMillis: Long,
+        accept: String,
         consumer: suspend (HttpResponse) -> T,
     ): HopResult<T> =
         executeWithHeaderTimeout(url, "HTTP request", headerTimeoutMillis) { markHeadersReceived ->
             var outcome: HopResult<T>? = null
             httpClient.prepareGet(url) {
                 header(HttpHeaders.UserAgent, JenkinsHttpSecurity.USER_AGENT)
+                header(HttpHeaders.Accept, accept)
                 if (attachAuth) {
                     header(HttpHeaders.Authorization, basicAuthHeader)
                 } else {
@@ -346,6 +349,7 @@ internal class JenkinsHttpTransport(
 
     companion object {
         const val MAX_POST_BODY_BYTES: Int = 64 * 1024
+        private const val ANY_CONTENT_TYPE: String = "*/*"
         private const val STREAM_BUFFER_BYTES: Int = 16 * 1024
     }
 }

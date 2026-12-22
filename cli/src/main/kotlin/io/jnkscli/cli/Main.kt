@@ -11,12 +11,11 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.versionOption
+import io.jnkscli.core.model.BuildVersion
 import io.jnkscli.core.model.ExitCode
 import io.jnkscli.core.model.JnksException
 import io.jnkscli.core.model.Spec
 import io.jnkscli.core.text.displayMessage
-import io.jnkscli.core.text.nullIfBlank
-import java.util.Properties
 import kotlin.system.exitProcess
 
 class JnksCommand(
@@ -112,20 +111,8 @@ private fun mapPrintMessageExitCode(statusCode: Int): Int =
     }
 
 @Spec("RELEASE-03")
-internal fun readCliVersion(readOnly: Boolean = false): String {
-    val stream = JnksCommand::class.java.getResourceAsStream("/jnks-version.properties")
-    val baseVersion =
-        if (stream == null) {
-            "0.6.3-SNAPSHOT"
-        } else {
-            stream.use { input ->
-                val props = Properties()
-                props.load(input)
-                props.getProperty("version").nullIfBlank() ?: "0.6.3-SNAPSHOT"
-            }
-        }
-    return if (readOnly && "(read-only)" !in baseVersion) "$baseVersion (read-only)" else baseVersion
-}
+internal fun readCliVersion(readOnly: Boolean = false): String =
+    if (readOnly) "${BuildVersion.current} (read-only)" else BuildVersion.current
 
 fun main(args: Array<String>) {
     val exitCode = executeWithExitTrap(JnksCommand(), args)

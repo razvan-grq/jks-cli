@@ -34,6 +34,9 @@ internal class TailLineRingBuffer(
     private var lastByteWritten: Byte? = null
     private var retainedBytes: Long = 0L
 
+    val isFull: Boolean
+        get() = lines.size == maxLines
+
     override fun write(b: Int) {
         val byte = b.toByte()
         val line = ensureCurrentLine()
