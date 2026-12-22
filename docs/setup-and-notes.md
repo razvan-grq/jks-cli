@@ -76,7 +76,7 @@ Any other `BRANCH` value, including the job's own default, is then refused (exit
 ./gradlew check                                            # JVM build, unit & integration tests, Detekt
 ./gradlew testAggregateTestReport combinedCodeCoverageReport
 python3 .github/scripts/spec-traceability.py --check       # Spec traceability check
-./gradlew :cli:nativeCompile -PjnksEdition=readonly         # Standalone native binary (or -PjnksEdition=all)
+./gradlew :cli:nativeCompile                               # Standalone native binary, read-only like releases (full: -PjnksEdition=all)
 .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
 ```
 
