@@ -7,7 +7,7 @@
 A fast, standalone native CLI for Jenkins with `gh`/`glab` ergonomics for developers and AI coding agents.
 
 - **No JVM required:** single GraalVM native binary (~10 ms warm startup) for macOS, Linux, and Windows.
-- **Safe by default for agents:** default releases (`vX.Y.Z`) are **compile-time read-only** (`run start` and `api` omitted). Full releases ship as `vX.Y.Z-all`.
+- **Safe by default for agents:** default releases (`vX.Y.Z`) are **read-only**: they have no `run start` or `api` command. Full releases ship as `vX.Y.Z-all`.
 - **Byte-exact & scriptable:** raw byte streaming for logs/artifacts, deterministic exit codes, `--json` (`schema_version: 1`), and [SKILL.md](SKILL.md).
 
 ## Editions
