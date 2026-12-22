@@ -69,7 +69,7 @@ class DesktopNotifiersTest {
         val adapter = MacOsDesktopNotifier(runner)
         val body = """-flag "quote" 'apos' \ $(id) <b>&tag</b>"""
 
-        val res = adapter.send(DesktopNotification("jnks", body), timeoutMillis = 1_500L)
+        val res = adapter.send(DesktopNotification("Jenkins CLI", body), timeoutMillis = 1_500L)
         assertEquals(NotificationDeliveryResult.Delivered, res)
         assertEquals(1, runner.calls.size)
         val call = runner.calls.single()
@@ -79,7 +79,7 @@ class DesktopNotifiersTest {
         assertTrue(sepIndex > 0)
         // Script source before `--` must never contain user/body payload.
         assertTrue(call.command.subList(0, sepIndex).none { it.contains("$(id)") || it.contains("quote") })
-        assertEquals(listOf("jnks", body), call.command.subList(sepIndex + 1, call.command.size))
+        assertEquals(listOf("Jenkins CLI", body), call.command.subList(sepIndex + 1, call.command.size))
     }
 
     @Test
@@ -88,7 +88,7 @@ class DesktopNotifiersTest {
         // Headless Linux: no process spawned.
         val headlessRunner = RecordingProcessRunner()
         val headless = LinuxDesktopNotifier(headlessRunner, env = emptyMap(), executableLookup = { "/usr/bin/notify-send" })
-        assertEquals(NotificationDeliveryResult.Unavailable, headless.send(DesktopNotification("jnks", "ok")))
+        assertEquals(NotificationDeliveryResult.Unavailable, headless.send(DesktopNotification("Jenkins CLI", "ok")))
         assertTrue(headlessRunner.calls.isEmpty())
 
         // notify-send available: single call with `--` and XML-escaped body.
@@ -101,10 +101,10 @@ class DesktopNotifiersTest {
             )
         assertEquals(
             NotificationDeliveryResult.Delivered,
-            notify.send(DesktopNotification("jnks", "a<b>&c"), timeoutMillis = 1_800L),
+            notify.send(DesktopNotification("Jenkins CLI", "a<b>&c"), timeoutMillis = 1_800L),
         )
         assertEquals(
-            listOf("/usr/bin/notify-send", "--app-name=jnks", "--", "jnks", "a&lt;b&gt;&amp;c"),
+            listOf("/usr/bin/notify-send", "--app-name=Jenkins CLI", "--", "Jenkins CLI", "a&lt;b&gt;&amp;c"),
             notifyRunner.calls.single().command,
         )
 
@@ -118,9 +118,9 @@ class DesktopNotifiersTest {
                 executableLookup = { name -> if (name == "notify-send") "/usr/bin/notify-send" else null },
                 iconPathResolver = { fakeIcon },
             )
-        assertEquals(NotificationDeliveryResult.Delivered, iconNotify.send(DesktopNotification("jnks", "ok")))
+        assertEquals(NotificationDeliveryResult.Delivered, iconNotify.send(DesktopNotification("Jenkins CLI", "ok")))
         assertEquals(
-            listOf("/usr/bin/notify-send", "--app-name=jnks", "--icon=$fakeIcon", "--", "jnks", "ok"),
+            listOf("/usr/bin/notify-send", "--app-name=Jenkins CLI", "--icon=$fakeIcon", "--", "Jenkins CLI", "ok"),
             iconRunner.calls.single().command,
         )
 
@@ -132,14 +132,14 @@ class DesktopNotifiersTest {
                 env = mapOf("DISPLAY" to ":0"),
                 executableLookup = { name -> if (name == "notify-send") "/usr/bin/notify-send" else "/usr/bin/gdbus" },
             )
-        val failRes = failingNotify.send(DesktopNotification("jnks", "ok"))
+        val failRes = failingNotify.send(DesktopNotification("Jenkins CLI", "ok"))
         assertIs<NotificationDeliveryResult.Failed>(failRes)
         assertFalse(failRes.reason.contains("secret-xyz"))
         assertEquals(1, failingNotifyRunner.calls.size)
 
         // Whitespace-only session env var is treated as headless.
         val wsHeadless = LinuxDesktopNotifier(headlessRunner, env = mapOf("DISPLAY" to "   "), executableLookup = { "/usr/bin/notify-send" })
-        assertEquals(NotificationDeliveryResult.Unavailable, wsHeadless.send(DesktopNotification("jnks", "ok")))
+        assertEquals(NotificationDeliveryResult.Unavailable, wsHeadless.send(DesktopNotification("Jenkins CLI", "ok")))
         assertTrue(headlessRunner.calls.isEmpty())
 
         // Fallback to gdbus when notify-send is absent: exact positional args, empty actions [], escaped GVariant + XML.
@@ -152,7 +152,7 @@ class DesktopNotifiersTest {
             )
         assertEquals(
             NotificationDeliveryResult.Delivered,
-            gdbus.send(DesktopNotification("jnks", """x\y "<b>""")),
+            gdbus.send(DesktopNotification("Jenkins CLI", """x\y "<b>""")),
         )
         assertEquals(
             listOf(
@@ -162,10 +162,10 @@ class DesktopNotifiersTest {
                 "--dest=org.freedesktop.Notifications",
                 "--object-path=/org/freedesktop/Notifications",
                 "--method=org.freedesktop.Notifications.Notify",
-                "\"jnks\"",
+                "\"Jenkins CLI\"",
                 "0",
                 "\"\"",
-                "\"jnks\"",
+                "\"Jenkins CLI\"",
                 """"x\\y &quot;&lt;b&gt;"""",
                 "[]",
                 "{}",
@@ -192,7 +192,7 @@ class DesktopNotifiersTest {
         // Neither helper available.
         val missingRunner = RecordingProcessRunner()
         val missing = LinuxDesktopNotifier(missingRunner, env = mapOf("DISPLAY" to ":0"), executableLookup = { null })
-        assertEquals(NotificationDeliveryResult.Unavailable, missing.send(DesktopNotification("jnks", "ok")))
+        assertEquals(NotificationDeliveryResult.Unavailable, missing.send(DesktopNotification("Jenkins CLI", "ok")))
         assertTrue(missingRunner.calls.isEmpty())
     }
 
@@ -202,7 +202,7 @@ class DesktopNotifiersTest {
         val runner = RecordingProcessRunner()
         val adapter = WindowsDesktopNotifier(runner, env = mapOf("SystemRoot" to """D:\Win"""))
         val body = """<toast>$(whoami)</toast>"""
-        val res = adapter.send(DesktopNotification("jnks", body), timeoutMillis = 2_000L)
+        val res = adapter.send(DesktopNotification("Jenkins CLI", body), timeoutMillis = 2_000L)
         assertEquals(NotificationDeliveryResult.Delivered, res)
         val call = runner.calls.single()
         assertTrue(call.command.first().endsWith("powershell.exe"))
@@ -216,7 +216,7 @@ class DesktopNotifiersTest {
         assertFalse(script.contains("whoami"))
         assertFalse(script.contains("<toast>"))
         assertTrue(script.contains("appLogoOverride"))
-        assertEquals("jnks\n$body\n\n", call.stdin)
+        assertEquals("Jenkins CLI\n$body\n\n", call.stdin)
 
         // Icon URI is passed on the third stdin line when logo exists.
         val iconWinRunner = RecordingProcessRunner()
@@ -228,15 +228,15 @@ class DesktopNotifiersTest {
                     env = mapOf("SystemRoot" to """C:\Windows"""),
                     iconPathResolver = { winIcon },
                 )
-            assertEquals(NotificationDeliveryResult.Delivered, winWithIcon.send(DesktopNotification("jnks", "ok")))
-            assertEquals("jnks\nok\n${winIcon.toUri().toASCIIString()}\n", iconWinRunner.calls.single().stdin)
+            assertEquals(NotificationDeliveryResult.Delivered, winWithIcon.send(DesktopNotification("Jenkins CLI", "ok")))
+            assertEquals("Jenkins CLI\nok\n${winIcon.toUri().toASCIIString()}\n", iconWinRunner.calls.single().stdin)
         } finally {
             java.nio.file.Files.deleteIfExists(winIcon)
         }
 
         // Non-zero exit and relative SystemRoot fallback.
         val failingWin = WindowsDesktopNotifier(RecordingProcessRunner { _, _, _ -> ProcessResult(1, "", "win-secret") }, env = mapOf("SystemRoot" to "relative\\dir"))
-        val winFail = failingWin.send(DesktopNotification("jnks", "ok"))
+        val winFail = failingWin.send(DesktopNotification("Jenkins CLI", "ok"))
         assertIs<NotificationDeliveryResult.Failed>(winFail)
         assertFalse(winFail.reason.contains("win-secret"))
         assertTrue(WindowsExecutableResolver.resolveWindowsPowerShell(mapOf("SystemRoot" to "relative\\dir")).startsWith("C:\\Windows"))
@@ -267,7 +267,7 @@ class DesktopNotifiersTest {
 
         val recording = RecordingProcessRunner()
         WindowsDesktopNotifier(recording, env = mapOf("SystemRoot" to """C:\Windows"""))
-            .send(DesktopNotification("jnks", "ok"))
+            .send(DesktopNotification("Jenkins CLI", "ok"))
         val toastScript = recording.calls.single().command.last()
 
         val parseScript =
@@ -301,11 +301,11 @@ class DesktopNotifiersTest {
         val xmlResult =
             runner.runWithInput(
                 command = WindowsExecutableResolver.buildPowerShellCommand(xmlBuildScript),
-                stdin = "jnks\n$maliciousBody\n\n",
+                stdin = "Jenkins CLI\n$maliciousBody\n\n",
                 timeoutMillis = 10_000L,
             )
         assertEquals(0, xmlResult.exitCode, "WinRT XML DOM construction failed: ${xmlResult.stderr}")
-        assertTrue("<text>jnks</text>" in xmlResult.stdout, xmlResult.stdout)
+        assertTrue("<text>Jenkins CLI</text>" in xmlResult.stdout, xmlResult.stdout)
         assertTrue("<text>&lt;toast&gt;$(whoami)&lt;/toast&gt;</text>" in xmlResult.stdout, xmlResult.stdout)
         assertFalse(maliciousBody in xmlResult.stdout, xmlResult.stdout)
         assertFalse("<image" in xmlResult.stdout, xmlResult.stdout)
@@ -315,10 +315,10 @@ class DesktopNotifiersTest {
     @Spec("CLI-09", "RELEASE-05")
     fun `PlatformDesktopNotifier handles all host platforms and process runner exceptions`() {
         val unsupported = PlatformDesktopNotifier.forHost(RecordingProcessRunner(), osName = "Plan9")
-        assertEquals(NotificationDeliveryResult.Unavailable, unsupported.send(DesktopNotification("jnks", "ok")))
+        assertEquals(NotificationDeliveryResult.Unavailable, unsupported.send(DesktopNotification("Jenkins CLI", "ok")))
 
         val macRunner = RecordingProcessRunner { _, _, _ -> ProcessResult(1, "", "mac-secret") }
-        val macFail = PlatformDesktopNotifier.forHost(macRunner, osName = "Mac OS X").send(DesktopNotification("jnks", "ok"))
+        val macFail = PlatformDesktopNotifier.forHost(macRunner, osName = "Mac OS X").send(DesktopNotification("Jenkins CLI", "ok"))
         assertIs<NotificationDeliveryResult.Failed>(macFail)
         assertFalse(macFail.reason.contains("mac-secret"))
         assertEquals("/usr/bin/osascript", macRunner.calls.single().command.first())
@@ -326,13 +326,13 @@ class DesktopNotifiersTest {
         val linuxRunner = RecordingProcessRunner()
         assertEquals(
             NotificationDeliveryResult.Unavailable,
-            PlatformDesktopNotifier.forHost(linuxRunner, osName = "Linux", env = emptyMap()).send(DesktopNotification("jnks", "ok")),
+            PlatformDesktopNotifier.forHost(linuxRunner, osName = "Linux", env = emptyMap()).send(DesktopNotification("Jenkins CLI", "ok")),
         )
 
         val winRunner = RecordingProcessRunner()
         assertEquals(
             NotificationDeliveryResult.Delivered,
-            PlatformDesktopNotifier.forHost(winRunner, osName = "Windows 11", env = mapOf("SystemRoot" to """C:\Windows""")).send(DesktopNotification("jnks", "ok")),
+            PlatformDesktopNotifier.forHost(winRunner, osName = "Windows 11", env = mapOf("SystemRoot" to """C:\Windows""")).send(DesktopNotification("Jenkins CLI", "ok")),
         )
 
         val throwingRunner =
@@ -340,8 +340,8 @@ class DesktopNotifiersTest {
                 throw RuntimeJnksException("timed out")
             }
         val mac = MacOsDesktopNotifier(throwingRunner)
-        assertIs<NotificationDeliveryResult.Failed>(mac.send(DesktopNotification("jnks", "ok")))
-        assertIs<NotificationDeliveryResult.Failed>(mac.send(DesktopNotification("jnks", "ok"), timeoutMillis = 0L))
+        assertIs<NotificationDeliveryResult.Failed>(mac.send(DesktopNotification("Jenkins CLI", "ok")))
+        assertIs<NotificationDeliveryResult.Failed>(mac.send(DesktopNotification("Jenkins CLI", "ok"), timeoutMillis = 0L))
     }
 
     @Test

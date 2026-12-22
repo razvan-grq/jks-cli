@@ -174,13 +174,13 @@ class WatchNotificationSelector(
 }
 
 /**
- * Renders privacy-bounded `jnks` desktop notifications from already-selected `COMMANDS-10` batches (`CLI-09`).
+ * Renders privacy-bounded desktop notifications from already-selected `COMMANDS-10` batches (`CLI-09`).
  * Single events show only locally configured job alias (fallback `Build`), build/queue ref, outcome, and optional
  * duration. Grouped summaries show only total count and non-zero outcome counts in `COMMANDS-10` order.
  */
 @Spec("CLI-09", "COMMANDS-10")
 object NotificationMessageFormatter {
-    const val FIXED_TITLE: String = "jnks"
+    const val FIXED_TITLE: String = "Jenkins CLI"
     const val FALLBACK_JOB_LABEL: String = "Build"
     const val MAX_ALIAS_CODE_POINTS: Int = 64
     const val MAX_BODY_CODE_POINTS: Int = 240

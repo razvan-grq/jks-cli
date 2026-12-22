@@ -115,7 +115,7 @@ class NotificationsTest {
             NotificationMessageFormatter.formatBatch(emptyList(), { it }, { "${it}ms" }),
         )
         assertFailsWith<IllegalArgumentException> { DesktopNotification("", "body") }
-        assertFailsWith<IllegalArgumentException> { DesktopNotification("jnks", "") }
+        assertFailsWith<IllegalArgumentException> { DesktopNotification("Jenkins CLI", "") }
 
         val single =
             WatchCompletionEvent(
@@ -131,15 +131,15 @@ class NotificationsTest {
                 sanitizeText = { it },
                 formatDuration = { "2m 14s" },
             )
-        assertEquals(DesktopNotification("jnks", "Build #42 on project service-a passed (2m 14s)"), renderedSingle)
+        assertEquals(DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed (2m 14s)"), renderedSingle)
 
         // 0ms duration included; blank formatted duration omitted.
         assertEquals(
-            DesktopNotification("jnks", "Build #42 on project service-a passed (0ms)"),
+            DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed (0ms)"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(durationMillis = 0L)), { it }, { "0ms" }),
         )
         assertEquals(
-            DesktopNotification("jnks", "Build #42 on project service-a passed"),
+            DesktopNotification("Jenkins CLI", "Build #42 on project service-a passed"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(durationMillis = 5_000L)), { it }, { "   " }),
         )
 
@@ -153,14 +153,14 @@ class NotificationsTest {
                 durationMillis = -5L,
             )
         assertEquals(
-            DesktopNotification("jnks", "Build #7 failed"),
+            DesktopNotification("Jenkins CLI", "Build #7 failed"),
             NotificationMessageFormatter.formatBatch(listOf(unmapped), { it }, { "bad" }),
         )
 
         // Control-only alias omits `on project ...`.
         val blankAlias = single.copy(configuredJobAlias = "   ", durationMillis = null)
         assertEquals(
-            DesktopNotification("jnks", "Build #42 passed"),
+            DesktopNotification("Jenkins CLI", "Build #42 passed"),
             NotificationMessageFormatter.formatBatch(listOf(blankAlias), { "" }, { "0ms" }),
         )
 
@@ -174,14 +174,14 @@ class NotificationsTest {
                 durationMillis = 12_000L,
             )
         assertEquals(
-            DesktopNotification("jnks", "Queue #q7 on project service-a cancelled"),
+            DesktopNotification("Jenkins CLI", "Queue #q7 on project service-a cancelled"),
             NotificationMessageFormatter.formatBatch(listOf(cancelledQueue), { it }, { "12s" }),
         )
 
         // Exact alias boundary: 64 code points kept verbatim; 65 truncated to 63 + ellipsis.
         val exact64 = "a".repeat(NotificationMessageFormatter.MAX_ALIAS_CODE_POINTS)
         assertEquals(
-            DesktopNotification("jnks", "Build #42 on project $exact64 passed"),
+            DesktopNotification("Jenkins CLI", "Build #42 on project $exact64 passed"),
             NotificationMessageFormatter.formatBatch(listOf(single.copy(configuredJobAlias = exact64, durationMillis = null)), { it }, { "" }),
         )
         val over65 = "🚀".repeat(65)
@@ -213,7 +213,7 @@ class NotificationsTest {
                 single.copy(key = WatchEventKey("work", "Secret/G", "branch-g", RunRef.BuildNumber(7)), outcome = NotificationOutcome.FAILURE),
             )
         assertEquals(
-            DesktopNotification("jnks", "7 builds · 2 failed · 1 unstable · 1 succeeded · 1 aborted · 1 not built · 1 cancelled"),
+            DesktopNotification("Jenkins CLI", "7 builds · 2 failed · 1 unstable · 1 succeeded · 1 aborted · 1 not built · 1 cancelled"),
             NotificationMessageFormatter.formatBatch(group, { it }, { "1s" }),
         )
     }
