@@ -1,0 +1,223 @@
+package io.jkscli.cli.regression
+
+import io.jkscli.cli.*
+import io.jkscli.cli.milestone2.TriggerIntegrationHarness
+import io.jkscli.core.io.JsonCodec
+import io.jkscli.core.model.ExitCode
+import io.jkscli.core.model.RunStatus
+import io.jkscli.core.model.Spec
+import io.jkscli.jenkins.fixtures.JenkinsServerBuilder
+import io.jkscli.jenkins.fixtures.givenJenkins
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.exists
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Runs the CLI against a Jenkins that is only partly healthy: unreadable sibling jobs, outages in the
+ * middle of a build, sign-on redirects, and downstream jobs busier than one page of builds.
+ */
+@Spec("COMMANDS-01", "COMMANDS-04", "COMMANDS-06", "COMMANDS-07", "AUTH-03", "IO-04")
+class DegradedJenkinsIntegrationTest : TriggerIntegrationHarness() {
+    private val e2e = "Platform/E2E"
+    private val e2eJobApi = "/job/Platform/job/E2E/api/json"
+    private val runApi = "/job/Platform/job/CI-Service-A/14/api/json"
+    private val twoJobs = "jobs:\n  service-a: { path: $svc }\n  e2e: { path: $e2e }\n"
+
+    private fun JenkinsServerBuilder.successfulRun() =
+        job(svc) { run(14, result = RunStatus.SUCCESS, timestampMillis = PARENT_STARTED) }
+
+    private fun parentJson(result: String?): String {
+        val quoted = result?.let { "\"$it\"" }
+        return """{"number":14,"building":${result == null},"result":$quoted,"timestamp":$PARENT_STARTED,"duration":500,"url":"https://jenkins.example.com/job/Platform/job/CI-Service-A/14/"}"""
+    }
+
+    /** E2E builds [numbers], newest first; build N started (N - [startedWithParent]) seconds after the parent. */
+    private fun e2eBuilds(
+        numbers: IntProgression,
+        triggeredByParent: Int? = null,
+        startedWithParent: Int = 0,
+    ): String =
+        numbers.joinToString(",", """{"name":"E2E","fullName":"$e2e","builds":[""", "]}") { n ->
+            val cause = if (n == triggeredByParent) """{"upstreamProject":"$svc","upstreamBuild":14}""" else ""
+            """{"number":$n,"building":false,"result":"FAILURE","timestamp":${PARENT_STARTED + (n - startedWithParent) * 1_000L},"duration":1,"actions":[{"causes":[$cause]}]}"""
+        }
+
+    @Test
+    fun `an unreadable sibling job never replaces the result of the requested run`(@TempDir home: Path) {
+        for (status in listOf(403, 404, 500)) {
+            val caseHome = home.resolve("http-$status")
+            val mock =
+                givenJenkins {
+                    successfulRun()
+                    rawEndpoint(e2eJobApi, "nope", status = status)
+                }
+            val d = deps(caseHome, mock, twoJobs)
+            val commands =
+                listOf(
+                    listOf("run", "watch", "service-a#14"),
+                    listOf("run", "view", "service-a#14"),
+                    listOf("run", "list", "-j", "service-a"),
+                    listOf("run", "save", "service-a#14", caseHome.resolve("saved").toString()),
+                )
+            for (command in commands) {
+                val (rc, out, err) = capture(d, *command.toTypedArray(), "--json")
+                assertEquals(0, rc, "$command with HTTP $status: $err")
+                assertTrue("\"service-a#14\"" in out, out)
+                assertTrue("configured job 'e2e'" in err, "$command with HTTP $status must warn: $err")
+            }
+        }
+    }
+
+    @Test
+    fun `rejected credentials and unreadable jobs in primary scans still fail`(@TempDir home: Path) {
+        val unauthorized =
+            givenJenkins {
+                successfulRun()
+                rawEndpoint(e2eJobApi, "nope", status = 401)
+            }
+        val (rcAuth, _, errAuth) = capture(deps(home.resolve("401"), unauthorized, twoJobs), "run", "view", "service-a#14")
+        assertEquals(ExitCode.AUTH_FAILED.code, rcAuth, errAuth)
+
+        val broken =
+            givenJenkins {
+                successfulRun()
+                rawEndpoint(e2eJobApi, "nope", status = 500)
+            }
+        val (rcMine, _, errMine) = capture(deps(home.resolve("500"), broken, twoJobs), "run", "list", "--mine")
+        assertEquals(ExitCode.RUNTIME_ERROR.code, rcMine, errMine)
+    }
+
+    @Test
+    fun `run watch survives an outage in the middle of a build`(@TempDir home: Path) {
+        val calls = AtomicInteger(0)
+        val mock =
+            givenJenkins {
+                successfulRun()
+                dynamicEndpoint(runApi) {
+                    when (calls.incrementAndGet()) {
+                        1 -> 200 to parentJson(result = null)
+                        in 2..21 -> 503 to "restarting"
+                        else -> 200 to parentJson(result = "SUCCESS")
+                    }
+                }
+            }
+        val (rc, _, err) = capture(deps(home, mock), "run", "watch", "service-a#14", "--interval", "20s")
+        assertEquals(0, rc, err)
+        assertEquals(22, calls.get())
+        assertTrue("(retry 20/30)" in err, err)
+    }
+
+    @Test
+    fun `run watch gives up on a lasting outage, honours --timeout, and fails fast when never reached`(@TempDir home: Path) {
+        fun outageAfter(healthyPolls: Int): Pair<AtomicInteger, io.jkscli.jenkins.fixtures.MockJenkinsServer> {
+            val calls = AtomicInteger(0)
+            val mock =
+                givenJenkins {
+                    successfulRun()
+                    dynamicEndpoint(runApi) {
+                        if (calls.incrementAndGet() <= healthyPolls) 200 to parentJson(result = null) else 503 to "down"
+                    }
+                }
+            return calls to mock
+        }
+
+        val (lastingCalls, lasting) = outageAfter(healthyPolls = 1)
+        val (rcLasting, _, errLasting) = capture(deps(home.resolve("a"), lasting), "run", "watch", "service-a#14")
+        assertEquals(ExitCode.RUNTIME_ERROR.code, rcLasting, errLasting)
+        assertEquals(1 + 30 + 1, lastingCalls.get())
+
+        val (_, timed) = outageAfter(healthyPolls = 1)
+        var clock = 0L
+        val timedDeps = deps(home.resolve("b"), timed, sleep = { clock += it }, now = { clock })
+        val (rcTimed, _, errTimed) = capture(timedDeps, "run", "watch", "service-a#14", "--timeout", "2m")
+        assertEquals(ExitCode.WATCH_TIMEOUT.code, rcTimed, errTimed)
+        assertEquals(120_000L, clock)
+
+        val (neverCalls, never) = outageAfter(healthyPolls = 0)
+        val (rcNever, _, errNever) = capture(deps(home.resolve("c"), never), "run", "watch", "service-a#14")
+        assertEquals(ExitCode.RUNTIME_ERROR.code, rcNever, errNever)
+        assertEquals(3, neverCalls.get())
+    }
+
+    @Test
+    fun `a sign-on redirect is an error, never a console log or an archive`(@TempDir home: Path) {
+        val mock =
+            givenJenkins {
+                successfulRun()
+                redirect("/job/Platform/job/CI-Service-A/14/consoleText", "https://sso.example.com/login")
+                externalUrl("https://sso.example.com/login", "<html>Sign in</html>", contentType = "text/html")
+            }
+        val d = deps(home, mock)
+        val logFile = home.resolve("console.txt")
+        val archive = home.resolve("archive")
+        for (command in listOf(
+            listOf("run", "log", "service-a#14"),
+            listOf("run", "log", "service-a#14", "--tail", "5"),
+            listOf("run", "log", "service-a#14", "-o", logFile.toString()),
+            listOf("run", "save", "service-a#14", archive.toString()),
+        )) {
+            val (rc, _, err) = capture(d, *command.toTypedArray())
+            assertEquals(ExitCode.RUNTIME_ERROR.code, rc, "$command: $err")
+            assertTrue("cross-origin redirect" in err && "sign-on" in err, err)
+        }
+        assertFalse(logFile.exists())
+        assertFalse(archive.resolve("console.txt").exists())
+        assertFalse(archive.resolve("metadata.json").exists())
+        assertTrue(mock.recordedRequests.none { it.url.startsWith("https://sso.example.com") })
+    }
+
+    @Test
+    fun `downstream builds older than the first page are found, and an unfinished search is reported`(@TempDir home: Path) {
+        fun jenkinsWith(deepPage: String) =
+            AtomicInteger(0).let { calls ->
+                givenJenkins {
+                    successfulRun()
+                    job(e2e) { run(5, result = RunStatus.FAILURE) }
+                    dynamicEndpoint(e2eJobApi) {
+                        200 to if (calls.incrementAndGet() % 2 == 1) e2eBuilds(40 downTo 31) else deepPage
+                    }
+                }
+            }
+
+        val found = deps(home.resolve("found"), jenkinsWith(e2eBuilds(40 downTo 1, triggeredByParent = 5)), twoJobs)
+        val (rcView, outView, errView) = capture(found, "run", "view", "service-a#14", "--json")
+        assertEquals(0, rcView, errView)
+        assertEquals(listOf("e2e#5"), JsonCodec.decode(RunViewJson.serializer(), outView).downstream.map { it.runId })
+        val archive = home.resolve("archive")
+        val (rcSave, outSave, errSave) = capture(found, "run", "save", "service-a#14", archive.toString())
+        assertEquals(0, rcSave, errSave)
+        assertTrue("downstream=1" in outSave, outSave)
+        assertFalse("may be missing" in errSave, errSave)
+
+        val unfinished = deps(home.resolve("unfinished"), jenkinsWith(e2eBuilds(140 downTo 41)), twoJobs)
+        val (rcWarn, _, errWarn) = capture(unfinished, "run", "view", "service-a#14")
+        assertEquals(0, rcWarn, errWarn)
+        assertTrue("latest 100 builds of 'e2e'" in errWarn, errWarn)
+    }
+
+    @Test
+    fun `jobs whose first page reaches back past the parent are not searched again`(@TempDir home: Path) {
+        val calls = AtomicInteger(0)
+        val mock =
+            givenJenkins {
+                successfulRun()
+                dynamicEndpoint(e2eJobApi) {
+                    calls.incrementAndGet()
+                    200 to e2eBuilds(10 downTo 1, startedWithParent = 5)
+                }
+            }
+        val (rc, _, err) = capture(deps(home, mock, twoJobs), "run", "view", "service-a#14")
+        assertEquals(0, rc, err)
+        assertFalse("configured job" in err, err)
+        assertEquals(1, calls.get())
+    }
+
+    private companion object {
+        const val PARENT_STARTED = 1_000_000L
+    }
+}

@@ -31,9 +31,8 @@ class RunSaveCommand : JksSubcommand(name = "save") {
                         RunDiscovery.discoverDownstream(
                             client = client,
                             profile = input.profile,
-                            parentJobPath = input.jenkinsJobPath,
-                            parentChild = input.runId.child,
-                            parentNumber = buildNum,
+                            parent = DownstreamParent(input.jenkinsJobPath, input.runId.child, buildNum),
+                            onWarning = { echo(it, err = true) },
                         )
                     RunArchiver(client).save(
                         target =

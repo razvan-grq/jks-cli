@@ -77,7 +77,12 @@ internal class JenkinsStreamService(
         val url = transport.buildUrl(path)
         return streamToAtomicFile(
             url = url,
-            redirectPolicy = RedirectPolicy(scopeJobs = listOf(jenkinsJobPath), allowUnrestricted = false),
+            redirectPolicy =
+                RedirectPolicy(
+                    scopeJobs = listOf(jenkinsJobPath),
+                    allowUnrestricted = false,
+                    allowCrossOrigin = true,
+                ),
             targetFile = targetFile,
             replaceExisting = replaceExisting,
         )
@@ -103,6 +108,7 @@ internal class JenkinsStreamService(
                 RedirectPolicy(
                     scopeJobs = configuredJobPaths,
                     allowUnrestricted = allowUnrestrictedApi,
+                    allowCrossOrigin = ApiPathPolicy.isArtifactPath(normalizedPath),
                 ),
         ) { response ->
             val written = transport.copyChannelWithIdleTimeout(response.bodyAsChannel(), output, url)

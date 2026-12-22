@@ -128,9 +128,10 @@ internal class RunPoller(
         try {
             val outcome = checkTargetOnce(target, options)
             target.transientErrors = 0
+            target.hasBeenPolled = true
             outcome
         } catch (e: RuntimeJksException) {
-            handleTransientPollFailure(target, options.multiRunLayout, e)
+            handleTransientPollFailure(target, options, e)
         } catch (e: JksException) {
             if (!options.multiRunLayout) throw e
             PollTargetOutcome.Finished(buildIsolatedErrorEntry(target, e))
@@ -138,18 +139,19 @@ internal class RunPoller(
 
     private fun handleTransientPollFailure(
         target: WatchedTarget,
-        multiRunLayout: Boolean,
+        options: WatchPollOptions,
         error: RuntimeJksException,
     ): PollTargetOutcome {
         target.transientErrors += 1
-        if (target.transientErrors <= MAX_TRANSIENT_POLL_RETRIES) {
+        val maxRetries = target.maxTransientRetries(options.intervalMs)
+        if (target.transientErrors <= maxRetries) {
             onErr(
                 "Warning: transient error polling ${TerminalSanitizer.sanitizeCell(target.canonicalRunId())} " +
-                    "(retry ${target.transientErrors}/$MAX_TRANSIENT_POLL_RETRIES): ${TerminalSanitizer.sanitizeCell(error.message)}",
+                    "(retry ${target.transientErrors}/$maxRetries): ${TerminalSanitizer.sanitizeCell(error.message)}",
             )
             return PollTargetOutcome.Pending
         }
-        if (!multiRunLayout) throw error
+        if (!options.multiRunLayout) throw error
         return PollTargetOutcome.Finished(buildIsolatedErrorEntry(target, error))
     }
 
@@ -233,9 +235,9 @@ internal class RunPoller(
             RunDiscovery.discoverDownstream(
                 client = client,
                 profile = profile,
-                parentJobPath = target.jenkinsJobPath,
-                parentChild = target.child,
-                parentNumber = buildNumber,
+                parent =
+                    DownstreamParent(target.jenkinsJobPath, target.child, buildNumber, details.summary.timestampMillis),
+                onWarning = onErr,
             )
         val saveOutcome = saveCompletedRunIfRequested(target, buildNumber, details.summary.runId, options, downstream)
         return buildCompletedOutcome(target, buildNumber, details.summary, downstream, saveOutcome)

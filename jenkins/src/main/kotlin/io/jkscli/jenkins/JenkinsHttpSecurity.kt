@@ -16,10 +16,14 @@ import java.net.URI
 import java.net.URLEncoder
 import java.time.Duration
 
+/**
+ * [allowCrossOrigin] is opt-in and reserved for artifacts, which Jenkins may serve from external storage.
+ * Anywhere else a cross-origin redirect is typically a sign-on page that must not pass for Jenkins data.
+ */
 internal data class RedirectPolicy(
     val scopeJobs: Collection<String> = emptyList(),
     val allowUnrestricted: Boolean = true,
-    val allowCrossOrigin: Boolean = true,
+    val allowCrossOrigin: Boolean = false,
 )
 
 /**

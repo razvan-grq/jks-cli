@@ -84,9 +84,8 @@ class RunLogCommand : JksSubcommand(name = "log") {
             RunDiscovery.discoverDownstream(
                 client = client,
                 profile = input.profile,
-                parentJobPath = input.jenkinsJobPath,
-                parentChild = input.runId.child,
-                parentNumber = buildNum,
+                parent = DownstreamParent(input.jenkinsJobPath, input.runId.child, buildNum),
+                onWarning = { echo(it, err = true) },
             )
         var hasOutput = parentState.bytesWritten > 0L
         var endsWithNewline = parentState.endsWithNewline

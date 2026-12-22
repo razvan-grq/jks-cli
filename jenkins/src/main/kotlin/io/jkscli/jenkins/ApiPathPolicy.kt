@@ -91,6 +91,10 @@ object ApiPathPolicy {
             false
         }
 
+    /** True when an already validated path downloads a build artifact (`<buildRef>/artifact/...`, `AUTH-03`). */
+    internal fun isArtifactPath(normalizedPath: String): Boolean =
+        normalizedPath.trim('/').split('/').zipWithNext().any { (ref, next) -> next == ARTIFACT_SEGMENT && isBuildRef(ref) }
+
     private fun isScopedRootRead(segments: List<String>): Boolean =
         when (segments.size) {
             1 -> segments[0] == "whoAmI"

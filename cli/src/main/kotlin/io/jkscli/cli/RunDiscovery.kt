@@ -10,8 +10,8 @@ import io.jkscli.jenkins.JobChildSummary
 
 /**
  * Shared discovery facade for `run list`, `run view`, `run watch`, `run log --downstream`,
- * `run save`, and `run start`, delegating to [RunCollector], [DownstreamAndMineResolver],
- * and [QueueTaskMatcher].
+ * `run save`, and `run start`, delegating to [RunCollector], [DownstreamDiscovery],
+ * [DownstreamAndMineResolver], and [QueueTaskMatcher].
  */
 @Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-03", "COMMANDS-07", "API-03", "TRIGGER-04")
 internal object RunDiscovery {
@@ -32,8 +32,17 @@ internal object RunDiscovery {
         includeQueue: Boolean = true,
         excludeJobPaths: Set<String> = emptySet(),
         onWarning: ((String) -> Unit)? = null,
+        jobErrorPolicy: JobErrorPolicy = JobErrorPolicy.PROPAGATE,
     ): List<RunSummary> =
-        collectAllConfiguredSnapshot(client, profile, buildsPerJob, includeQueue, excludeJobPaths, onWarning).runs
+        RunCollector.collectAllConfiguredSnapshot(
+            client,
+            profile,
+            buildsPerJob,
+            includeQueue,
+            excludeJobPaths,
+            onWarning,
+            jobErrorPolicy,
+        ).runs
 
     suspend fun collectRunsForJob(
         client: JenkinsClient,
@@ -67,26 +76,9 @@ internal object RunDiscovery {
     suspend fun discoverDownstream(
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
-        parentJobPath: String,
-        parentChild: String?,
-        parentNumber: Int,
-        buildsPerJob: Int = 10,
-    ): List<DiscoveredDownstream> {
-        val allRuns =
-            collectAllConfiguredRuns(
-                client = client,
-                profile = profile,
-                buildsPerJob = buildsPerJob,
-                includeQueue = false,
-            )
-        return DownstreamAndMineResolver.matchDownstreamCandidates(
-            allRuns = allRuns,
-            profile = profile,
-            parentJobPath = parentJobPath,
-            parentChild = parentChild,
-            parentNumber = parentNumber,
-        )
-    }
+        parent: DownstreamParent,
+        onWarning: (String) -> Unit,
+    ): List<DiscoveredDownstream> = DownstreamDiscovery.discover(client, profile, parent, onWarning)
 
     fun attachDownstreamRefs(
         runs: List<RunSummary>,

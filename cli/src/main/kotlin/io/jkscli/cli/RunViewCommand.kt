@@ -82,9 +82,9 @@ class RunViewCommand : JksSubcommand(name = "view") {
             RunDiscovery.discoverDownstream(
                 client = client,
                 profile = input.profile,
-                parentJobPath = input.jenkinsJobPath,
-                parentChild = input.runId.child,
-                parentNumber = buildNumber,
+                parent =
+                    DownstreamParent(input.jenkinsJobPath, input.runId.child, buildNumber, details.summary.timestampMillis),
+                onWarning = { echo(it, err = true) },
             ).map(DiscoveredDownstream::ref)
 
         return RunViewJson(

@@ -154,6 +154,8 @@ class RunListCommand : JksSubcommand(name = "list") {
                 includeQueue = false,
                 excludeJobPaths = excludedPaths,
                 onWarning = ctx::warn,
+                // COMMANDS-07: this scan only decorates the target job's runs with downstream refs.
+                jobErrorPolicy = JobErrorPolicy.WARN_AND_SKIP,
             )
         val deduped = LinkedHashMap<String, RunSummary>()
         targetRuns.forEach { deduped[it.runId] = it }

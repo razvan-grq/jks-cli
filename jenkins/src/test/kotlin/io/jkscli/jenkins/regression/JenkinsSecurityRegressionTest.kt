@@ -77,6 +77,31 @@ class JenkinsSecurityRegressionTest {
     }
 
     @Test
+    @Spec("AUTH-03", "API-01")
+    fun `jks api follows cross-origin redirects for artifacts only`(): Unit = runBlocking {
+        val external = "https://storage.example.com/object"
+        val jobBase = "/job/artifact/job/CI"
+        val mock =
+            givenJenkins("https://jenkins.example.com") {
+                redirect("$jobBase/5/artifact/report.xml", external)
+                redirect("$jobBase/5/consoleText", external)
+                redirect("$jobBase/api/json", external)
+                externalUrl(external, "payload")
+            }
+        JenkinsClient(
+            config = JenkinsConnectionConfig("https://jenkins.example.com", "jdoe", "secret-token"),
+            engine = mock.engine,
+        ).use { client ->
+            suspend fun get(path: String) = client.rawApiGet(path, emptyMap(), emptyList(), allowUnrestrictedApi = true)
+            assertEquals("payload", get("$jobBase/5/artifact/report.xml").body)
+            for (path in listOf("$jobBase/5/consoleText", "$jobBase/api/json")) {
+                val ex = assertFailsWith<RuntimeJksException> { get(path) }
+                assertTrue(ex.message.contains("cross-origin redirect"), ex.message)
+            }
+        }
+    }
+
+    @Test
     @Spec("AUTH-03")
     fun `redirect chain permanently strips Authorization after leaving bound origin and blocks non-read redirects`(
         @TempDir tempDir: Path,

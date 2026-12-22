@@ -29,9 +29,9 @@ profiles:
 
 ### AUTH-03 — Manual redirects with permanent auth stripping & bound-origin path guard
 - **Axes:** `invariant` | `0.1` | `must` | `verified-test`
-- **Rule:** HTTP redirects are followed manually up to 5 hops (`> 5` hops exits `15`). Once any redirect hop leaves the bound `config.origin`, `Authorization` and `Cookie` headers are stripped permanently for that hop and **never** re-attached even if a subsequent hop redirects back to `config.origin`. HTTPS→HTTP downgrades fail with exit `11`. Any redirect landing on `config.origin` must satisfy `API-01` (blocking redirects to `/build*`, `/doDelete`, etc. with exit `15`).
-- **Done when:** Cross-origin artifact download strips auth on external host; `jenkins → external → jenkins` sends no auth on hop 3; same-origin redirect to `/build` is refused without executing; HTTP downgrade exits `11`.
-- **Verified by:** `JenkinsClientAndArchiverTest`, `JenkinsSecurityRegressionTest`
+- **Rule:** HTTP redirects are followed manually up to 5 hops (`> 5` hops exits `15`). Only artifact downloads may leave the bound `config.origin` (external artifact storage); a cross-origin redirect on any other request exits `15`, so a sign-on page is never mistaken for a log or API response. Once any redirect hop leaves the bound `config.origin`, `Authorization` and `Cookie` headers are stripped permanently for that hop and **never** re-attached even if a subsequent hop redirects back to `config.origin`. HTTPS→HTTP downgrades fail with exit `11`. Any redirect landing on `config.origin` must satisfy `API-01` (blocking redirects to `/build*`, `/doDelete`, etc. with exit `15`).
+- **Done when:** Cross-origin artifact download strips auth on external host; `jenkins → external → jenkins` sends no auth on hop 3; a console log redirected to another origin exits `15` and writes nothing; same-origin redirect to `/build` is refused without executing; HTTP downgrade exits `11`.
+- **Verified by:** `JenkinsClientAndArchiverTest`, `JenkinsSecurityRegressionTest`, `DegradedJenkinsIntegrationTest`
 
 ### AUTH-04 — Private-CA TLS via PEM `SSLContext` (`tls_trust`)
 - **Axes:** `compat` | `0.1` | `must` | `verified-live`

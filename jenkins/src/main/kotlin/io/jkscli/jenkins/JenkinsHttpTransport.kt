@@ -228,7 +228,8 @@ internal class JenkinsHttpTransport(
         val isBoundOrigin = hopOrigin == config.origin
         if (!isBoundOrigin && !redirectPolicy.allowCrossOrigin) {
             throw RuntimeJksException(
-                "Refusing cross-origin redirect to '$hopOrigin' for '${JenkinsHttpSecurity.sanitizeUrlForError(initialUrl)}' (AUTH-03)",
+                "Refusing cross-origin redirect to '$hopOrigin' for '${JenkinsHttpSecurity.sanitizeUrlForError(initialUrl)}' " +
+                    "(AUTH-03). Jenkins may be behind a sign-on proxy, or the profile 'url' may be out of date.",
             )
         }
         if (hop > 0 && isBoundOrigin) {

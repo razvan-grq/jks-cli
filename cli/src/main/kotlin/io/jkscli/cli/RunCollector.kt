@@ -1,9 +1,13 @@
 package io.jkscli.cli
 
+import io.jkscli.core.config.ResolvedJobConfig
 import io.jkscli.core.config.ResolvedProfileConfig
+import io.jkscli.core.model.ForbiddenException
+import io.jkscli.core.model.JksException
 import io.jkscli.core.model.NotFoundException
 import io.jkscli.core.model.QueueTaskMatcher
 import io.jkscli.core.model.RunSummary
+import io.jkscli.core.model.RuntimeJksException
 import io.jkscli.core.model.Spec
 import io.jkscli.jenkins.JenkinsClient
 import io.jkscli.jenkins.JobTreeItem
@@ -17,6 +21,27 @@ internal data class ConfiguredRunsSnapshot(
     val runs: List<RunSummary>,
     val changeRequestChildrenByJobAndBranch: Map<JobBranchKey, Set<String>> = emptyMap(),
 )
+
+private data class ConfiguredTreeFetch(
+    val job: ResolvedJobConfig,
+    val tree: JobTreeItem?,
+    val warnings: List<String>,
+)
+
+/**
+ * How a scan over configured jobs treats a job that cannot be read (`COMMANDS-07`).
+ *
+ * [WARN_AND_SKIP] is only for secondary downstream lookups, where one unreadable job must never replace
+ * the result of the run the user asked about. Scans that *are* the answer (`--mine`, `status`) propagate.
+ */
+internal enum class JobErrorPolicy {
+    PROPAGATE,
+    WARN_AND_SKIP,
+}
+
+/** Errors confined to one job. HTTP 401 is excluded: rejected credentials affect every request. */
+internal fun JksException.isIsolatedJobError(): Boolean =
+    this is ForbiddenException || this is NotFoundException || this is RuntimeJksException
 
 internal data class JobRunQuery(
     val jenkinsJobPath: String,
@@ -42,41 +67,13 @@ internal object RunCollector {
         includeQueue: Boolean = true,
         excludeJobPaths: Set<String> = emptySet(),
         onWarning: ((String) -> Unit)? = null,
+        jobErrorPolicy: JobErrorPolicy = JobErrorPolicy.PROPAGATE,
     ): ConfiguredRunsSnapshot {
         val byId = LinkedHashMap<String, RunSummary>()
         val crIndex = LinkedHashMap<JobBranchKey, MutableSet<String>>()
         val excludedNormalized = excludeJobPaths.mapTo(HashSet()) { it.trim('/') }
         val jobs = profile.jobs.values.filterNot { it.path.trim('/') in excludedNormalized }
-        val fetched =
-            if (jobs.isEmpty()) {
-                emptyList()
-            } else {
-                val semaphore = Semaphore(MAX_CONCURRENT_JOB_FETCHES)
-                coroutineScope {
-                    jobs.map { job ->
-                        async {
-                            semaphore.withPermit {
-                                val warning = mutableListOf<String>()
-                                val tree =
-                                    fetchTreeOrNull(
-                                        client = client,
-                                        jenkinsPath = job.path,
-                                        buildsPerJob = buildsPerJob,
-                                        profile = profile,
-                                        jobAliasResolver = profile::aliasForJobPath,
-                                        allowNotFound = true,
-                                        onNotFoundWarning = {
-                                            warning +=
-                                                "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
-                                                "verify 'path' in profile '${profile.name}'."
-                                        },
-                                    )
-                                Triple(job, tree, warning)
-                            }
-                        }
-                    }.awaitAll()
-                }
-            }
+        val fetched = fetchConfiguredTrees(client, profile, jobs, buildsPerJob, jobErrorPolicy)
         for ((job, tree, warnings) in fetched) {
             warnings.forEach { onWarning?.invoke(it) }
             if (tree == null) continue
@@ -91,6 +88,57 @@ internal object RunCollector {
             runs = DownstreamAndMineResolver.attachDownstreamRefs(byId.values.toList(), profile),
             changeRequestChildrenByJobAndBranch = crIndex,
         )
+    }
+
+    private suspend fun fetchConfiguredTrees(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        jobs: List<ResolvedJobConfig>,
+        buildsPerJob: Int,
+        jobErrorPolicy: JobErrorPolicy,
+    ): List<ConfiguredTreeFetch> {
+        if (jobs.isEmpty()) return emptyList()
+        val semaphore = Semaphore(MAX_CONCURRENT_JOB_FETCHES)
+        return coroutineScope {
+            jobs.map { job ->
+                async {
+                    semaphore.withPermit { fetchConfiguredTree(client, profile, job, buildsPerJob, jobErrorPolicy) }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun fetchConfiguredTree(
+        client: JenkinsClient,
+        profile: ResolvedProfileConfig,
+        job: ResolvedJobConfig,
+        buildsPerJob: Int,
+        jobErrorPolicy: JobErrorPolicy,
+    ): ConfiguredTreeFetch {
+        val warnings = mutableListOf<String>()
+        val tree =
+            try {
+                fetchTreeOrNull(
+                    client = client,
+                    jenkinsPath = job.path,
+                    buildsPerJob = buildsPerJob,
+                    profile = profile,
+                    jobAliasResolver = profile::aliasForJobPath,
+                    allowNotFound = true,
+                    onNotFoundWarning = {
+                        warnings +=
+                            "Warning: configured job '${job.alias}' (${job.path}) returned HTTP 404; " +
+                            "verify 'path' in profile '${profile.name}'."
+                    },
+                )
+            } catch (e: JksException) {
+                if (jobErrorPolicy == JobErrorPolicy.PROPAGATE || !e.isIsolatedJobError()) throw e
+                warnings +=
+                    "Warning: skipped configured job '${job.alias}' while looking for downstream runs; " +
+                    "results may be incomplete: ${TerminalSanitizer.sanitizeCell(e.message)}"
+                null
+            }
+        return ConfiguredTreeFetch(job, tree, warnings)
     }
 
     suspend fun collectRunsForJob(
