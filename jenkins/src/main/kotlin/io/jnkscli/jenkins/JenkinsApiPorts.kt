@@ -105,17 +105,21 @@ interface JenkinsStreamApi {
         replaceExisting: Boolean = true,
     ): Long
 
-    suspend fun getConsoleBytes(
+    /** The console log as text, or `null` when it is longer than [maxBytes]; stops downloading at that point. */
+    suspend fun getConsoleTextUpTo(
         jenkinsJobPath: String,
         child: String? = null,
         buildNumber: Int,
-    ): ByteArray
+        maxBytes: Int,
+    ): String?
 
-    suspend fun getConsoleText(
+    /** At most the last [maxBytes] of the console log, or `null` when this Jenkins cannot serve only the end of a log. */
+    suspend fun getConsoleTail(
         jenkinsJobPath: String,
         child: String? = null,
         buildNumber: Int,
-    ): String
+        maxBytes: Int,
+    ): ConsoleTail?
 
     suspend fun downloadArtifact(
         jenkinsJobPath: String,

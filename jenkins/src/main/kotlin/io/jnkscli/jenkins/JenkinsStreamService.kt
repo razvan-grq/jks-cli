@@ -2,6 +2,9 @@ package io.jnkscli.jenkins
 
 import io.jnkscli.core.io.AtomicFileWriter
 import io.jnkscli.core.model.JenkinsPathEncoder
+import io.jnkscli.core.model.JnksException
+import io.jnkscli.core.model.NotFoundException
+import io.jnkscli.core.model.RuntimeJnksException
 import io.jnkscli.core.model.Spec
 import io.jnkscli.core.text.PathNormalizer
 import io.ktor.client.statement.bodyAsChannel
@@ -48,21 +51,41 @@ internal class JenkinsStreamService(
         )
     }
 
-    override suspend fun getConsoleBytes(
+    override suspend fun getConsoleTextUpTo(
         jenkinsJobPath: String,
         child: String?,
         buildNumber: Int,
-    ): ByteArray {
-        val out = ByteArrayOutputStream()
-        streamConsoleTo(jenkinsJobPath, child, buildNumber, out)
-        return out.toByteArray()
+        maxBytes: Int,
+    ): String? {
+        val url = transport.buildUrl("/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/consoleText")
+        val bytes =
+            transport.executeGetStreaming(url) { response ->
+                transport.copyChannelCapped(response.bodyAsChannel(), maxBytes + 1, url)
+            }
+        return if (bytes.size > maxBytes) null else bytes.decodeToString()
     }
 
-    override suspend fun getConsoleText(
+    override suspend fun getConsoleTail(
         jenkinsJobPath: String,
         child: String?,
         buildNumber: Int,
-    ): String = getConsoleBytes(jenkinsJobPath, child, buildNumber).decodeToString()
+        maxBytes: Int,
+    ): ConsoleTail? {
+        val path = "/${JenkinsPathEncoder.buildPath(jenkinsJobPath, child, buildNumber)}/logText/progressiveText"
+        val url = transport.buildUrl(path, mapOf("start" to "-$maxBytes"))
+        return try {
+            transport.executeGetStreaming(url, accept = ConsoleTail.CONTENT_TYPE) { response ->
+                ConsoleTail.boundaryOf(response.headers[HttpHeaders.ContentType])?.let { boundary ->
+                    val body = ByteArrayOutputStream()
+                    transport.copyChannelWithIdleTimeout(response.bodyAsChannel(), body, url)
+                    ConsoleTail.parse(body.toByteArray(), boundary)
+                }
+            }
+        } catch (e: JnksException) {
+            // An older Jenkins may reject a negative `start`; the caller then reads the log the usual way.
+            if (e is NotFoundException || e is RuntimeJnksException) null else throw e
+        }
+    }
 
     override suspend fun downloadArtifact(
         jenkinsJobPath: String,
