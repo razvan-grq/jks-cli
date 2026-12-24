@@ -1,23 +1,19 @@
 package io.jnkscli.core.model
 
 import io.jnkscli.core.text.PathNormalizer
-import io.jnkscli.core.text.PercentCodec
 import java.net.URI
-import java.net.URISyntaxException
 
 /**
- * Parses a pasted Jenkins job URL or logical job path for `jnks init` (`CONFIG-07`, `NAMING-02`).
- * Enforces exact origin equality and segment-boundary context-path matching against the active
- * profile's base URL before any HTTP request is issued.
+ * Reads the job that `jnks init` asks for: a [JenkinsLink], a `/job/...` path or a plain `Folder/Job` path
+ * (`CONFIG-07`, `NAMING-02`). A link must belong to the profile's Jenkins; this is checked before any request.
  */
-@Spec("CONFIG-07", "NAMING-02")
+@Spec("CONFIG-07", "NAMING-02", "NAMING-04")
 object JenkinsJobUrlParser {
     private val NON_ALIAS_CHARS = Regex("[^a-zA-Z0-9._-]+")
     private val REPEATED_DASHES = Regex("-+")
 
     /**
-     * Parses [rawInput] as either a full Jenkins job URL (matching [profileBaseUrl]'s origin and
-     * context path) or a relative `/job/...` / logical `Folder/Job` path.
+     * Reads [rawInput] as a job on the Jenkins at [profileBaseUrl].
      */
     fun parseForProfile(
         rawInput: String,
@@ -26,7 +22,7 @@ object JenkinsJobUrlParser {
         val trimmed = rawInput.trim()
         requireUsage(trimmed.isNotEmpty()) { "Jenkins job URL or path cannot be empty" }
         return when {
-            "://" in trimmed -> parseFullJobUrl(trimmed, profileBaseUrl)
+            "://" in trimmed -> parseJobLink(trimmed, profileBaseUrl)
             trimmed.startsWith("//") ->
                 throw UsageException("Scheme-relative job URLs are not supported; paste a full https:// URL or a relative '/job/...' path.")
             looksLikeSchemelessCredentialOrHost(trimmed) ->
@@ -47,40 +43,17 @@ object JenkinsJobUrlParser {
         return cleaned.ifEmpty { "service" }
     }
 
-    private fun parseFullJobUrl(
+    private fun parseJobLink(
         rawUrl: String,
         profileBaseUrl: String,
     ): JenkinsJobPath {
-        val safeUrl = redactUrlForDiagnostics(rawUrl)
-        val uri =
-            try {
-                URI(rawUrl)
-            } catch (e: URISyntaxException) {
-                throw UsageException("Invalid Jenkins job URL '$safeUrl': ${e.reason}", e)
+        val link =
+            requireNotNullUsage(JenkinsLink.parseOrNull(rawUrl, profileBaseUrl)) {
+                "This link does not point to a job on '$profileBaseUrl'. Paste the address of the job page there, " +
+                    "or use a profile for '${JenkinsLink.originOf(rawUrl).canonical()}'."
             }
-        val urlOrigin = Origin.parse(rawUrl)
-        val profileOrigin = Origin.parse(profileBaseUrl)
-        requireUsage(urlOrigin == profileOrigin) {
-            "Job URL origin '${urlOrigin.canonical()}' does not match active profile origin '${profileOrigin.canonical()}'. " +
-                "Switch profiles or create one matching '${urlOrigin.canonical()}'."
-        }
-
-        val basePath = extractProfileBasePath(profileBaseUrl)
-        val rawPath = (uri.rawPath ?: "").trimEnd('/')
-        val relativePath =
-            if (basePath.isNotEmpty()) {
-                PathNormalizer.stripContextPathPrefix(rawPath, basePath)
-                    ?: throw UsageException(
-                        "Job URL path '$rawPath' does not match active profile prefix '$basePath'.",
-                    )
-            } else {
-                rawPath
-            }
-
-        requireUsage(relativePath.startsWith("/job/")) {
-            "URL '$safeUrl' does not point to a Jenkins job (expected '/job/<name>' segments)."
-        }
-        return extractJobSegments(relativePath, safeUrl)
+        requireUsage(link.build == null) { "This link points to one build. Paste the address of its job instead." }
+        return link.jobPath
     }
 
     private fun parseRelativeOrLogicalPath(
@@ -125,13 +98,7 @@ object JenkinsJobUrlParser {
                     requireUsage(parts[i] == "job" && parts[i + 1].isNotEmpty()) {
                         "Expected '/job/<name>' segments in '$safeInput' (found '/${parts[i]}/${parts[i + 1]}')."
                     }
-                    val decoded =
-                        PercentCodec.decodePreservingPlusOrNull(parts[i + 1])
-                            ?: throw UsageException("Malformed percent-encoding in job segment '${parts[i + 1]}' of '$safeInput'")
-                    requireUsage(isValidDecodedSegment(decoded)) {
-                        "Invalid job segment '${parts[i + 1]}' in '$safeInput'"
-                    }
-                    add(decoded)
+                    add(JenkinsLink.decodeJobName(parts[i + 1]))
                     i += 2
                 }
             }
@@ -140,14 +107,6 @@ object JenkinsJobUrlParser {
         return joined
     }
 
-    private fun isValidDecodedSegment(decoded: String): Boolean =
-        decoded.isNotBlank() &&
-            decoded != "." &&
-            decoded != ".." &&
-            '/' !in decoded &&
-            '\\' !in decoded &&
-            decoded.none { it.code < 0x20 || it.code == 0x7F }
-
     private fun looksLikeSchemelessCredentialOrHost(input: String): Boolean {
         val beforeSlash = input.substringBefore('/').substringBefore('?').substringBefore('#')
         return '@' in beforeSlash && ':' in beforeSlash.substringBefore('@')
@@ -155,20 +114,7 @@ object JenkinsJobUrlParser {
 
     private fun redactUrlForDiagnostics(raw: String): String {
         val withoutQuery = raw.substringBefore('?').substringBefore('#')
-        val schemeIdx = withoutQuery.indexOf("://")
-        return if (schemeIdx >= 0) {
-            val schemeEnd = schemeIdx + 3
-            val pathIdx = withoutQuery.indexOf('/', startIndex = schemeEnd).takeIf { it >= 0 } ?: withoutQuery.length
-            val authority = withoutQuery.substring(schemeEnd, pathIdx)
-            val safeAuthority = if ('@' in authority) authority.substringAfterLast('@') else authority
-            withoutQuery.substring(0, schemeEnd) + safeAuthority + withoutQuery.substring(pathIdx)
-        } else {
-            val beforeSlash = withoutQuery.substringBefore('/')
-            if ('@' in beforeSlash) {
-                "<redacted>" + withoutQuery.substring(beforeSlash.length)
-            } else {
-                withoutQuery
-            }
-        }
+        val beforeSlash = withoutQuery.substringBefore('/')
+        return if ('@' in beforeSlash) "<redacted>" + withoutQuery.substring(beforeSlash.length) else withoutQuery
     }
 }

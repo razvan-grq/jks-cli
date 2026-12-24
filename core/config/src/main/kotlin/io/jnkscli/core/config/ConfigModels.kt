@@ -4,8 +4,12 @@ import io.jnkscli.core.model.ConfiguredJobLookup
 import io.jnkscli.core.model.ConfiguredJobRef
 import io.jnkscli.core.model.CredentialBackend
 import io.jnkscli.core.model.JenkinsJobPath
+import io.jnkscli.core.model.JenkinsPathEncoder
 import io.jnkscli.core.model.Origin
 import io.jnkscli.core.model.Spec
+import io.jnkscli.core.model.Target
+import io.jnkscli.core.model.requireUsage
+import io.jnkscli.core.text.PercentCodec
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
@@ -162,6 +166,35 @@ data class ResolvedProfileConfig(
         val parentPath = candidate.parent ?: return null
         val parentJob = jobs.values.firstOrNull { parentPath matches it.path } ?: return null
         return MatchedChildJob(parentJob = parentJob, childSegment = candidate.leafName)
+    }
+
+    /**
+     * Names the job at [path] the way `run list` prints it (`NAMING-04`): the alias, `<alias>:<branch>` below a
+     * configured job, or the path itself.
+     */
+    fun targetFor(path: JenkinsJobPath): Target {
+        jobs.values.firstOrNull { path matches it.path }?.let { return Target(job = it.alias, child = null) }
+        val branch = PercentCodec.decodePreservingPlus(path.leafName)
+        val asPath = unlistedTarget(path, branch = null)
+        // Only a name that turns back into the same Jenkins job may be shortened.
+        if (JenkinsPathEncoder.encodeBranchJobName(branch) != path.leafName) return asPath
+        findParentJobForChildPath(path.value)?.let { return Target(job = it.parentJob.alias, child = branch) }
+        val parent = path.parent ?: return asPath
+        // A plain job name can contain neither; an '@' in the job part of a run ID would read as a profile.
+        val mustBeBranch = '%' in path.leafName || '@' in path.leafName
+        return if (mustBeBranch) unlistedTarget(parent, branch) else asPath
+    }
+
+    // Aliases win over paths, so a top-level job named like another job's alias has no name of its own.
+    private fun unlistedTarget(
+        path: JenkinsJobPath,
+        branch: String?,
+    ): Target {
+        val namesake = jobs[path.value]
+        requireUsage(namesake == null) {
+            "The Jenkins job '${path.value}' has the same name as your alias for '${namesake?.path}'. Rename the alias to use this job."
+        }
+        return Target(job = path.value, child = branch)
     }
 
     override fun aliasForJobPath(jobPath: String): String {

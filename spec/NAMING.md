@@ -24,3 +24,16 @@ Jenkins `/checkJobName` (verified on Jenkins `2.580.3` LTS) forbids `:`, `@`, `#
 - **Rule:** No raw run IDs containing `:` or `/` are used as filesystem paths. `Slugger.slug` replaces characters outside `[a-zA-Z0-9._-]` with `_`, prefixes Windows reserved names (including `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`), handles dot/trailing-dot edges, caps segment length (`64`), and appends a 6-hex SHA-256 hash when modified. `Slugger.runDirectoryName(job, child, number)` appends an 8-hex SHA-256 hash of the canonical `(job, child, hasChild, number)` tuple so distinct tuples, case-only variants (`Foo` vs `foo` on macOS/Windows), and 300-char names never collide or exceed safe path lengths.
 - **Done when:** `(a-b, c, 1)` vs `(a, b-c, 1)` and `(Foo, null, 1)` vs `(foo, null, 1)` produce distinct bounded names.
 - **Verified by:** `OriginAndSluggerTest`
+
+### NAMING-04 — Links copied from Jenkins
+- **Axes:** `contract` | `0.8` | `must` | `verified-live`
+- **Rule:** An `http(s)://` link copied from the browser is accepted wherever a name is:
+  - A **build link** stands for a run ID in every `run` command that takes one. Anything after the build number (`/console`, `/artifact/...`, a query or a fragment) is ignored.
+  - A **job link** stands for `-j/--job` and for the target of `job params` and `run start`. A link to a branch selects that branch, so it cannot be combined with `-b`. Pages below the job (`/changes`) are ignored.
+  - The view parts Jenkins adds while browsing (`/view/<name>`, `/user/<id>/my-views`) are dropped.
+  - The link is read locally, before any request. It must match the profile's scheme, host, port and context path on whole path segments, and must not contain credentials. Requests are always built from the profile's own URL and the parsed job path, never from the pasted text.
+  - The profile is chosen as for any other command and never switched by a link. When the link belongs to another configured profile, the error names it and shows how to use it.
+  - The job is shown as `run list` would show it: the alias of a configured job, `<alias>:<branch>` below a configured multibranch job, otherwise its Jenkins path. The result is a valid run ID (`NAMING-01`).
+  - `lastBuild` and the other `last...Build` links are refused, because they mean a different build tomorrow. So are a job link where a run is needed and a build link where a job is needed. Each error says what to use instead (exit `10`).
+- **Done when:** Links taken from Jenkins `2.580.3` (all 8 fixture branches, nested views, a context path) resolve to the same runs as their run IDs, and every refused link exits `10` without a request.
+- **Verified by:** `JenkinsLinkTest`, `CoreConfigTest`
