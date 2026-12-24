@@ -3,9 +3,11 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -32,7 +34,7 @@ class ReleaseTest(unittest.TestCase):
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.repo / name)
         for name, text in release.PLACES.items():
-            self.change(name, text.format(release.find_version(name)), text.format("0.7.2"))
+            self.change(name, text.format(release.find_version(self.repo, name)), text.format("0.7.2"))
         (self.repo / "ROADMAP.md").write_text(ROADMAP)
         (self.repo / ".github/scripts").mkdir(parents=True)
         (self.repo / ".github/scripts/spec-traceability.py").write_text("")
@@ -69,9 +71,10 @@ class ReleaseTest(unittest.TestCase):
         return result.returncode, result.stdout + result.stderr
 
     def assert_untouched(self, head):
-        self.assertEqual("", self.git("status", "--porcelain"))
         self.assertEqual(head, self.git("rev-parse", "HEAD"))
         self.assertEqual("v0.7.2", self.git("tag", "--list"))
+        self.assertEqual(1, len(self.git("worktree", "list").splitlines()))
+        self.assertEqual(self.git("rev-parse", "origin/main"), self.git("ls-remote", "origin", "refs/heads/main").split()[0])
         self.assertEqual("v0.7.2", self.git("ls-remote", "--tags", "origin").rpartition("/")[2])
 
     def test_updates_every_place_and_pushes_the_commit_with_its_tags(self):
@@ -82,11 +85,12 @@ class ReleaseTest(unittest.TestCase):
         for tag in ("v0.8.0", "v0.8.0-all"):
             self.assertIn(f"refs/tags/{tag}", self.git("ls-remote", "--tags", "origin"))
             self.assertEqual(self.git("rev-parse", "origin/main"), self.git("rev-parse", f"{tag}^{{commit}}"))
-            self.assertEqual(0, self.release("check", "--tag", tag)[0])
-        self.assertEqual("", self.git("status", "--porcelain"))
+        self.git("pull", "--quiet", "--ff-only", "origin", "main")
+        self.assertEqual(0, self.release("check", "--tag", "v0.8.0-all")[0])
 
     def test_the_full_version_can_follow_later_on_the_same_commit(self):
         self.assertEqual(0, self.release("0.8.0")[0])
+        self.git("pull", "--quiet", "--ff-only", "origin", "main")
         (self.repo / "later.txt").write_text("work after the release")
         self.commit_and_push()
         code, output = self.release("0.8.0", "--all")
@@ -94,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "v0.8.0^{commit}"), self.git("rev-parse", "v0.8.0-all^{commit}"))
         self.assertIn("already tagged", self.release("0.8.0", "--all")[1])
 
-    def test_puts_everything_back_unless_the_release_goes_out(self):
+    def test_leaves_nothing_behind_unless_the_release_goes_out(self):
         head = self.git("rev-parse", "HEAD")
         for args, answer in ((("0.8.0",), "n\n"), (("0.8.0",), ""), (("0.8.0", "--dry-run"), "y\n")):
             code, output = self.release(*args, answer=answer)
@@ -120,12 +124,42 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(1, code, output)
             self.assertIn(reason, output)
             self.assert_untouched(head)
-        self.change("ROADMAP.md", "New", "Newer")
-        self.assertIn("uncommitted changes", self.release("0.8.0")[1])
-        self.git("commit", "--quiet", "--all", "--message", "not pushed")
-        self.assertIn("differs from the one on GitHub", self.release("0.8.0")[1])
+        self.git("tag", "v0.8.0")
+        self.assertIn("exists on this computer but not on GitHub", self.release("0.8.0", "--all")[1])
+        self.git("tag", "--delete", "v0.8.0")
+        self.git("commit", "--quiet", "--allow-empty", "--message", "not pushed")
+        self.assertIn("not on GitHub", self.release("0.8.0")[1])
+
+    def test_never_touches_the_checkout_it_is_started_from(self):
         self.git("checkout", "--quiet", "-b", "feature")
-        self.assertIn("made from main", self.release("0.8.0")[1])
+        self.git("commit", "--quiet", "--allow-empty", "--message", "work on a feature")
+        self.change("ROADMAP.md", "New", "Half-written")
+        before = (self.git("rev-parse", "HEAD"), self.git("diff"))
+        code, output = self.release("0.8.0")
+        self.assertEqual(0, code, output)
+        self.assertEqual(before, (self.git("rev-parse", "HEAD"), self.git("diff")))
+        self.assertEqual(["chore(release): 0.8.0", "change"], self.git("log", "--format=%s", "v0.8.0").splitlines())
+        self.assertNotIn("Half-written", self.git("show", "v0.8.0:ROADMAP.md"))
+
+    def test_stopping_during_the_push_leaves_nothing_behind(self):
+        head = self.git("rev-parse", "HEAD")
+        hook = self.remote / "hooks/pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        started = self.remote / "started"
+        hook.write_text(f"#!/bin/sh\ntouch '{started}'\nsleep 2\nexit 1\n")
+        hook.chmod(0o755)
+        command = (sys.executable, "scripts/release.py", "0.8.0")
+        with subprocess.Popen(command, cwd=self.repo, env=ENV, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            process.stdin.write(b"y\n")
+            process.stdin.flush()
+            deadline = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            process.send_signal(signal.SIGINT)
+            self.assertEqual(130, process.wait(timeout=30))
+        self.assert_untouched(head)
+        hook.unlink()
+        self.assertEqual(0, self.release("0.8.0")[0])
 
     def test_check_names_the_place_that_was_forgotten(self):
         self.assertEqual(0, self.release("check")[0])
