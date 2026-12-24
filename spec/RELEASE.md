@@ -22,9 +22,10 @@ Distribute via release tarballs (or a Homebrew tap). Until Apple Developer signi
 - **Rule:** Before cutting any `v*` release tag:
   - Pin all GitHub Actions in `.github/workflows/{ci,main,release}.yml` to immutable commit SHAs.
   - Inject release version dynamically via `-PjnksVersion=...` into generated `jnks-version.properties` read once by `BuildVersion` for `jnks --version` and the HTTP `User-Agent` (a build without it reports `unknown`, never a hard-coded version; verified in `release.yml` against the tag).
+  - `scripts/release.py` makes a release: it updates the version in every place that names it, runs the checks, asks, and pushes the commit and its tags together or not at all. `scripts/release.py check` fails CI when the places disagree, and the release build when the tag does not match.
   - Default `vX.Y.Z` release tags build the **read-only edition** (`-PjnksEdition=readonly`, with an entrypoint, `ReadOnlyMain.kt`, that never registers `run start` or `api`, printing `(read-only)` in `--version`); opt-in `vX.Y.Z-all` tags build the **full edition** (`-PjnksEdition=all`). A build without `-PjnksEdition` is read-only too; the CI and main-branch workflows request `all` explicitly so the full edition stays verified. Both editions ship `SKILL.md` and `jnks-logo.png` in the archive and publish combined SHA-256 `checksums.txt`. *(Note: the read-only binary still contains the unreachable trigger and `run start` code, so documentation must not claim it is stripped; splitting a `ReadOnlyJenkinsClient` is tracked post-`0.6`.)*
 - **Done when:** All workflow actions are SHA-pinned, `jnks --version` reads `jnks-version.properties`, read-only builds exit `10` on `run start` and `api`, and `release.yml` verifies tag version + publishes `checksums.txt`.
-- **Verified by:** `JnksCommandTest`, `BuildVersionTest`, `.github/workflows/release.yml`
+- **Verified by:** `JnksCommandTest`, `BuildVersionTest`, `scripts/test_release.py`, `.github/workflows/release.yml`
 
 ### RELEASE-04 — Windows native binary, PowerShell completion, ACLs & multi-arch matrix
 - **Axes:** `compat` | `0.3` | `must` | `verified-test`

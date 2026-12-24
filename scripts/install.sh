@@ -7,7 +7,7 @@
 # Usage:
 #   sh install.sh                         # Installs latest read-only default release
 #   sh install.sh --all                   # Installs latest full (-all) release
-#   sh install.sh --version v0.3.0        # Installs a specific tag
+#   sh install.sh --version v0.7.2        # Installs a specific tag
 #   sh install.sh --install-dir /usr/local/bin
 
 set -eu

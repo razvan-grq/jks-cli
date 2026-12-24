@@ -1,10 +1,11 @@
 package io.jnkscli.cli
 
 import io.jnkscli.core.config.ContextResolver
-import io.jnkscli.core.config.ResolvedProfileConfig
 import io.jnkscli.core.model.Spec
 import io.jnkscli.core.model.requireUsage
 
+internal const val JOB_OPTION_HELP: String = "Job alias, Jenkins path or link of a job page"
+internal const val TARGET_ARG_HELP: String = "Target job ([profile@]job[:branch] or link of a job page)"
 internal const val BRANCH_OPTION_HELP: String = "Branch or child job name (requires --job)"
 
 /**
@@ -40,14 +41,10 @@ internal data class JobTarget(
             branch: String?,
         ) = requireUsage(branch == null || job != null) { "-b/--branch needs a job: add -j/--job" }
 
-        fun resolve(
-            profile: ResolvedProfileConfig,
-            job: String?,
-            branch: String?,
-        ): JobTarget? {
-            if (job == null) return null
-            return ContextResolver.resolveJob(profile, explicitJob = job)?.let { resolved ->
-                JobTarget(jenkinsPath = resolved.jenkinsPath, displayName = resolved.displayName, branch = branch)
+        fun of(selection: JobSelection): JobTarget? {
+            val job = selection.target?.job ?: return null
+            return ContextResolver.resolveJob(selection.profile, explicitJob = job)?.let { resolved ->
+                JobTarget(jenkinsPath = resolved.jenkinsPath, displayName = resolved.displayName, branch = selection.target.child)
             }
         }
     }

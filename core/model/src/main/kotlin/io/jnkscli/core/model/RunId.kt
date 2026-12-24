@@ -131,9 +131,9 @@ data class RunId(
             profileAndJob: String,
             raw: String,
         ): Pair<String?, String> {
-            val atIdx = profileAndJob.indexOf('@')
+            val atIdx = IdentifierRules.profileSeparatorIndex(profileAndJob)
             if (atIdx == -1) return null to profileAndJob
-            if (profileAndJob.indexOf('@', startIndex = atIdx + 1) != -1) {
+            if (IdentifierRules.profileSeparatorIndex(profileAndJob.substring(atIdx + 1)) != -1) {
                 throw UsageException("Invalid run ID '$raw': multiple '@' profile separators")
             }
             val profilePart = profileAndJob.substring(0, atIdx)

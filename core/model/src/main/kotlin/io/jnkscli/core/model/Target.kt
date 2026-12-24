@@ -63,7 +63,7 @@ data class Target(
             rawJobPart: String,
             raw: String,
         ): Pair<String?, String?> {
-            val atIdx = rawJobPart.indexOf('@')
+            val atIdx = IdentifierRules.profileSeparatorIndex(rawJobPart)
             if (atIdx < 0) return null to rawJobPart.ifEmpty { null }
             val profilePart = rawJobPart.substring(0, atIdx)
             val jobPart = rawJobPart.substring(atIdx + 1)

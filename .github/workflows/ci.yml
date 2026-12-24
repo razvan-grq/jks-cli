@@ -39,6 +39,11 @@ jobs:
       - name: Verify spec traceability matrix
         run: python3 .github/scripts/spec-traceability.py --check
 
+      - name: Verify versions and the release script
+        run: |
+          python3 scripts/release.py check
+          python3 scripts/test_release.py
+
       - name: Run check, test report & coverage
         run: ./gradlew check testAggregateTestReport testCodeCoverageReport -Porg.gradle.java.installations.fromEnv=JAVA_HOME,GRAALVM_HOME
 

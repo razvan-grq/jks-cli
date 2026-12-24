@@ -22,6 +22,11 @@ For Kotlin implementation, refactoring, tests and review, use [`jnkscli-developm
 4. **Static analysis & quality reporting:** Kotlin `extraWarnings = true` + `allWarningsAsErrors = true` and Detekt (`config/detekt/detekt.yml`, enforced with `ignoreFailures = false`, cognitive complexity ≤ 10, zero string literal duplication, zero unused code) run automatically inside `./gradlew check`; Qodana JVM Community (`qodana.yaml`) runs on pull requests and fails on any new problem in the changed code. Prefer `when` over chained `if/else if` (`kotlin:S6511`), use `TLSv1.3` (`S4423`), avoid hardcoded `Dispatchers.IO` (`S6310`), use interface delegation `by` (`S6514`), and lambda `HostResolver` (`S6516`).
 5. **Cross-platform tests:** Keep JVM tests portable across macOS, Linux, and Windows.
 
+6. **Runs and jobs from the command line:** Resolve them with `CliContext.resolveRunInput` or `CliContext.selectJob`, so that every command accepts run IDs, targets and Jenkins links alike (`NAMING-04`). A test checks this for every command.
+
+## Writing Docs
+Write for a developer who has never seen `jnks`. Use short sentences and everyday words, say what something does before how it works, and leave spec IDs to `spec/`. Examples use made-up names such as `service-a`, never a real company, host or job.
+
 ## Verification Commands
 ```bash
 # Full JVM build, unit tests, integration tests, and coverage
@@ -31,6 +36,9 @@ For Kotlin implementation, refactoring, tests and review, use [`jnkscli-developm
 ./gradlew :cli:nativeCompile
 .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
 ```
+
+## Releases
+Use `scripts/release.py <version>`; see [Making a release](docs/setup-and-notes.md#making-a-release). It keeps the version the same everywhere, and CI fails when a version was changed by hand. Test changes to it with `python3 scripts/test_release.py`. Only the maintainer decides when to release.
 
 ## Optional Local Workspace Extensions
 If present in a local checkout (excluded via `.git/info/exclude`), read:

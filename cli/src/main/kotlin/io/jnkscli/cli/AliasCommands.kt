@@ -20,13 +20,13 @@ class AliasCommand : NoOpCliktCommand(name = "alias") {
 
 @Spec("TRIGGER-02", "CLI-06", "CLI-07")
 class AliasListCommand : JnksSubcommand(name = "list") {
-    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val jobFlag by option("-j", "--job", help = JOB_OPTION_HELP)
 
     override fun run() {
         val ctx = effectiveContext()
-        val profile = ctx.resolveProfile()
+        val (profile, target) = ctx.selectJob(job = jobFlag)
         val resolvedJob =
-            ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = ctx.gitContext())
+            ContextResolver.resolveJob(profile, explicitJob = target?.job, gitContext = ctx.gitContext())
         if (jobFlag != null && resolvedJob?.configuredJob == null) {
             val available = profile.jobs.keys.sorted().joinToString(", ").ifEmpty { "(none)" }
             throw io.jnkscli.core.model.UsageException(
@@ -132,13 +132,13 @@ class AliasListCommand : JnksSubcommand(name = "list") {
 @Spec("TRIGGER-02", "CLI-06", "CLI-07")
 class AliasShowCommand : JnksSubcommand(name = "show") {
     private val aliasName by argument(name = "name", help = "Alias bundle name")
-    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val jobFlag by option("-j", "--job", help = JOB_OPTION_HELP)
 
     override fun run() {
         val ctx = effectiveContext()
-        val profile = ctx.resolveProfile()
+        val (profile, target) = ctx.selectJob(job = jobFlag)
         val resolvedJob =
-            ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = ctx.gitContext())
+            ContextResolver.resolveJob(profile, explicitJob = target?.job, gitContext = ctx.gitContext())
         if (jobFlag != null && resolvedJob?.configuredJob == null) {
             val available = profile.jobs.keys.sorted().joinToString(", ").ifEmpty { "(none)" }
             throw io.jnkscli.core.model.UsageException(

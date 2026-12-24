@@ -7,7 +7,7 @@
     to the current user's PATH.
 .EXAMPLE
     .\install.ps1                  # Installs latest read-only default release
-    .\install.ps1 -Version v0.3.0-all
+    .\install.ps1 -Version v0.7.2
 #>
 [CmdletBinding()]
 param(
