@@ -4,6 +4,7 @@ import io.jnkscli.core.model.CredentialBackend
 import io.jnkscli.core.model.GitContext
 import io.jnkscli.core.model.Spec
 import io.jnkscli.core.model.JenkinsJobPath
+import io.jnkscli.core.model.RunId
 import io.jnkscli.core.model.Target
 import io.jnkscli.core.model.UsageException
 import org.junit.jupiter.api.io.TempDir
@@ -580,12 +581,15 @@ class CoreConfigTest {
                 "Platform/Other" to "Platform/Other",
                 "Platform/Other/main" to "Platform/Other/main",
                 "Platform/Other/feature%2Fx" to "Platform/Other:feature/x",
+                "Platform/Other/me@home" to "Platform/Other/me@home",
+                "Platform/@scope%2Frepo/main" to "Platform/@scope%2Frepo/main",
                 "Platform/Other/team%2F@scope%2Fpkg" to "Platform/Other:team/@scope/pkg",
             )
         for ((path, name) in names) {
             val target = profile.targetFor(JenkinsJobPath.of(path))
             assertEquals(name, target.format(), path)
             assertEquals(target, Target.parse(target.format()), "$name must read back as the same target")
+            for (runId in listOf("$name#14", "work@$name#14")) assertEquals(runId, RunId.parse(runId).canonical())
         }
         // The top-level Jenkins job 'nightly' is not the job the alias 'nightly' stands for.
         val clash = assertFailsWith<UsageException> { profile.targetFor(JenkinsJobPath.of("nightly")) }

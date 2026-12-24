@@ -29,8 +29,8 @@ Jenkins `/checkJobName` (verified on Jenkins `2.580.3` LTS) forbids `:`, `@`, `#
 - **Axes:** `contract` | `0.8` | `must` | `verified-live`
 - **Rule:** An `http(s)://` link copied from the browser is accepted wherever a name is:
   - A **build link** stands for a run ID in every `run` command that takes one. Anything after the build number (`/console`, `/artifact/...`, a query or a fragment) is ignored.
-  - A **job link** stands for `-j/--job` and for the target of `job params` and `run start`. A link to a branch selects that branch, so it cannot be combined with `-b`. Pages below the job (`/changes`) are ignored.
-  - The view parts Jenkins adds while browsing (`/view/<name>`, `/user/<id>/my-views`) are dropped.
+  - A **job link** stands for `-j/--job` and for the target of `job params` and `run start`. A link to a branch selects that branch, so it cannot be combined with `-b` or with `run list --all`, and `run start` starts that branch job even when a merge request exists (as `--branch-job` does). Pages below the job (`/changes`) are ignored.
+  - The view parts Jenkins adds while browsing (`/view/<name>`, `/user/<id>/my-views`, `/me/my-views`) are dropped.
   - The link is read locally, before any request. It must match the profile's scheme, host, port and context path on whole path segments, and must not contain credentials. Requests are always built from the profile's own URL and the parsed job path, never from the pasted text.
   - The profile is chosen as for any other command and never switched by a link. When the link belongs to another configured profile, the error names it and shows how to use it.
   - The job is shown as `run list` would show it: the alias of a configured job, `<alias>:<branch>` below a configured multibranch job, otherwise its Jenkins path. The result is a valid run ID (`NAMING-01`).

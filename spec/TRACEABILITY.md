@@ -56,7 +56,7 @@
 | [NAMING-01](NAMING.md) | `contract` | `0.1` | `must` | `verified-live` | `IdentifierRules.kt`, `JobReference.kt`, `RunId.kt`, `Target.kt`, `AsciiTables.kt` | `CliWorkflowIntegrationTest.kt`, `TriggerAndAliasIntegrationTest.kt`, `TriggerContractVerificationTest.kt`, `CoreTextTest.kt` |
 | [NAMING-02](NAMING.md) | `compat` | `0.1` | `must` | `verified-live` | `JenkinsJobPath.kt`, `JenkinsJobUrlParser.kt`, `JenkinsPathEncoder.kt`, `JobReference.kt`, `Notifications.kt`, `AsciiTables.kt`, `PathNormalizer.kt`, `PercentCodec.kt`, `JenkinsApiPorts.kt`, `JenkinsClient.kt`, `JenkinsQueryService.kt` | `JenkinsJobUrlParserTest.kt`, `CoreTextTest.kt`, `MultibranchGoldenFixtureTest.kt` |
 | [NAMING-03](NAMING.md) | `invariant` | `0.1` | `must` | `verified-test` | `Slugger.kt`, `AsciiTables.kt`, `RunArchiver.kt` | `OriginAndSluggerTest.kt`, `CoreTextTest.kt` |
-| [NAMING-04](NAMING.md) | `contract` | `0.8` | `must` | `verified-live` | `LinkResolver.kt`, `RunListCommand.kt`, `JenkinsJobUrlParser.kt`, `JenkinsLink.kt` | `JenkinsLinksIntegrationTest.kt`, `CoreConfigTest.kt`, `JenkinsLinkTest.kt` |
+| [NAMING-04](NAMING.md) | `contract` | `0.8` | `must` | `verified-live` | `LinkResolver.kt`, `RunListCommand.kt`, `RunStartCommand.kt`, `JenkinsJobUrlParser.kt`, `JenkinsLink.kt` | `JenkinsLinksIntegrationTest.kt`, `CoreConfigTest.kt`, `JenkinsLinkTest.kt` |
 | [RELEASE-01](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | — | — |
 | [RELEASE-02](RELEASE.md) | `ops` | `0.1` | `should` | `verified-test` | — | `MultibranchGoldenFixtureTest.kt`, `GivenJenkinsDsl.kt` |
 | [RELEASE-03](RELEASE.md) | `ops` | `0.1` | `must` | `verified-live` | `Main.kt`, `ReadOnlyMain.kt`, `BuildVersion.kt` | `JnksCommandTest.kt`, `BuildVersionTest.kt` |

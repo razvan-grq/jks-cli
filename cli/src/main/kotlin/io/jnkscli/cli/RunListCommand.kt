@@ -36,6 +36,9 @@ class RunListCommand : JnksSubcommand(name = "list") {
         val profile = selection.profile
         val gitContext = ctx.gitContext()
         val namedBranch = selection.target?.child
+        requireUsage(!(allFlag && selection.fromLink && namedBranch != null)) {
+            "The link names the branch '$namedBranch', but --all lists every branch. Leave out --all, or use the link of the whole job."
+        }
         // NAMING-04: a link shows the runs of the page it points at, so the checkout's branch does not narrow it.
         val inferBranch = namedBranch == null && !allFlag && !selection.fromLink
         if (inferBranch) {

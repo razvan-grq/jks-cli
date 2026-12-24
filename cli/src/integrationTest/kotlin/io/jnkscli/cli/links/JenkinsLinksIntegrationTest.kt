@@ -134,6 +134,7 @@ class JenkinsLinksIntegrationTest : TriggerIntegrationHarness() {
                 job(multibranch) {
                     child("main") { branchHead() }
                     child("dev") { branchHead() }
+                    child("PR-8") { changeRequest(id = "8", sourceBranch = "dev") }
                 }
                 job("Platform/Nightly") {}
                 triggerReturnsQueueId(multibranch, 41L, child = "dev")
@@ -146,7 +147,7 @@ class JenkinsLinksIntegrationTest : TriggerIntegrationHarness() {
 
         val (rc, _, err) = capture(d, "run", "start", "$multibranchLink/job/dev/", "--queue-timeout", "0s")
         assertEquals(0, rc, err)
-        assertEquals(listOf("$multibranchLink/job/dev/build"), posts(mock))
+        assertEquals(listOf("$multibranchLink/job/dev/build"), posts(mock), "a link starts the job it points at, not its merge request")
     }
 
     @Test
@@ -195,7 +196,8 @@ class JenkinsLinksIntegrationTest : TriggerIntegrationHarness() {
         assertTrue("lastBuild" in refusal("run", "view", "$featureLink/lastBuild/console"))
         assertTrue("does not point to a job or build" in refusal("run", "view", "$base/computer/"))
         assertTrue("feature/x" in refusal("run", "list", "-j", featureLink, "-b", "dev"))
-        for (args in listOf(arrayOf("run", "view", "https://jdoe:s3cret@jenkins.example.com/ci/job/A/14/"), arrayOf("status", "-j", "https://jdoe:s3#cret@jenkins.example.com/ci/job/A/"))) {
+        assertTrue("--all lists every branch" in refusal("run", "list", "-j", featureLink, "--all"))
+        for (args in listOf(arrayOf("run", "view", "https://jdoe:s3cret@jenkins.example.com/ci/job/A/14/"), arrayOf("run", "url", "https://jdoe:s3/cret@jenkins.example.com/ci/job/A/14/"), arrayOf("status", "-j", "https://jdoe:s3#cret@jenkins.example.com/ci/job/A/"))) {
             val err = refusal(*args)
             assertTrue("credentials" in err && "s3" !in err, err)
         }

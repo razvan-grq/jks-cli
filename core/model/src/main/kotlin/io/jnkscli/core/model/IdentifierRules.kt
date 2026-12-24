@@ -9,6 +9,9 @@ import io.jnkscli.core.text.AsciiTables
 object IdentifierRules {
     fun isValidName(name: String): Boolean = AsciiTables.isIdentifier(name)
 
+    /** Where `<profile>@` ends, or -1. Profile names have no slash, so an `@` after one belongs to a job path. */
+    internal fun profileSeparatorIndex(reference: String): Int = reference.substringBefore('/').indexOf('@')
+
     fun validateProfileName(name: String): String {
         if (!isValidName(name)) {
             throw UsageException(

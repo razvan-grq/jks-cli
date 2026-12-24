@@ -3,7 +3,6 @@ package io.jnkscli.core.model
 import io.jnkscli.core.text.PathNormalizer
 import io.jnkscli.core.text.PercentCodec
 import java.net.URI
-import java.net.URISyntaxException
 
 /** The build a [JenkinsLink] points at. */
 @Spec("NAMING-04")
@@ -33,7 +32,8 @@ data class JenkinsLink(
         private const val SCHEME_SEPARATOR = "://"
         private const val JOB = "job"
         private const val VIEW = "view"
-        private val MY_VIEWS = Regex("^/user/[^/]+/my-views(?=/view/)")
+        private val MY_VIEWS = Regex("^/(user/[^/]+|me)/my-views(?=/view/)")
+        private val FIRST_NAME = Regex("/(job|view|user|me)/")
         private val BUILD_NUMBER = Regex("[0-9]+")
         private val MOVING_BUILD = Regex("last[A-Za-z]*Build")
 
@@ -44,7 +44,7 @@ data class JenkinsLink(
         }
 
         /** The scheme, host and port of a link, for messages. Rejects a link that contains credentials. */
-        fun originOf(raw: String): Origin = Origin.parse(pageOf(raw))
+        fun originOf(raw: String): Origin = pageOf(raw).origin
 
         /**
          * Reads [raw] as a page of the Jenkins at [baseUrl]. Returns `null` when it belongs to another Jenkins or
@@ -55,28 +55,35 @@ data class JenkinsLink(
             baseUrl: String,
         ): JenkinsLink? {
             val page = pageOf(raw)
-            if (Origin.parse(page) != Origin.parse(baseUrl)) return null
+            if (page.origin != Origin.parse(baseUrl)) return null
             val contextPath = URI(baseUrl.trimEnd('/')).rawPath.orEmpty()
-            val path = PathNormalizer.stripContextPathPrefix(URI(page).rawPath.orEmpty(), contextPath) ?: return null
+            val path = PathNormalizer.stripContextPathPrefix(page.path, contextPath) ?: return null
             return parsePath(MY_VIEWS.replace(path, ""))
         }
 
-        /** Drops the query and fragment, which may hold characters that `URI` refuses. */
-        private fun pageOf(raw: String): String {
+        /** Splits a link by hand, because file names after the build number may hold characters that `URI` refuses. */
+        private fun pageOf(raw: String): Page {
             val link = raw.trim()
-            val authority = link.substringAfter(SCHEME_SEPARATOR).substringBefore('/')
-            // Checked before anything is parsed, so that no later message can repeat a password.
-            requireUsage('@' !in authority) { "The link contains credentials. Remove them and try again." }
-            val page = link.substringBefore('#').substringBefore('?')
-            // Spaces are fine in the part after the build number, which is never used.
-            val encoded = page.replace(" ", "%20")
-            try {
-                URI(encoded)
-            } catch (e: URISyntaxException) {
-                throw UsageException("Invalid Jenkins link '$page': ${e.reason}", e)
+            val address = link.substringAfter(SCHEME_SEPARATOR)
+            // A job, view or user may contain an '@'. Before those it belongs to credentials, even after a '/'.
+            requireUsage('@' !in address.split(FIRST_NAME, limit = 2).first()) {
+                "The link contains credentials. Remove them and try again."
             }
-            return encoded
+            val page = address.substringBefore('#').substringBefore('?')
+            val host = page.substringBefore('/')
+            val origin =
+                try {
+                    Origin.parse(link.substringBefore(SCHEME_SEPARATOR) + SCHEME_SEPARATOR + host)
+                } catch (e: UsageException) {
+                    throw UsageException("The link does not start with a valid Jenkins address.", e)
+                }
+            return Page(origin, page.removePrefix(host))
         }
+
+        private class Page(
+            val origin: Origin,
+            val path: String,
+        )
 
         private fun parsePath(path: String): JenkinsLink? {
             val segments = path.split('/').filter(String::isNotEmpty)

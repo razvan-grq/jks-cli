@@ -20,7 +20,7 @@ A few things to know:
 - **Quote the link.** Characters such as `&`, `?`, `(` and `%` mean something to most shells.
 - **The link must match your profile.** `jnks` compares the scheme, host, port and path with the address in the profile you are using, and it does so before it contacts anything. If the link belongs to another profile, add `-P <profile>`. `jnks` never switches by itself.
 - **Links to "last build" are refused.** Jenkins links such as `lastBuild` or `lastSuccessfulBuild` point to a different build over time. Use the build number instead.
-- **A link names the whole page, not just a job.** `jnks run list -j <link>` shows the builds of that page, even if your Git folder is on another branch.
+- **A link names the whole page, not just a job.** `jnks run list -j <link>` shows the builds of that page, even if your Git folder is on another branch, and `jnks run start <link>` starts exactly that job.
 
 `jnks run url <build>` prints the link of a build. It works without contacting Jenkins, so it does not check that the build still exists.
 
@@ -108,15 +108,15 @@ On macOS, Gradle can break the GraalVM it downloads by leaving `bin/native-image
 
 ## Making a release
 
-First give the version a row in the [roadmap](../ROADMAP.md) if it is a new `X.Y`. Then, on an up-to-date `main`:
+First give the version a row in the [roadmap](../ROADMAP.md) if it is a new `X.Y`. Push it to `main`, then run:
 
 ```sh
 scripts/release.py 0.8.0           # read-only version
 scripts/release.py 0.8.0 --all     # the full version as well
 ```
 
-The script updates the version everywhere it appears, runs the checks and shows you what it is about to push. After you confirm, it commits, creates the tags and pushes everything together. GitHub then builds and publishes the release.
+The script takes `main` as it is on GitHub and works in a temporary copy, so your own checkout stays as it is. It updates the version everywhere it appears, runs the checks and shows you what it is about to push. After you confirm, it commits, creates the tags and pushes everything together. GitHub then builds and publishes the release.
 
-Add `--dry-run` to stop before the commit. To add the full version to a release that is already out, run the same command with `--all`.
+Add `--dry-run` to try it without committing or pushing anything. To add the full version to a release that is already out, run the same command with `--all`.
 
 Don't create tags by hand. The release build refuses a tag that doesn't match the version in the repository.

@@ -180,9 +180,8 @@ data class ResolvedProfileConfig(
         if (JenkinsPathEncoder.encodeBranchJobName(branch) != path.leafName) return asPath
         findParentJobForChildPath(path.value)?.let { return Target(job = it.parentJob.alias, child = branch) }
         val parent = path.parent ?: return asPath
-        // A plain job name can contain neither; an '@' in the job part of a run ID would read as a profile.
-        val mustBeBranch = '%' in path.leafName || '@' in path.leafName
-        return if (mustBeBranch) unlistedTarget(parent, branch) else asPath
+        // Only branch names are encoded; the name of a plain job cannot contain a '%'.
+        return if ('%' in path.leafName) unlistedTarget(parent, branch) else asPath
     }
 
     // Aliases win over paths, so a top-level job named like another job's alias has no name of its own.

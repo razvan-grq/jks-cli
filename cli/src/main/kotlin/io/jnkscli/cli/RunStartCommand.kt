@@ -46,7 +46,8 @@ class RunStartCommand : JnksSubcommand(name = "start") {
         val ctx = effectiveContext()
         val watchOptions = parseWatchOptions(ctx)
         val explicitParams = AliasExpander.parseParamSpecs(paramFlags)
-        val (profile, target) = ctx.selectJob(targetArg, jobFlag, branchFlag)
+        val selection = ctx.selectJob(targetArg, jobFlag, branchFlag)
+        val (profile, target) = selection
         val gitContext = ctx.gitContext()
         if (!upstream && target?.child == null) {
             ctx.emitUpstreamWarningIfNeeded(this)
@@ -66,7 +67,8 @@ class RunStartCommand : JnksSubcommand(name = "start") {
                 explicitBranch = target?.child,
                 gitContext = gitContext,
                 useUpstream = upstream,
-                branchJob = branchJob,
+                // NAMING-04: a link names one job page, so its merge request is not started instead (TRIGGER-04).
+                branchJob = branchJob || (selection.fromLink && target?.child != null),
             )
 
         val outcome =

@@ -44,7 +44,7 @@ class JenkinsLinkTest {
     fun `finds the job and build in every kind of page address`() {
         val job = JenkinsJobPath.of("Platform/Service-A-MB/main")
         val main = "$multibranch/job/main"
-        for (page in listOf("", "/", "/console", "/consoleFull", "/artifact/a%20b.txt/*view*/", "/pipeline-overview/?selected-node=[7]", "/console#L10")) {
+        for (page in listOf("", "/", "/console", "/consoleFull", "/artifact/a%20b.txt/*view*/", "/artifact/a[1]|100%.txt", "/artifact/me@home.txt", "/pipeline-overview/?selected-node=[7]", "/console#L10")) {
             assertEquals(JenkinsLink(job, number(12)), parse("$main/12$page"), page)
         }
         for (page in listOf("", "/", "/changes", "/configure", "/workflow-stage", "/12a/")) {
@@ -56,6 +56,9 @@ class JenkinsLinkTest {
         val viaViews = "$base/view/all/job/Platform/view/All/job/Service-A-MB/view/default/job/main/12/"
         assertEquals(JenkinsLink(job, number(12)), parse(viaViews))
         assertEquals(JenkinsLink(job, number(12)), parse("$base/user/jdoe/my-views/view/all/job/Platform/job/Service-A-MB/job/main/12/"))
+        for (own in listOf("me", "user/jdoe@example.com")) {
+            assertEquals(JenkinsLink(job, number(12)), parse("$base/$own/my-views/view/a@b/job/Platform/job/Service-A-MB/job/main/12/"), own)
+        }
         assertEquals(JenkinsJobPath.of("job/view"), parse("$base/job/job/job/view/")?.jobPath, "jobs may be called 'job' or 'view'")
         assertEquals(JenkinsLink(job, number(12)), parse("  HTTP://127.0.0.1:18080/jenkins/job/Platform/job/Service-A-MB/job/main/12\n"))
     }
@@ -88,9 +91,17 @@ class JenkinsLinkTest {
         }
         assertFailsWith<UsageException> { parse("$base/job/A/0/") }
         assertFailsWith<UsageException> { parse("$base/job/A/99999999999/") }
-        for (link in listOf("https://u:s3cret@h/job/A/1/", "https://u:s3#cret@h/job/A/1/", "https://u:s3?cret@h/job/A/1/", "https://u:s3[cret@h/")) {
+        for (link in listOf("https://u:s3cret@h/job/A/1/", "https://u:s3#cret@h/job/A/1/", "https://u:s3?cret@h/job/A/1/", "https://u:s3[cret@h/", "https://u:s3/cret@h/job/A/1/", "https://u:1/s3@h/job/A/1/")) {
             val message = assertFailsWith<UsageException>(link) { parse(link) }.message
             assertTrue("credentials" in message && "s3" !in message, message)
+        }
+    }
+
+    @Test
+    fun `never repeats an address it cannot read`() {
+        for (link in listOf("https:///job/A/1/", "https://u:s3/job/A/1/", "https://[s3/job/A/1/", "https://h:99999/job/A/1/")) {
+            val message = assertFailsWith<UsageException>(link) { parse(link) }.message
+            assertEquals("The link does not start with a valid Jenkins address.", message, link)
         }
     }
 
