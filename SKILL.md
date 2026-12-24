@@ -5,10 +5,10 @@ description: Use the `jnks` CLI safely to inspect, watch, archive, and (with exp
 
 # `jnks` — Jenkins CLI Agent Skill (`CLI-05`, `TRIGGER-08`)
 
-`jnks` is a standalone native Jenkins CLI designed for deterministic, machine-readable, safety-guarded automation.
+Use `jnks` to look at Jenkins builds: list them, wait for them, read their logs and save them.
 
-- **Default release (`vX.Y.Z`)** is the **read-only edition** (`jnks --version` prints `(read-only)`): `run start` and `api` are compiled out.
-- **Full release (`vX.Y.Z-all`)** includes `run start` (guarded build triggering) and `api` (read-only allowlisted `GET` escape hatch).
+- **Read-only version** (`vX.Y.Z`, the default; `jnks --version` prints `(read-only)`): has no `run start` or `api` command.
+- **Full version** (`vX.Y.Z-all`): also starts builds with `run start` and reads a limited set of Jenkins API addresses with `api`.
 
 ---
 
@@ -28,9 +28,9 @@ description: Use the `jnks` CLI safely to inspect, watch, archive, and (with exp
 4. **Polling & Notification Discipline (`COMMANDS-06`, `COMMANDS-10`, `API-03`, `CLI-08`, `CLI-09`):**
    - **ALWAYS** pass `--timeout <duration>` (e.g. `--timeout 15m`) when invoking `jnks run watch` or `jnks run start --watch` so you never block indefinitely.
    - Keep `--interval` at the default (`20s`) or `>= 5s` (values below `5s` exit `10`).
-   - Desktop notifications (`--notify`, `--notify=all`, `--notify=failure` — lowercase, attached with `=`, on `run watch` only, not `run start --watch`) are **opt-in**, **foreground-only** (stop when the watch exits), and **best-effort/non-blocking** (on unavailable/headless backends, permission denial, or timeout, `jnks` warns once on stderr even with `-q` and leaves stdout, JSON, archives, and exit codes unchanged). Requires local OS notification support (`osascript` on macOS, `notify-send`/`gdbus` with an active desktop session on Linux, PowerShell WinRT toast on Windows). Only pass `--notify` when the user asks for desktop alerts; remember that banners may be visible on a lock screen (though payloads omit branches, PR titles, parameters, URLs, logs, and tokens).
+   - Pass `--notify` (or `--notify=failure`, attached with `=`) only when the user asks for a desktop alert. It works on `run watch`, not on `run start --watch`, and ends with the command. If alerts are unavailable, `jnks` warns once on stderr; the output and exit code stay the same. Alerts can appear on a locked screen, so they leave out branches, titles, parameters, URLs and logs.
 5. **Prefer `--json` (`CLI-02`):**
-   - Pass `--json` on every structured read command (`status`, `auth status`, `profile list`, `job list`, `job params`, `alias list`, `alias show`, `run list`, `run view`, `run watch`, `run params`, `run artifacts`, `run download`, `run save`, `run start`).
+   - Pass `--json` on every structured read command (`status`, `auth status`, `profile list`, `job list`, `job params`, `alias list`, `alias show`, `run list`, `run view`, `run watch`, `run params`, `run artifacts`, `run download`, `run save`, `run url`, `run start`).
    - Every JSON payload carries `"schema_version": 1` and snake_case keys on stdout; warning and error text goes to stderr.
    - **Check `warnings`** on `status`, `run list`, `run view`, `run watch` (each result and top level), `run start --watch` (`watch_result.warnings`) and `run save` (also in `metadata.json`): a non-empty array means the result may be incomplete (e.g. a job could not be read, so downstream runs may be missing). Report that instead of concluding nothing else ran.
    - `jnks init` is interactive-only (exits `10` without a TTY) — never run it in an agent session; ask the user to run it directly.
@@ -44,6 +44,10 @@ description: Use the `jnks` CLI safely to inspect, watch, archive, and (with exp
 - **Run ID (`run view/watch/log/params/artifacts/download/save`):** `[<profile>@]<job>[:<child>]#<number|q<id>>`
   - Examples: `service-a#42`, `service-a:feature/x#14`, `service-a:PR-403#7`, `service-a#q1042`, `work@service-a:fix#12#99`.
   - Queued runs use `#q<queue-id>` and transition cleanly to `#<number>` once Jenkins assigns a build number.
+- **Links (`NAMING-04`):** a Jenkins page address works in place of any run ID, target or `-j` value. **Always single-quote it.**
+  - When the user pastes a link, pass it on unchanged; any page of the build works (`.../14/console`). Don't take it apart yourself, because branch names in links are encoded twice.
+  - A link must match the profile in use. If the error names another profile, repeat the command with `-P <profile>`; never change the default profile for it.
+  - Links to `lastBuild` and similar exit `10`: pick a build number with `run list` first.
 
 ---
 
@@ -89,6 +93,10 @@ jnks run watch --timeout 20m --notify=failure --json                # alert only
 # Console logs (raw byte-exact when piped; --tail N for last N lines, fast on huge logs; --downstream appends linked downstream logs)
 jnks run log service-a#14 --tail 200
 jnks run log service-a#14 --downstream -o ./console.txt
+
+# A link from the user, and the link of a build for the user (makes no request)
+jnks run view 'https://jenkins.example.com/job/Platform/job/service-a/job/main/14/' --json
+jnks run url service-a:main#14
 
 # Run parameters (PasswordParameterValue omitted; --diff shows overrides vs job defaults; --yaml exports alias YAML)
 jnks run params service-a#14 --diff --json

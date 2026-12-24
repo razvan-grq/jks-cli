@@ -1,48 +1,66 @@
-# Setup, Safety & Reference Notes
+# Setup and notes
 
-Detailed notes moved out of the top-level [README.md](../README.md) so the landing page stays concise.
+The details behind the [README](../README.md).
 
-## Upgrading from jks
+- [Links from Jenkins](#links-from-jenkins)
+- [Desktop notifications](#desktop-notifications)
+- [Using jnks with an AI agent](#using-jnks-with-an-ai-agent)
+- [Protecting branches in the full version](#protecting-branches-in-the-full-version)
+- [Platform notes](#platform-notes)
+- [Upgrading from jks](#upgrading-from-jks)
+- [Building from source](#building-from-source)
+- [Making a release](#making-a-release)
 
-Version 0.7.0 renamed the command from `jks` to `jnks`. Nothing is moved for you, because the old folder holds credentials:
+## Links from Jenkins
 
-1. Install `jnks`, then rename the settings folder: `mv ~/.config/jks ~/.config/jnks` (PowerShell: `Rename-Item "$HOME\.config\jks" jnks`). If you use the default folder, `jnks` reminds you until you do.
-2. If a profile uses `credential_store: keychain` on macOS or Linux, run `jnks auth login -P <profile>` again; the stored entry has a new name.
-3. Rename `JKS_CONFIG_DIR`, `JKS_PROFILE` and `JKS_CREDENTIALS` to `JNKS_...` in your shell profile and scripts, and set up shell completion again.
-4. Replace the agent skill: delete the `jks-jenkins-cli` folder and run `jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md`.
-5. Delete the old `jks` command and its companion folder (`~/.local/bin/jks` and `~/.local/share/jks`, or `%LOCALAPPDATA%\Programs\jks`).
+You can paste a link instead of a build (`service-a#14`) or a job (`service-a`). Any page of the build works, such as its console, an artifact or a test report, and so do links that go through a Jenkins view.
 
-Saved runs and their JSON are unchanged.
+A few things to know:
 
-## Desktop Notifications (`run watch --notify`)
+- **Quote the link.** Characters such as `&`, `?`, `(` and `%` mean something to most shells.
+- **The link must match your profile.** `jnks` compares the scheme, host, port and path with the address in the profile you are using, and it does so before it contacts anything. If the link belongs to another profile, add `-P <profile>`. `jnks` never switches by itself.
+- **Links to "last build" are refused.** Jenkins links such as `lastBuild` or `lastSuccessfulBuild` point to a different build over time. Use the build number instead.
+- **A link names the whole page, not just a job.** `jnks run list -j <link>` shows the builds of that page, even if your Git folder is on another branch.
 
-`jnks run watch` supports opt-in local desktop alerts in both editions via `--notify`, `--notify=all`, or `--notify=failure` (lowercase, attached with `=`; bare `--notify` means `all`). Omitting it disables notifications and OS probing completely. Not supported on `run start --watch`.
+`jnks run url <build>` prints the link of a build. It works without contacting Jenkins, so it does not check that the build still exists.
 
-- **Foreground lifetime only:** alerts stop when `jnks run watch` exits; there is no background daemon or persistent subscription.
-- **Following a job or merge request:** `jnks run watch -j <job> [-b <branch>] --follow --notify` alerts for every new build until you stop it. Without `--follow` it watches only the latest build.
-- **Lock-screen visibility & formatting:** notifications use title `Jenkins CLI` and show `Build #<n> on project <alias> <passed|failed|unstable|aborted|not built> (<duration>)` (or `Queue #q<id> on project <alias> cancelled`, or aggregate counts when multiple builds complete in one pass) — never branch names, PR titles, parameters, URLs, logs, or tokens. Plain text is used across all OSes (inline red/green colors and bold spans are not reliably supported by native helpers). OS banners may still appear on lock screens depending on OS privacy settings.
-- **Best-effort & non-blocking:** on unavailable/headless backends, permission denial, or timeout, `jnks` warns once on stderr (even with `-q`/`--quiet`) and leaves stdout, JSON, archives, and exit codes unchanged.
-- **System helpers, icons & permissions:**
-  - **macOS:** built-in `/usr/bin/osascript` (Notification Center permission for Terminal / Script Editor may be required; macOS `osascript` always displays Script Editor's icon).
-  - **Linux:** `notify-send` (`libnotify-bin`) or `gdbus` (`glib2`) with an active desktop session (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, or `WAYLAND_DISPLAY`); automatically attaches `jnks-logo.png` when installed under `$XDG_DATA_HOME/jnks/` or `~/.local/share/jnks/`.
-  - **Windows:** built-in Windows PowerShell WinRT toast notifications (respects Windows notification / Focus Assist settings); automatically attaches `jnks-logo.png` when installed under `%LOCALAPPDATA%\Programs\jnks\`.
+## Desktop notifications
 
-## Running Safely With AI Agents
+Add `--notify` to `jnks run watch` to get a desktop alert when a build finishes. Use `--notify=failure` to hear only about failed and unstable builds.
 
-The read-only `jnks` edition has no `run start` or `api` command, and no option turns them on. The code behind them is still inside the binary, so treat the edition as protection against mistakes, not as a security boundary. Pair it with a dedicated read-only Jenkins account: that enforces the limit on the server itself (so even direct `curl` calls using the stored API token cannot trigger deploys or read secrets).
+- **Alerts last as long as the command.** When `run watch` ends, so do the alerts. Nothing keeps running in the background.
+- **Following a job or merge request:** `jnks run watch -j <job> -b <branch> --follow --notify` alerts you about every new build until you stop it. Without `--follow` it watches only the latest one.
+- **What an alert shows:** the short name of the job, the build number, the result and the duration, for example `Build #14 on project service-a passed (3m 12s)`. It leaves out branch names, titles, parameters and logs, because alerts can appear on a locked screen.
+- **If alerts don't work,** `jnks` warns once and carries on. The result and the exit code stay the same.
 
-Recommended minimal Jenkins Role-Based Authorization (`role-strategy`) setup for an agent user:
+What each system needs:
 
-- **Global Role:** `Overall/Read` only (do **not** grant `Overall/SystemRead`, `Credentials/*`, or `Overall/Administer`).
-- **Item Role (scoped regex to your team's folders/jobs):** `Job/Read` (plus `View/Read` if desired). Do **not** grant `Job/Build`, `Job/Cancel`, `Job/Configure`, `Job/Workspace`, `Job/ExtendedRead`, or `Run/Replay`.
+| System | Needs | Good to know |
+|---|---|---|
+| macOS | Nothing extra | Allow notifications for Script Editor or your terminal. The alert always has Script Editor's icon. |
+| Linux | `notify-send` (package `libnotify-bin`) or `gdbus`, and a desktop session | |
+| Windows | Nothing extra | Focus Assist and your notification settings apply. |
 
-Save the built-in [SKILL.md](../SKILL.md) into your project or personal agent skills directory with `jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md`, and run it again after updating `jnks`.
+## Using jnks with an AI agent
 
-## Protecting Branches in the Full Edition
+Save the built-in instructions into your agent's skills folder, and run this again after each update of `jnks`:
 
-`protected_branches` checks the branch of the Jenkins job that `run start` targets. It does not look at build parameters. On a plain (not multibranch) job that takes its branch as a parameter, `jnks run start -p BRANCH=main` is therefore still sent, even with `main` protected.
+```sh
+jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md
+```
 
-Protect that parameter as well, listing the values that are safe to build:
+The read-only version has no command that starts a build, and no option adds one. That protects you from mistakes, but it is not a security boundary: the agent could still use your API token in some other way. So give it a Jenkins account that can only read, and Jenkins itself will refuse everything else.
+
+With the Role-based Authorization Strategy plugin, that account needs:
+
+- **Global role:** `Overall/Read`. Leave out `Overall/SystemRead`, `Overall/Administer` and everything under `Credentials`.
+- **Item role**, limited to your team's folders: `Job/Read`, and `View/Read` if you like. Leave out `Job/Build`, `Job/Cancel`, `Job/Configure`, `Job/Workspace`, `Job/ExtendedRead` and `Run/Replay`.
+
+## Protecting branches in the full version
+
+`protected_branches` looks at the branch of the job you start. It does not look at parameters. If a job takes its branch as a parameter, `jnks run start -p BRANCH=main` still goes through, even when `main` is protected.
+
+Protect that parameter too, and list the values that are fine to build:
 
 ```yaml
 protected_branches: [main]
@@ -51,33 +69,54 @@ protected_params:
     safe_values: [develop, staging]
 ```
 
-Any other `BRANCH` value, including the job's own default, is then refused (exit `13`) unless you pass `--allow-protected`. Values are matched exactly, without wildcards.
+Any other value is now refused with exit code `13`, including the job's own default, unless you add `--allow-protected`. Values must match exactly; wildcards don't work here.
 
-## Platform Notes & Release Provenance
+## Platform notes
 
-- **macOS Gatekeeper:** If macOS quarantines a manually downloaded binary from a browser, clear the attribute once with `xattr -d com.apple.quarantine ~/.local/bin/jnks`.
-- **Windows prerequisite:** Native binaries compiled on Windows require the Microsoft Visual C++ Redistributable (`vc_redist.x64.exe`, preinstalled on most developer machines).
-- **SLSA build provenance (optional):**
+- **macOS says the file can't be opened:** this happens when you download it with a browser. Run `xattr -d com.apple.quarantine ~/.local/bin/jnks` once.
+- **Windows reports a missing DLL:** install the Microsoft Visual C++ Redistributable (`vc_redist.x64.exe`). Most developer machines already have it.
+- **Checking where a download came from:** releases built by GitHub carry a signed record of their origin. The release notes say so when a file was built elsewhere.
   ```sh
   gh attestation verify jnks-vX.Y.Z-macos-arm64.tar.gz --repo razvan-grq/jnks-cli
   ```
 
-## Architecture & Local Development
+## Upgrading from jks
 
-- `build-logic/` — Gradle convention plugins (`jnks.kotlin`, `jnks.library`, `jnks.serialization`, `jnks.native`)
-- `:core:model` — Pure Kotlin domain models, parsers, exit codes, and ports
-- `:core:io` — YAML/JSON codecs (`kaml`, `kotlinx.serialization`), atomic writes, POSIX `0600` & Windows NTFS ACL security
-- `:core:config` — Profile/alias loading, alias expansion, parameter validation, comment-preserving job mapping writer, and safety policy merging
-- `:jenkins` — Ktor HTTP client (`EnvProxySelector`, manual redirects, allowlist), Jenkins DTOs, archive writer, and `testFixtures`
-- `:os` — Process execution, git context inference, origin-bound file/OS-keychain/DPAPI credential stores, `token_cmd`, and desktop notifier adapters
-- `:cli` — Clikt subcommands, read-only & full entrypoints, and GraalVM Native Image target (`jnks`)
+Version 0.7.0 renamed the command from `jks` to `jnks`, because `jks` is also the name of a Java file format. Your settings are not moved for you, since that folder holds credentials.
+
+1. Install `jnks`, then rename the settings folder: `mv ~/.config/jks ~/.config/jnks` (PowerShell: `Rename-Item "$HOME\.config\jks" jnks`). Until you do, `jnks` reminds you.
+2. If a profile uses `credential_store: keychain` on macOS or Linux, run `jnks auth login -P <profile>` again. The stored entry has a new name.
+3. Rename `JKS_CONFIG_DIR`, `JKS_PROFILE` and `JKS_CREDENTIALS` to `JNKS_...` in your shell profile and scripts, and set up shell completion again.
+4. Replace the agent instructions: delete the `jks-jenkins-cli` folder and run `jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md`.
+5. Delete the old command and its folder: `~/.local/bin/jks` and `~/.local/share/jks`, or `%LOCALAPPDATA%\Programs\jks`.
+
+Builds you saved earlier still work.
+
+## Building from source
+
+You need GraalVM CE 25.
 
 ```sh
-./gradlew check                                            # JVM build, unit & integration tests, Detekt
-./gradlew testAggregateTestReport combinedCodeCoverageReport
-python3 .github/scripts/spec-traceability.py --check       # Spec traceability check
-./gradlew :cli:nativeCompile                               # Standalone native binary, read-only like releases (full: -PjnksEdition=all)
+./gradlew check                    # tests and static analysis
+./gradlew :cli:nativeCompile       # read-only version; add -PjnksEdition=all for the full one
 .github/scripts/verify-native.sh cli/build/native/nativeCompile/jnks
 ```
 
-> **macOS GraalVM note (`gradle/gradle#28583`):** Gradle's Foojay tarball unpacker can flatten GraalVM's internal `bin/native-image` symlink into a 0-byte file on macOS. Install GraalVM CE 25 via SDKMAN/Homebrew/tarball (or `graalvm/setup-graalvm` in CI), or repair once with `ln -sf ../lib/svm/bin/native-image <graalvm-home>/bin/native-image`.
+The [contributor guide](../AGENTS.md) explains the modules and the rules for changes.
+
+On macOS, Gradle can break the GraalVM it downloads by leaving `bin/native-image` empty (`gradle/gradle#28583`). Install GraalVM yourself, for example with SDKMAN or Homebrew, or repair it once with `ln -sf ../lib/svm/bin/native-image <graalvm-home>/bin/native-image`.
+
+## Making a release
+
+First give the version a row in the [roadmap](../ROADMAP.md) if it is a new `X.Y`. Then, on an up-to-date `main`:
+
+```sh
+scripts/release.py 0.8.0           # read-only version
+scripts/release.py 0.8.0 --all     # the full version as well
+```
+
+The script updates the version everywhere it appears, runs the checks and shows you what it is about to push. After you confirm, it commits, creates the tags and pushes everything together. GitHub then builds and publishes the release.
+
+Add `--dry-run` to stop before the commit. To add the full version to a release that is already out, run the same command with `--all`.
+
+Don't create tags by hand. The release build refuses a tag that doesn't match the version in the repository.

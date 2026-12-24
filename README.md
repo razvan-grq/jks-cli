@@ -2,64 +2,74 @@
   <img alt="jnks — hooded, red-eyed terminal butler logo" src="docs/assets/jnks-logo.png" width="160">
 </p>
 
-# jnks (`jnkscli`)
+# jnks
 
-A fast, standalone native CLI for Jenkins with `gh`/`glab` ergonomics for developers and AI coding agents.
+Jenkins from your terminal. Check your builds, wait for them to finish, read the logs and save the results without opening the browser. If you know `gh` or `glab`, you'll feel at home.
 
-- **No JVM required:** single GraalVM native binary (~10 ms warm startup) for macOS, Linux, and Windows.
-- **Safe by default for agents:** default releases (`vX.Y.Z`) are **read-only**: they have no `run start` or `api` command. Full releases ship as `vX.Y.Z-all`.
-- **Byte-exact & scriptable:** raw byte streaming for logs/artifacts, deterministic exit codes, `--json` (`schema_version: 1`), and [SKILL.md](SKILL.md).
-
-## Editions
-
-| Edition | Tag | Commands |
-|---|---|---|
-| **Read-Only** *(default)* | `vX.Y.Z` | `init`, `status`, `auth`, `profile`, `completion`, `skill`, `job`, `alias`, `run list/view/watch/log/params/artifacts/download/save` |
-| **Full (`-all`)** | `vX.Y.Z-all` | Everything above **plus** `run start` (guarded trigger) and `api` (allowlisted GET) |
+- **Nothing else to install.** It is one file that starts in about 10 ms, for macOS, Linux and Windows. You don't need Java.
+- **Safe to hand to an AI agent.** The default version only reads: it has no command that starts a build.
+- **Made for scripts too.** Every result has an exit code you can rely on, `--json` output, and logs byte for byte as Jenkins stored them.
 
 ## Install
 
-**macOS & Linux** (`~/.local/bin/jnks`, SHA-256 verified):
+**macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.sh | sh             # read-only
-curl -fsSL https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.sh | sh -s -- --all # -all
+curl -fsSL https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.sh | sh
 ```
 
-**Windows PowerShell** (`%LOCALAPPDATA%\Programs\jnks`, no admin required):
+**Windows PowerShell** (no administrator rights needed)
 
 ```powershell
 irm https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.ps1 | iex
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.ps1))) -All
 ```
 
-See [docs/setup-and-notes.md](docs/setup-and-notes.md) for macOS Gatekeeper, Windows VC++ Redistributable, SLSA provenance verification, and Jenkins read-only role setup.
+The installer checks the download against its published checksum. If your system blocks the program, see [platform notes](docs/setup-and-notes.md#platform-notes).
 
-**Coming from `jks`?** Up to 0.6 the command was called `jks`, which is also the Java keystore format. See [Upgrading from jks](docs/setup-and-notes.md#upgrading-from-jks).
+Used it when it was still called `jks`? See [upgrading from jks](docs/setup-and-notes.md#upgrading-from-jks).
 
-### Using jnks with AI agents
-
-An agent doesn't find the skill by itself. Save it into the agent's skills folder; it always matches the installed version:
+## First steps
 
 ```sh
-jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md
+jnks init          # connects to your Jenkins and adds your first job
+jnks status        # what is running and what failed recently
+jnks run list      # builds of the branch you are on
 ```
 
-## Quickstart
+`jnks init` asks for the address of your Jenkins, an API token and the link of one job. After that, `jnks` works out the job and branch from the Git folder you are in.
+
+## Everyday use
 
 ```sh
-jnks init                                       # interactive setup: profile, login, single job mapping
-jnks status                                     # active runs, current stage, elapsed time & recent failures
-jnks status --watch                             # live refresh (keeps last snapshot visibly STALE on transient errors)
-jnks status -j service-a --all --watch          # one job, anyone's branches, successful runs too (-b for one branch)
-jnks run list --mine                            # auto-infers job/branch from git
-jnks run watch --notify=failure --timeout 20m   # opt-in foreground desktop alert
-jnks run watch -j service-a -b PR-42 --follow --notify   # alert on every new build until you stop it
-jnks run log service-a#14 --tail 200
-jnks run start --alias smoke --dry-run          # -all edition only
+jnks run view service-a#14                      # result, stages, tests
+jnks run log service-a#14 --tail 200            # the end of the log
+jnks run watch --timeout 20m --notify           # wait for your builds, then show a desktop alert
+jnks run save service-a#14 ./build-14           # keep everything for later, offline
+
+jnks status -j service-a --all --watch          # live view of one job, whoever started the builds
+jnks run watch -j service-a -b PR-42 --follow --notify   # an alert for every new build of a merge request
 ```
 
-### Shell Completion
+`service-a` is the short name you gave a job, and `#14` is the build number. A branch goes in between: `service-a:feature/login#14`.
+
+### Paste a link from Jenkins
+
+Wherever `jnks` asks for a build or a job, you can paste the address from your browser. Put it in quotes, because some links contain characters your shell would act on.
+
+```sh
+jnks run view 'https://jenkins.example.com/job/Platform/job/service-a/job/main/14/console'
+jnks status -j 'https://jenkins.example.com/job/Platform/job/service-a/'
+```
+
+To go the other way and get a link you can share:
+
+```sh
+jnks run url service-a:main#14
+```
+
+`jnks` only follows links to the Jenkins of the profile you are using. If a link belongs to another profile, it tells you which one.
+
+### Shell completion
 
 ```sh
 eval "$(jnks completion zsh)"    # or: bash
@@ -70,15 +80,39 @@ jnks completion fish | source
 jnks completion powershell | Out-String | Invoke-Expression
 ```
 
-## Documentation
+## Two versions
 
-| Doc | Purpose |
-|---|---|
-| [SKILL.md](SKILL.md) | Agent safety rules, canonical IDs, commands, and exit codes |
-| [docs/setup-and-notes.md](docs/setup-and-notes.md) | Desktop notifications, AI agent Jenkins roles, platform notes, architecture & dev commands |
-| [ROADMAP.md](ROADMAP.md) | Remaining milestones toward `1.0.0` |
-| [spec/INDEX.md](spec/INDEX.md) | Multi-axis specification catalog and [TRACEABILITY.md](spec/TRACEABILITY.md) |
-| [AGENTS.md](AGENTS.md) | Contributor rules, module boundaries, and verification commands |
+| Version | What it can do | Install |
+|---|---|---|
+| **Read-only** (default) | Everything on this page | the commands above |
+| **Full** | Also starts builds (`run start`) and reads a limited set of Jenkins API addresses (`api`) | add `--all` |
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.sh | sh -s -- --all
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/razvan-grq/jnks-cli/main/scripts/install.ps1))) -All
+```
+
+In the full version you decide which jobs may be started and which branches and parameters are protected. `--dry-run` shows what would be started without starting it.
+
+## Using it with an AI agent
+
+Agents don't discover `jnks` by themselves. Save the built-in instructions into your agent's skills folder:
+
+```sh
+jnks skill -o <agent-skills-folder>/jnks-jenkins-cli/SKILL.md
+```
+
+Also give the agent a Jenkins account that can only read. [How to set that up](docs/setup-and-notes.md#using-jnks-with-an-ai-agent).
+
+## More
+
+- [Setup and notes](docs/setup-and-notes.md): notifications, agent accounts, protected branches, platform notes, building from source
+- [Roadmap](ROADMAP.md): what was released and what comes next
+- [SKILL.md](SKILL.md): the instructions for agents, with every command and exit code
+- [Specification](spec/INDEX.md) and [contributor guide](AGENTS.md)
 
 ## License
 
