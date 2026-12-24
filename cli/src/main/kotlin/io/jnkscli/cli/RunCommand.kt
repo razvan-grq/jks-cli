@@ -28,6 +28,7 @@ class RunCommand(
                 add(RunArtifactsCommand())
                 add(RunDownloadCommand())
                 add(RunSaveCommand())
+                add(RunUrlCommand())
                 if (!readOnly) {
                     add(RunStartCommand())
                 }

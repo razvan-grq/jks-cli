@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Links copied from the browser, used in place of run IDs and jobs. */
-@Spec("NAMING-04")
+@Spec("NAMING-04", "COMMANDS-13")
 class JenkinsLinksIntegrationTest : TriggerIntegrationHarness() {
     private val base = "https://jenkins.example.com/ci"
     private val multibranch = "Platform/CI-Service-A"
@@ -199,6 +199,22 @@ class JenkinsLinksIntegrationTest : TriggerIntegrationHarness() {
             val err = refusal(*args)
             assertTrue("credentials" in err && "s3" !in err, err)
         }
+        assertEquals(emptyList(), mock.recordedRequests.map { it.url })
+    }
+
+    @Test
+    @Spec("COMMANDS-13", "NAMING-04")
+    fun `run url prints a link that leads back to the same run`(@TempDir home: Path) {
+        val mock = server()
+        val d = deps(home, mock, profile)
+        for (runId in listOf("service-a:feature/x#14", "hotfix#3", "Platform/Nightly#5")) {
+            val (rc, out, err) = capture(d, "run", "url", runId)
+            assertEquals(0, rc, err)
+            val (_, json, _) = capture(d, "run", "url", out.trim(), "--json")
+            assertTrue("\"run_id\": \"$runId\"" in json && "\"url\": \"${out.trim()}\"" in json, json)
+        }
+        assertEquals("$featureLink/14/", capture(d, "run", "url", "service-a:feature/x#14").second.trim())
+        assertEquals(10, capture(d, "run", "url", "service-a#q7").first)
         assertEquals(emptyList(), mock.recordedRequests.map { it.url })
     }
 

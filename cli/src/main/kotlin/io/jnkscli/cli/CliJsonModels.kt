@@ -141,6 +141,17 @@ data class RunParamsJson(
     val omittedPasswords: List<String> = emptyList(),
 )
 
+@Spec("COMMANDS-13")
+@Serializable
+data class RunUrlJson(
+    @SerialName("schema_version")
+    val schemaVersion: Int = JSON_SCHEMA_VERSION,
+    val profile: String,
+    @SerialName("run_id")
+    val runId: String,
+    val url: String,
+)
+
 @Serializable
 data class RunArtifactsJson(
     @SerialName("schema_version")

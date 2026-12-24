@@ -104,3 +104,9 @@ Example with failure filtering. Pass one observes a success, a failure, an unsta
 - **Rule:** A run ID combined with `-j`, `-b` or `--follow`, and `-b` or `--follow` without `-j`, exit `10` before any request.
 - **Done when:** On a job that changes during the watch, each qualifying build produces exactly one result and at most one alert, and none is missed after a tolerated outage.
 - **Verified by:** `JobTargetIntegrationTest`, `SeenBuildsTest`
+
+### COMMANDS-13 — `jnks run url`
+- **Axes:** `contract` | `0.8` | `should` | `verified-live`
+- **Rule:** `jnks run url <run>` prints the Jenkins page of a build, for sharing. It is worked out from the profile and the run ID without a request, so it does not check that the build exists. With `--json` it prints `profile`, `run_id` and `url`. A queued run has no page yet and exits `10`.
+- **Done when:** The printed link is accepted by every `run` command and names the same run.
+- **Verified by:** `JenkinsLinksIntegrationTest`
