@@ -5,7 +5,7 @@ import com.github.ajalt.clikt.core.subcommands
 import io.jnkscli.core.model.RunRef
 import io.jnkscli.core.model.UsageException
 
-internal const val RUN_ID_ARG_HELP: String = "Run identifier"
+internal const val RUN_ID_ARG_HELP: String = "Run ID or the link of a build in Jenkins"
 
 internal fun requireBuildNumber(
     input: ResolvedRunInput,

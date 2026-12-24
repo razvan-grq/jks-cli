@@ -81,33 +81,27 @@ class JobListCommand : JnksSubcommand(name = "list") {
 
 @Spec("TRIGGER-01", "CLI-06", "CLI-07")
 class JobParamsCommand : JnksSubcommand(name = "params") {
-    private val targetArg by argument(name = "target", help = "Target job ([profile@]job[:branch])").optional()
-    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val targetArg by argument(name = "target", help = TARGET_ARG_HELP).optional()
+    private val jobFlag by option("-j", "--job", help = JOB_OPTION_HELP)
     private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
     private val upstream by option("--upstream", help = "Use git upstream tracking branch (@{u})").flag()
 
     override fun run() {
         val ctx = effectiveContext()
-        val parsedTarget = ContextResolver.parseTargetOrFlags(targetArg, jobFlag, branchFlag)
-        if (parsedTarget?.profile != null && ctx.global.profile != null && parsedTarget.profile != ctx.global.profile) {
-            throw UsageException(
-                "Conflicting profiles: target specifies '${parsedTarget.profile}@' but -P/--profile specifies '${ctx.global.profile}'",
-            )
-        }
-        val profile = ctx.resolveProfile(explicitOverride = parsedTarget?.profile)
+        val (profile, target) = ctx.selectJob(targetArg, jobFlag, branchFlag)
         val gitContext = ctx.gitContext()
-        if (!upstream && parsedTarget?.child == null) {
+        if (!upstream && target?.child == null) {
             ctx.emitUpstreamWarningIfNeeded(this)
         }
         val targetJob =
-            ContextResolver.resolveJob(profile, explicitJob = parsedTarget?.job, gitContext = gitContext)
+            ContextResolver.resolveJob(profile, explicitJob = target?.job, gitContext = gitContext)
                 ?: throw UsageException(
                     "No target job resolved. Pass a target, -j/--job, or run inside a git repo matching 'repo_match'.",
                 )
 
         val (child, definitions) =
             ctx.openClient(profile).use { client ->
-                runBlocking { fetchJobParameters(client, targetJob, parsedTarget?.child, gitContext) }
+                runBlocking { fetchJobParameters(client, targetJob, target?.child, gitContext) }
             }
 
         val reverseAliases = buildReverseParamAliases(targetJob)

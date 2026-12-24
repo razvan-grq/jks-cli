@@ -36,4 +36,4 @@ Jenkins `/checkJobName` (verified on Jenkins `2.580.3` LTS) forbids `:`, `@`, `#
   - The job is shown as `run list` would show it: the alias of a configured job, `<alias>:<branch>` below a configured multibranch job, otherwise its Jenkins path. The result is a valid run ID (`NAMING-01`).
   - `lastBuild` and the other `last...Build` links are refused, because they mean a different build tomorrow. So are a job link where a run is needed and a build link where a job is needed. Each error says what to use instead (exit `10`).
 - **Done when:** Links taken from Jenkins `2.580.3` (all 8 fixture branches, nested views, a context path) resolve to the same runs as their run IDs, and every refused link exits `10` without a request.
-- **Verified by:** `JenkinsLinkTest`, `CoreConfigTest`
+- **Verified by:** `JenkinsLinkTest`, `JenkinsLinksIntegrationTest`, `CoreConfigTest`

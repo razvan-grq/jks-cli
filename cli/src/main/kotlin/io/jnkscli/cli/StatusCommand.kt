@@ -32,7 +32,7 @@ import kotlinx.coroutines.sync.withPermit
 class StatusCommand : JnksSubcommand(name = "status") {
     private val watchFlag by option("--watch", help = "Continuously refresh status snapshot").flag()
     private val intervalRaw by option("--interval", help = "Refresh interval for --watch (default 10s)").default("10s")
-    private val jobFlag by option("-j", "--job", help = "Show only this job (alias or Jenkins path)")
+    private val jobFlag by option("-j", "--job", help = "Show only this job (alias, Jenkins path or link)")
     private val branchFlag by option("-b", "--branch", help = BRANCH_OPTION_HELP)
     private val allFlag by option("--all", help = "Show all recent runs, including successful ones").flag()
     private val limit by option("--limit", help = "Maximum recent failures, or runs with --all, to show (1..50)").int().default(DEFAULT_FAILURE_LIMIT)
@@ -40,8 +40,9 @@ class StatusCommand : JnksSubcommand(name = "status") {
     override fun run() {
         val ctx = effectiveContext()
         val intervalMs = validateOptions(ctx)
-        val profile = ctx.resolveProfile()
-        val scope = StatusScope(profile, JobTarget.resolve(profile, jobFlag, branchFlag))
+        val selection = ctx.selectJob(job = jobFlag, branch = branchFlag)
+        val profile = selection.profile
+        val scope = StatusScope(profile, JobTarget.of(selection))
 
         if (scope.isEmpty) {
             renderSnapshot(

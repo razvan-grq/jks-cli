@@ -27,8 +27,8 @@ import java.nio.file.Path
  */
 @Spec("TRIGGER-02", "TRIGGER-03", "TRIGGER-04", "TRIGGER-05", "TRIGGER-06", "TRIGGER-07", "CLI-06")
 class RunStartCommand : JnksSubcommand(name = "start") {
-    private val targetArg by argument(name = "target", help = "Target job ([profile@]job[:branch])").optional()
-    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val targetArg by argument(name = "target", help = TARGET_ARG_HELP).optional()
+    private val jobFlag by option("-j", "--job", help = JOB_OPTION_HELP)
     private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
     private val upstream by option("--upstream", help = "Use git upstream tracking branch (@{u})").flag()
     private val aliasFlags by option("-a", "--alias", help = "Parameter alias bundle (repeatable)").multiple()
@@ -46,18 +46,13 @@ class RunStartCommand : JnksSubcommand(name = "start") {
         val ctx = effectiveContext()
         val watchOptions = parseWatchOptions(ctx)
         val explicitParams = AliasExpander.parseParamSpecs(paramFlags)
-        val parsedTarget = ContextResolver.parseTargetOrFlags(targetArg, jobFlag, branchFlag)
-        requireUsage(parsedTarget?.profile == null || ctx.global.profile == null || parsedTarget.profile == ctx.global.profile) {
-            "Conflicting profiles: target specifies '${parsedTarget?.profile}@' but -P/--profile specifies '${ctx.global.profile}'"
-        }
-
-        val profile = ctx.resolveProfile(explicitOverride = parsedTarget?.profile)
+        val (profile, target) = ctx.selectJob(targetArg, jobFlag, branchFlag)
         val gitContext = ctx.gitContext()
-        if (!upstream && parsedTarget?.child == null) {
+        if (!upstream && target?.child == null) {
             ctx.emitUpstreamWarningIfNeeded(this)
         }
         val initialJob =
-            requireNotNullUsage(ContextResolver.resolveJob(profile, explicitJob = parsedTarget?.job, gitContext = gitContext)) {
+            requireNotNullUsage(ContextResolver.resolveJob(profile, explicitJob = target?.job, gitContext = gitContext)) {
                 "No target job resolved. Pass a target, -j/--job, or run inside a git repo matching 'repo_match'."
             }
 
@@ -68,7 +63,7 @@ class RunStartCommand : JnksSubcommand(name = "start") {
 
         val targetOptions =
             TriggerTargetResolutionOptions(
-                explicitBranch = parsedTarget?.child,
+                explicitBranch = target?.child,
                 gitContext = gitContext,
                 useUpstream = upstream,
                 branchJob = branchJob,

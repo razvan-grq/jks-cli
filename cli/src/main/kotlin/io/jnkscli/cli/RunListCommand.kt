@@ -9,7 +9,6 @@ import io.jnkscli.core.config.ResolvedJobTarget
 import io.jnkscli.core.config.ResolvedProfileConfig
 import io.jnkscli.core.io.JsonCodec
 import io.jnkscli.core.model.CauseKind
-import io.jnkscli.core.model.GitContext
 import io.jnkscli.core.model.RunStatus
 import io.jnkscli.core.model.RunSummary
 import io.jnkscli.core.model.Spec
@@ -22,7 +21,7 @@ private const val MAX_LIST_LIMIT: Int = 500
 
 @Spec("COMMANDS-01", "COMMANDS-02", "COMMANDS-07", "CLI-06", "CLI-07")
 class RunListCommand : JnksSubcommand(name = "list") {
-    private val jobFlag by option("-j", "--job", help = "Job alias or Jenkins path")
+    private val jobFlag by option("-j", "--job", help = JOB_OPTION_HELP)
     private val branchFlag by option("-b", "--branch", help = "Branch or child job name")
     private val mineFlag by option("--mine", help = "List runs associated with you (and linked downstream runs)").flag()
     private val allFlag by option("--all", help = "List runs across all branches of the target job").flag()
@@ -33,21 +32,26 @@ class RunListCommand : JnksSubcommand(name = "list") {
         val ctx = effectiveContext()
         validateFlags()
         val expectedStatus = statusFilter?.let(RunStatus::parse)
-        val profile = ctx.resolveProfile()
+        val selection = ctx.selectJob(job = jobFlag, branch = branchFlag)
+        val profile = selection.profile
         val gitContext = ctx.gitContext()
-        if (branchFlag == null && !allFlag) {
+        val namedBranch = selection.target?.child
+        // NAMING-04: a link shows the runs of the page it points at, so the checkout's branch does not narrow it.
+        val inferBranch = namedBranch == null && !allFlag && !selection.fromLink
+        if (inferBranch) {
             ctx.emitUpstreamWarningIfNeeded(this)
         }
+        val branch = namedBranch ?: gitContext?.localBranch?.takeIf { inferBranch || mineFlag }
 
         // COMMANDS-01: always resolve repo-mapped job even with `--mine` so webhook-triggered runs on the
         // current branch are included identically to `run watch`.
-        val resolvedJob = ContextResolver.resolveJob(profile, explicitJob = jobFlag, gitContext = gitContext)
+        val resolvedJob = ContextResolver.resolveJob(profile, explicitJob = selection.target?.job, gitContext = gitContext)
 
         val warnings = WarningLog(ctx::warn)
         val runs =
             ctx.openClient(profile).use { client ->
                 runBlocking {
-                    val fetched = fetchRuns(warnings, client, profile, resolvedJob, gitContext)
+                    val fetched = fetchRuns(warnings, client, profile, resolvedJob, branch)
                     val filtered = expectedStatus?.let { s -> fetched.filter { it.status == s } } ?: fetched
                     RunDiscovery.sortNewestFirst(filtered).take(limit)
                 }
@@ -66,12 +70,12 @@ class RunListCommand : JnksSubcommand(name = "list") {
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
-        gitContext: GitContext?,
+        branch: String?,
     ): List<RunSummary> =
         when {
             allFlag -> fetchAllBranchRuns(client, profile, resolvedJob)
-            mineFlag || resolvedJob == null -> fetchMineRuns(warnings, client, profile, resolvedJob, gitContext)
-            else -> fetchDefaultTargetRuns(warnings, client, profile, resolvedJob, gitContext)
+            mineFlag || resolvedJob == null -> fetchMineRuns(warnings, client, profile, resolvedJob, branch)
+            else -> fetchDefaultTargetRuns(warnings, client, profile, resolvedJob, branch)
         }
 
     private suspend fun fetchAllBranchRuns(
@@ -102,7 +106,7 @@ class RunListCommand : JnksSubcommand(name = "list") {
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget?,
-        gitContext: GitContext?,
+        branch: String?,
     ): List<RunSummary> {
         val snapshot =
             RunDiscovery.collectAllConfiguredSnapshot(
@@ -111,12 +115,11 @@ class RunListCommand : JnksSubcommand(name = "list") {
                 buildsPerJob = limit,
                 onWarning = warnings::warn,
             )
-        val inferredBranch = branchFlag ?: gitContext?.localBranch
         return RunDiscovery.filterMine(
             allRuns = snapshot.runs,
             profile = profile,
             targetJobDisplayName = resolvedJob?.displayName,
-            targetBranch = inferredBranch,
+            targetBranch = branch,
             changeRequestChildrenByJobAndBranch = snapshot.changeRequestChildrenByJobAndBranch,
         )
     }
@@ -126,9 +129,8 @@ class RunListCommand : JnksSubcommand(name = "list") {
         client: JenkinsClient,
         profile: ResolvedProfileConfig,
         resolvedJob: ResolvedJobTarget,
-        gitContext: GitContext?,
+        branch: String?,
     ): List<RunSummary> {
-        val targetBranch = branchFlag ?: gitContext?.localBranch
         val targetRuns =
             RunDiscovery.collectRunsForJob(
                 client = client,
@@ -137,16 +139,16 @@ class RunListCommand : JnksSubcommand(name = "list") {
                     JobRunQuery(
                         jenkinsJobPath = resolvedJob.jenkinsPath,
                         jobDisplayName = resolvedJob.displayName,
-                        branch = targetBranch,
+                        branch = branch,
                         limit = limit,
                         allowNotFound = jobFlag == null && branchFlag == null,
                     ),
             )
         if (targetRuns.isEmpty()) return emptyList()
 
-        // COMMANDS-01: only exclude resolvedJob when targetBranch is null (whole job tree already fetched);
+        // COMMANDS-01: only exclude resolvedJob when branch is null (whole job tree already fetched);
         // when scoped to a branch, sibling branches of the same multibranch job may still be downstream targets.
-        val excludedPaths = if (targetBranch == null) setOf(resolvedJob.jenkinsPath) else emptySet()
+        val excludedPaths = if (branch == null) setOf(resolvedJob.jenkinsPath) else emptySet()
         val allConfigured =
             RunDiscovery.collectAllConfiguredRuns(
                 client = client,

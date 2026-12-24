@@ -12,8 +12,11 @@ import io.jnkscli.core.model.CredentialProvider
 import io.jnkscli.core.model.CredentialStore
 import io.jnkscli.core.model.DesktopNotifier
 import io.jnkscli.core.model.GitContext
+import io.jnkscli.core.model.JenkinsLink
+import io.jnkscli.core.model.JobReference
 import io.jnkscli.core.model.ProcessRunner
 import io.jnkscli.core.model.RunId
+import io.jnkscli.core.model.Target
 import io.jnkscli.core.model.requireUsage
 import io.jnkscli.core.text.nullIfBlank
 import io.jnkscli.jenkins.JenkinsClient
@@ -103,6 +106,13 @@ data class ResolvedRunInput(
     val jenkinsJobPath: String,
     val jobDisplayName: String,
     val configuredJob: ResolvedJobConfig?,
+)
+
+/** The profile a command works with and the job it was asked for, if any. */
+internal data class JobSelection(
+    val profile: ResolvedProfileConfig,
+    val target: Target?,
+    val fromLink: Boolean = false,
 )
 
 class CliContext(
@@ -223,12 +233,54 @@ class CliContext(
         return deps.clientFactory(connectionConfig)
     }
 
-    fun resolveRunInput(rawRunId: String): ResolvedRunInput {
-        val parsed = RunId.parse(rawRunId)
-        requireUsage(parsed.profile == null || global.profile == null || parsed.profile == global.profile) {
-            "Conflicting profiles: run ID specifies '${parsed.profile}@' but -P/--profile specifies '${global.profile}'"
+    /** Reads a run named on the command line, as a run ID (`NAMING-01`) or a build link (`NAMING-04`). */
+    fun resolveRunInput(raw: String): ResolvedRunInput {
+        if (JenkinsLink.isLink(raw)) {
+            val profile = resolveProfile()
+            return runInput(profile, linkResolver(profile).run(raw))
         }
-        val profile = resolveProfile(explicitOverride = parsed.profile)
+        val parsed = RunId.parse(raw)
+        val profile = profileFor(parsed, kind = "run ID")
+        return runInput(profile, parsed)
+    }
+
+    /**
+     * Reads the profile, job and branch named on the command line, as a target, `-j`/`-b` or a job link
+     * (`CONFIG-04`, `NAMING-04`). The target is null when nothing was named.
+     */
+    internal fun selectJob(
+        positionalTarget: String? = null,
+        job: String? = null,
+        branch: String? = null,
+    ): JobSelection {
+        ContextResolver.rejectConflictingTargetAndFlags(positionalTarget, job, branch)
+        val link = (positionalTarget ?: job)?.takeIf(JenkinsLink::isLink)
+        if (link != null) {
+            val profile = resolveProfile()
+            return JobSelection(profile, linkResolver(profile).job(link, branch), fromLink = true)
+        }
+        val target = ContextResolver.parseTargetOrFlags(positionalTarget, job, branch)
+        return JobSelection(profileFor(target, kind = "target"), target)
+    }
+
+    private fun linkResolver(profile: ResolvedProfileConfig) =
+        LinkResolver(profile) { loadAllConfigWithWarnings().profiles.values }
+
+    private fun profileFor(
+        reference: JobReference?,
+        kind: String,
+    ): ResolvedProfileConfig {
+        val named = reference?.profile
+        requireUsage(named == null || global.profile == null || named == global.profile) {
+            "Conflicting profiles: $kind specifies '$named@' but -P/--profile specifies '${global.profile}'"
+        }
+        return resolveProfile(explicitOverride = named)
+    }
+
+    private fun runInput(
+        profile: ResolvedProfileConfig,
+        parsed: RunId,
+    ): ResolvedRunInput {
         val configuredJob = profile.findJobByAliasOrPath(parsed.job)
         val jenkinsJobPath = configuredJob?.path ?: parsed.job.trim('/')
         val jobDisplayName = configuredJob?.alias ?: jenkinsJobPath

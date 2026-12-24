@@ -33,7 +33,7 @@ import java.nio.file.Path
 @Spec("COMMANDS-06", "COMMANDS-07", "COMMANDS-03", "COMMANDS-10", "COMMANDS-12", "IO-04", "API-03", "CLI-08", "CLI-09", "RELEASE-05")
 class RunWatchCommand : JnksSubcommand(name = "watch") {
     private val runArg by argument(name = "run", help = "$RUN_ID_ARG_HELP (omit to watch all active runs in --mine)").optional()
-    private val jobFlag by option("-j", "--job", help = "Watch the latest run of this job (alias or Jenkins path)")
+    private val jobFlag by option("-j", "--job", help = "Watch the latest run of this job (alias, Jenkins path or link)")
     private val branchFlag by option("-b", "--branch", help = BRANCH_OPTION_HELP)
     private val followFlag by option("--follow", help = "Keep watching --job: report every new build until stopped").flag()
     private val saveDir by option("--save", help = "Save completed run(s) to this directory")
@@ -73,8 +73,9 @@ class RunWatchCommand : JnksSubcommand(name = "watch") {
         timing: WatchTiming,
     ): Int {
         runArg?.let { return render(ctx, watchSingleRun(ctx, it, timing)) }
-        val profile = ctx.resolveProfile()
-        val jobTarget = JobTarget.resolve(profile, jobFlag, branchFlag)
+        val selection = ctx.selectJob(job = jobFlag, branch = branchFlag)
+        val profile = selection.profile
+        val jobTarget = JobTarget.of(selection)
         return when {
             jobTarget == null -> render(ctx, watchAllMine(ctx, profile, timing))
             followFlag -> followJob(ctx, profile, jobTarget, timing).code
